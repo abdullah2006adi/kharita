@@ -23,10 +23,10 @@ export const GROUNDS = {
   white: { name: 'أبيض', color: '#ffffff', tex: null, tile: 10, bright: 1.45 },
   // exact: تُعرض الصورة بألوانها وتباينها كما هي تماماً (انظر materials.js) · dot: متوسط لون الصورة
   // st: ضبط الترقيع العشوائي الذي يمنع تكرار الصورة (انظر photoLook): الرمل دورانه قليل ليبقى اتجاه تموّجاته واحداً
-  // loose: سطح رخو تتطاير حبيباته خلف عجلات السيارة وتبقى عليه آثارها (انظر fx.js)
+  // loose: سطح رخو (رمل، تراب) يثور غباره خلف عجلات السيارة وتبقى عليه آثارها (انظر fx.js)
   sand: { name: 'رمل', color: '#feffff', dot: '#c0a585', tex: 'sand', tile: 2.6, photo: true, exact: true, loose: true, st: [0.3, 0.9, 5, 0.6, 0.12, 0.18] },
   sand_gold: { name: 'رمل ذهبي', color: '#fffdfb', dot: '#d9934a', tex: 'sand_gold', tile: 3, photo: true, exact: true, loose: true, st: [0.3, 0.9, 3, 0.6, 0.12, 0.18] },
-  dirt: { name: 'تراب', color: '#9b7a52', tex: 'dirt', tile: 8 },
+  dirt: { name: 'تراب', color: '#9b7a52', tex: 'dirt', tile: 8, loose: true },
   concrete: { name: 'خرسانة', color: '#b9b9b3', tex: 'concrete', tile: 8 },
   water: { name: 'ماء', color: '#2f8fd0', tex: 'water', tile: 22 },
 };

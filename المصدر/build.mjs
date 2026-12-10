@@ -27,7 +27,7 @@ fs.writeFileSync('src/editor/icons.gen.js', '// مولَّد تلقائياً م
   }
   fs.writeFileSync('src/kit/photos.gen.js', '// مولَّد تلقائياً من صور المستخدم في assets/ground\nexport const PHOTOS = ' + JSON.stringify(P) + ';\nexport const PHOTO_THUMBS = ' + JSON.stringify(T) + ';\n');
 }
-// أطلس نفثات الغبار (مقصوص من صور المستخدم الحقيقية لغبار الصحراء): 4×2 خانات، RGB تظليل منسوب إلى المتوسط، وA السُّمك
+// أطلس نفثات الغبار: «فيلم» نفثة حجمية مخبوزة (8×8 خانات = تسلسلان × 32 إطاراً): R ضوء من اليمين · G من الأعلى · B من اليسار · A الشفافية
 fs.writeFileSync('src/kit/fx.gen.js', '// مولَّد تلقائياً من assets/fx\nexport const FX_DUST = ' + JSON.stringify('data:image/webp;base64,' + b64('assets/fx/dust.webp')) + ';\n');
 // البطاقة المرجعية والخرائط الجاهزة تُولَّد من بيانات العدّة نفسها حتى تبقى متطابقة
 const { makeCard } = await import('./src/card.mjs');

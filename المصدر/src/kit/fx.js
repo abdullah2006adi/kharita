@@ -9,85 +9,73 @@ import { invTone } from './materials.js';
 import { FX_DUST } from './fx.gen.js';
 
 const MAXP = 3600;                                       // أقصى عدد للجسيمات الحيّة
-const COVER = 20;                                        // ميزانية مساحة نفثات السحابة على الشاشة (بعدد مرات تغطية الشاشة)
-const DUST_CAP = 300;                                    // أقصى عدد لنفثات السحابة الحيّة (هي الأكبر مساحةً على الشاشة)
-const MAXT = 2600;                                       // أقصى عدد لقطع آثار الإطارات
+const COVER = 22;                                        // ميزانية مساحة نفثات السحابة على الشاشة (بعدد مرات تغطية الشاشة)
+const DUST_CAP = 240;                                    // أقصى عدد لنفثات السحابة الحيّة (هي الأكبر مساحةً على الشاشة)
+const MAXT = 3600;                                       // أقصى عدد لقطع آثار الإطارات
 const CS = THREE.ShaderChunk.colorspace_fragment ? 'colorspace_fragment' : 'encodings_fragment';
 
-// الأنواع: 0 حبيبات تُقذف وتسقط · 1 رذاذ رمل كثيف (ذيل الديك خلف العجلة) · 2 سحابة غبار تتمدد وتتلاشى
-// الرذاذ والسحابة يُرسمان بنفثات حقيقية مقصوصة من صور غبار الصحراء (الأطلس uAtlas: 4×2 خانات؛ الستّ الأولى سحاب والأخيرتان رذاذ خشن):
-// لون النفثة = لون رمل الخريطة × تظليل الصورة، وشفافيتها «سُمك» يتآكل مع العمر فتتفتّت النفثة إلى خيوط كما يتبدد الغبار الحقيقي.
-// iMisc = (نصف القطر بالمتر، الدوران أو البذرة، النوع، العمر من 0 إلى 1) · iSeed = رقم عشوائي ثابت للحبيبة (يختار النفثة وقلبها)
+// الأنواع: 0 حبيبات تُقذف وتسقط · 1 رذاذ تراب كثيف منخفض خلف العجلة · 2 سحابة غبار تتمدد وتتقلّب ثم تتلاشى
+// الرذاذ والسحابة «فيلم» نفثة حجمية مخبوزة (الأطلس uAtlas: 8×8 خانات = تسلسلان × 32 إطاراً، انظر assets/fx):
+// كل إطار فيه الشفافية (A) وإضاءة النفثة لو جاء الضوء من اليمين (R) ومن الأعلى (G) ومن اليسار (B)، محسوبةً باختراق الضوء لكثافتها فعلاً.
+// هنا يُمزج الإطاران المتتاليان بحسب عمر النفثة (فتتقلّب وتتبدد بنعومة)، وتُمزج الإضاءات بحسب موضع الشمس أمام الكاميرا، واللون لون تراب الأرض.
+// iMisc = (نصف القطر بالمتر، الدوران، النوع، العمر من 0 إلى 1) · iSeed = رقم عشوائي ثابت للنفثة (يختار التسلسل والقلب والميل)
 const P_VERT = `
 attribute vec3 iPos; attribute vec4 iCol; attribute vec4 iMisc; attribute vec4 iVel; attribute float iSeed;
 uniform float uShutter; uniform float uPx; uniform vec3 uFocusV; uniform vec3 uCamVel;
-varying vec2 vUv; varying vec4 vCol; varying vec4 vK; varying vec2 vDir; varying float vH; varying vec3 vWin; varying vec4 vAt;
+varying vec2 vUv; varying vec4 vCol; varying vec4 vK; varying float vH; varying vec3 vWin; varying vec3 vAt;
 void main(){
   vUv = position.xy; vCol = iCol; vK = vec4(iMisc.z, iMisc.y, iMisc.x, iMisc.w);
   vec4 mv = viewMatrix * vec4(iPos, 1.0);
   float size = iMisc.x, dist = max(-mv.z, 0.05);
-  vec2 off; vAt = vec4(0.0);
+  vec2 off; vAt = vec3(floor(iSeed * 2.0), fract(iSeed * 7.31) < 0.5 ? 1.0 : -1.0, fract(iSeed * 13.7));
   if (iMisc.z < 1.5) {                                   // الحبيبات والرذاذ تستطيل مع سرعتها أمام الكاميرا كما تلتقطها العين
     if (iMisc.z < 0.5) {                                 // الحبيبة البعيدة لا تصغر عن بكسل (حتى لا تومض) بل تبهت
       float k = max(1.0, 1.15 * dist / (size * uPx)); size *= k; vCol.a /= k;
-    } else vAt = vec4(2.0 + floor(iSeed * 2.0), 1.0, fract(iSeed * 7.31) < 0.5 ? 1.0 : -1.0, fract(iSeed * 13.7));
+    }
     vec3 vv = (viewMatrix * vec4(iVel.xyz - uCamVel, 0.0)).xyz; float sp = length(vv.xy);
     vec2 d = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
-    float cap = iMisc.z < 0.5 ? 5.0 : 0.9, ex = min(sp * uShutter, size * cap), len = size + ex;
+    float cap = iMisc.z < 0.5 ? 5.0 : 0.6, ex = min(sp * uShutter, size * cap), len = size + ex;
     off = d * position.x * len + vec2(-d.y, d.x) * position.y * size;
     vCol.a *= smoothstep(0.8, 3.6, dist) * (iMisc.z < 0.5 ? size / (size + ex * 0.5) : 1.0);
-  } else {                                               // نفثة الغبار قائمة (ضوء الصورة من أعلى)، تميل قليلاً وتتمايل ببطء
-    float idx = floor(iSeed * 6.0);
-    vAt = vec4(mod(idx, 4.0), floor(idx / 4.0), fract(iSeed * 7.31) < 0.5 ? 1.0 : -1.0, fract(iSeed * 13.7));
-    float an = (fract(iSeed * 3.71) - 0.5) * 0.9 + sin(iMisc.y) * 0.14, c = cos(an), s = sin(an);
-    off = mat2(c, -s, s, c) * (position.xy * vec2(mix(0.82, 1.3, fract(iSeed * 5.3)), mix(0.78, 1.16, fract(iSeed * 9.1)))) * size;   // لكل نفثة نسبة عرض إلى ارتفاع خاصة بها
-    vCol.a *= smoothstep(1.5, 3.4, dist / size);   // النفثة التي صارت الكاميرا داخلها أو لصقها تشفّ ثم لا تُرسم (لا تحجب الرؤية ولا تُثقل البطاقة)
+  } else {                                               // نفثة الغبار قائمة (ضوؤها محسوب للأعلى واليمين واليسار)، تميل قليلاً وتتمايل ببطء، ولكلٍّ نسبة عرض إلى ارتفاع
+    float an = (fract(iSeed * 3.71) - 0.5) * 0.7 + sin(iMisc.y) * 0.12, c = cos(an), s = sin(an);
+    off = mat2(c, -s, s, c) * (position.xy * vec2(mix(0.9, 1.3, fract(iSeed * 5.3)), mix(0.82, 1.12, fract(iSeed * 9.1)))) * size;
+    vCol.a *= smoothstep(1.5, 3.2, dist / size);       // النفثة التي صارت الكاميرا داخلها أو لصقها تشفّ ثم لا تُرسم (لا تحجب الرؤية ولا تُثقل البطاقة)
   }
-  vDir = off / max(size, 1e-4); vH = iPos.y - iVel.w + off.y;
-  // موضع هذا الرأس منسوباً إلى السيارة على الشاشة (بالمتر عند عمقها)، ليخفّ في المقطع ما يغطيها من جهة الكاميرا فتبقى ظاهرة
+  vH = iPos.y - iVel.w + off.y;
+  // موضع هذا الرأس منسوباً إلى السيارة على الشاشة (بالمتر عند عمقها)، ليخفّ قليلاً في المقطع ما يغطيها من جهة الكاميرا
   bool cover = uFocusV.z < -0.5 && dist < 0.8 - uFocusV.z && iMisc.z > 0.5;
   vWin = vec3(cover ? ((mv.xy + off) * (-uFocusV.z / dist) - uFocusV.xy) / vec2(2.9, 1.5) : vec2(9.0), 0.0);
   mv.xy += off;
   gl_Position = vCol.a < 0.02 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;     // ما شفّ تماماً لا يُرسم أصلاً (يوفّر على البطاقة)
 }`;
 const P_FRAG = `
-uniform vec3 uLight; uniform vec3 uSunV; uniform sampler2D uNoise; uniform sampler2D uAtlas; uniform float uAtlasOn;
-varying vec2 vUv; varying vec4 vCol; varying vec4 vK; varying vec2 vDir; varying float vH; varying vec3 vWin; varying vec4 vAt;
+uniform vec3 uLight; uniform vec3 uSunL; uniform vec3 uAmbL; uniform vec3 uSunV; uniform sampler2D uNoise; uniform sampler2D uAtlas; uniform float uAtlasOn; uniform float uSee;
+varying vec2 vUv; varying vec4 vCol; varying vec4 vK; varying float vH; varying vec3 vWin; varying vec3 vAt;
 void main(){
-  float r = length(vUv);
-  float a; vec3 col = vCol.rgb;
-  if (vK.x < 0.5) { if (r >= 1.0) discard; a = smoothstep(1.0, 0.45, r); }
+  float a; vec3 col;
+  if (vK.x < 0.5) { float r = length(vUv); if (r >= 1.0) discard; a = smoothstep(1.0, 0.45, r); col = vCol.rgb * uLight; }
   else {
-    vec2 q = vUv * 0.5 + 0.5; q.x = vAt.z > 0.0 ? q.x : 1.0 - q.x; q.y = 1.0 - q.y;
-    // الصورة تتموّج قليلاً مع العمر فتبدو النفثة تتقلّب ولا تبقى جامدة
-    vec2 fl = (texture2D(uNoise, q * 0.33 + vec2(vAt.w * 5.0, vK.w * 0.22 + vAt.w * 3.0)).rb - 0.5) * 0.05;
-    vec4 tx = texture2D(uAtlas, (vAt.xy + clamp(q + fl, 0.004, 0.996)) * vec2(0.25, 0.5));
-    vec3 sh = tx.rgb * 2.0;
-    if (vK.x < 1.5) {                                    // الرذاذ: ستارة رمل خشنة تتفتّت إلى حبيبات كلما ابتعدت عن العجلة
-      vec2 w = vUv * vK.z;
-      float g = texture2D(uNoise, w * 0.95 + vec2(vK.y, vK.y * 1.7)).g * 0.62 + texture2D(uNoise, w * 0.42 + vec2(vK.y * 2.3, -vK.y)).r * 0.38;
-      float th = mix(0.2, 0.56, vK.w), e = mix(0.04, 0.5, vK.w);
-      a = smoothstep(e, e + 0.36, tx.a) * mix(1.0, smoothstep(th, th + 0.22, g), 0.3 + 0.7 * smoothstep(0.0, 0.7, vK.w));
-      col *= mix(vec3(1.0), sh, 0.85) * mix(vec3(0.8, 0.75, 0.68), vec3(1.05), smoothstep(0.0, 0.75, vK.w)) * (mix(0.88, 1.06, smoothstep(0.0, 1.5, vH)) + 0.3 * (g - 0.5));
-      a *= smoothstep(-0.04, 0.12, vH);
-    } else {                                             // السحابة: نفثة حقيقية، قلبها كثيف وأطرافها خيوط، تتآكل حتى تتلاشى
-      // طبقة تفاصيل: قطعة ثانية من سحابة أخرى بمقياس أصغر (تكرار معكوس بلا فواصل)، فتبقى الفصوص الصغيرة واضحة حين تكبر النفثة
-      vec2 qd = abs(fract(q * 0.9 + vec2(vAt.w * 3.0, vAt.w * 7.0)) * 2.0 - 1.0); float c2 = mod(vAt.x + vAt.y * 4.0 + 2.0, 6.0);
-      sh *= mix(vec3(1.0), texture2D(uAtlas, (vec2(mod(c2, 4.0), floor(c2 / 4.0)) + clamp(qd, 0.004, 0.996)) * vec2(0.25, 0.5)).rgb * 2.0, 0.36);
-      float e = mix(0.0, 0.62, pow(vK.w, 1.25)), th = smoothstep(e, e + 0.36, tx.a);
-      a = th * smoothstep(-0.08, 0.4, vH);
-      // فوق تظليل الصورة: الجانب المقابل للشمس أفتح، وأسفل السحابة (الأكثف) أغمق وأشبع، وأعلاها وحوافها الرقيقة أفتح وأبهت (يخترقها الضوء)
-      float lit = dot(normalize(vec3(vDir, 0.9)), uSunV), up = smoothstep(0.2, 3.6, vH), rim = 1.0 - smoothstep(0.0, 0.75, th);
-      col *= mix(vec3(1.0), sh, 0.9) * (0.9 + 0.3 * smoothstep(-0.5, 0.9, lit)) * mix(vec3(0.9, 0.87, 0.8), vec3(1.16, 1.18, 1.23), up) * mix(vec3(1.0), vec3(1.1, 1.15, 1.26), rim);
-    }
-    a *= uAtlasOn;
+    vec2 q = vUv * 0.5 + 0.5; q.x = vAt.y > 0.0 ? q.x : 1.0 - q.x; q.y = 1.0 - q.y; q = clamp(q, 0.006, 0.994);
+    // الرذاذ يعرض أول الفيلم (النفثة كثيفة)، والسحابة تعرضه كله حتى تتبدد
+    float fi = clamp((vK.x < 1.5 ? vK.w * 0.45 : vK.w) * 31.0, 0.0, 30.999), f0 = floor(fi), f1 = f0 + 1.0, row = vAt.x * 4.0;
+    vec4 m = mix(texture2D(uAtlas, (vec2(mod(f0, 8.0), floor(f0 / 8.0) + row) + q) * 0.125), texture2D(uAtlas, (vec2(mod(f1, 8.0), floor(f1 / 8.0) + row) + q) * 0.125), fi - f0);
+    float lr = vAt.y > 0.0 ? m.r : m.b, ll = vAt.y > 0.0 ? m.b : m.r, lt = m.g, av = (lr + ll + lt) / 3.0;
+    // الشمس أمام الكاميرا: يمين · يسار · أعلى · خلف الكاميرا (تضيء الوجه كله) · خلف السحابة (تضيء حوافها الرقيقة) · تحت الأفق
+    vec3 s = uSunV; float wr = max(s.x, 0.0), wl = max(-s.x, 0.0), wt = max(s.y, 0.0), wf = max(s.z, 0.0), wb = max(-s.z, 0.0), wd = max(-s.y, 0.0);
+    float L = wr * wr * lr + wl * wl * ll + wt * wt * lt + wf * wf * (0.62 + 0.38 * av) + wb * wb * mix(1.0, 0.5, m.a * m.a) + wd * wd * 0.45;
+    float g = texture2D(uNoise, vUv * vK.z * 0.6 + vec2(vAt.z * 9.0, vK.y)).g;                 // حُبيبات ناعمة تكسر نعومة النفثة حين تكبر
+    vec3 dc = mix(vCol.rgb, vec3(dot(vCol.rgb, vec3(0.3, 0.55, 0.15))), 0.14) * 1.12;          // الغبار المعلّق أفتح وأبهت قليلاً من تراب الأرض (كما في الواقع)
+    col = dc * (uSunL * mix(0.45, 1.0, L) + uAmbL * (0.8 + 0.2 * lt)) * (0.97 + 0.1 * g);
+    a = m.a * (0.86 + 0.28 * g) * smoothstep(-0.1, 0.35, vH) * uAtlasOn;
+    if (vK.x < 1.5) col *= mix(0.86, 1.0, smoothstep(0.0, 0.7, vK.w));                          // التراب المقذوف لتوّه أغمق قليلاً (أكثف)
   }
-  a = min(1.0, a * vCol.a) * mix(0.1, 1.0, smoothstep(0.6, 1.2, length(vWin.xy))); if (a < 0.004) discard;
-  gl_FragColor = vec4(col * uLight, a);
+  a = min(1.0, a * vCol.a) * mix(uSee, 1.0, smoothstep(0.6, 1.2, length(vWin.xy))); if (a < 0.004) discard;
+  gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <${CS}>
 }`;
-// آثار الإطارات. aSer = (الرقم التسلسلي، القوة، النوع: 0 أخدود في الرمل · 1 أثر مطاط أسود على الإسفلت)
+// آثار الإطارات. aSer = (الرقم التسلسلي، القوة، النوع: 0 أخدود في الرمل · 1 أثر مطاط أسود على الإسفلت · 2 بقعة تراب منثور على سطح صلب)
 // aAc = اتجاه العرض (من اليسار إلى اليمين) في الأرض · aCol = لون الرمل الذي حُفر فيه الأخدود
 const T_VERT = `
 attribute vec2 aUv; attribute vec3 aSer; attribute vec2 aAc; attribute vec3 aCol;
@@ -95,7 +83,7 @@ uniform float uHead; uniform float uMax;
 varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll;
 void main(){
   vUv = aUv; vKind = aSer.z; vAc = aAc; vCol = aCol; vRoll = aSer.y;      // في الأخدود: aSer.y = مقدار الدحرجة (1 سير · 0 انزلاق جانبي)
-  vFade = (aSer.z > 0.5 ? aSer.y : 1.0) * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));
+  vFade = (aSer.z > 0.5 && aSer.z < 1.5 ? aSer.y : 1.0) * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }`;
 // الأخدود في الرمل كما في صور الصحراء: مجرى غائر بعرض الإطار، رمله مرصوص أملس أغمق قليلاً (تختفي تموّجات الأرض داخله) وفيه طبعة نقشة الإطار،
@@ -113,7 +101,12 @@ float hgt(float u, float v) {                                   // الارتف�
 }
 void main(){
   float u = vUv.x, v = vUv.y, a; vec3 col = vec3(0.0);
-  if (vKind > 0.5) {                                            // إسفلت: أثر مطاط أسود (تعتيم ما تحته)
+  if (vKind > 1.5) {                                            // بقعة تراب نثرته العجلات على الإسفلت المجاور: حبيبات متفرقة غير منتظمة بلون التراب
+    vec2 q = vUv * 2.0 - 1.0; float r = length(q);
+    float n = texture2D(uNoise, vUv * 0.5 + vec2(vRoll * 7.0, vRoll * 3.0)).g, n2 = texture2D(uNoise, vUv * 2.3 + vRoll * 11.0).r;
+    a = smoothstep(1.0, 0.15, r) * (0.3 + 0.7 * smoothstep(0.3, 0.7, n * 0.6 + n2 * 0.4 + (1.0 - r) * 0.25)) * vAc.x * vFade;   // غشاء غبار رقيق وفوقه حبيبات أكثف
+    col = vCol * uLight * (0.9 + 0.2 * n2);
+  } else if (vKind > 0.5) {                                     // إسفلت: أثر مطاط أسود (تعتيم ما تحته)
     float e = smoothstep(0.0, 0.22, u) * smoothstep(1.0, 0.78, u);
     float tread = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin((v * 5.5 + abs(u - 0.5) * 1.5) * 6.2832));
     a = e * (0.32 + 0.1 * tread + 0.12 * texture2D(uNoise, vec2(u * 0.3, v * 0.45)).g) * vFade;
@@ -136,8 +129,6 @@ void main(){
 }`;
 
 const U = (a, b) => a + (b - a) * Math.random();
-// الغبار المعلّق أشبع لوناً من سطح الرمل قليلاً (كما في الصور: الضوء يتشتت داخل السحابة مراراً فيعمق لونها)
-const dustColor = (c) => [c[0] * 1.03, c[1] * 0.985, c[2] * 0.93];
 const F = (n) => new Float32Array(n);
 
 /** ضجيج متكرر بلا حواف: R كتل كبيرة (للسحاب) · G حبيبات دقيقة (للرذاذ) · B كتل متوسطة */
@@ -161,7 +152,7 @@ function noiseTexture() {
   return t;
 }
 
-/** أطلس نفثات الغبار الحقيقية (من صور المستخدم). بياناته خطّية (تظليل وسُمك) لا ألوان، فلا يُحوَّل لونياً. */
+/** أطلس «فيلم» نفثة الغبار الحجمية. بياناته خطّية (إضاءات وشفافية) لا ألوان، فلا يُحوَّل لونياً. */
 function dustAtlas(on) {
   const t = new THREE.Texture();
   t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
@@ -194,7 +185,7 @@ export class GroundFx {
     const ia = (name, size) => { const a = new THREE.InstancedBufferAttribute(F(MAXP * size), size); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
     this.aPos = ia('iPos', 3); this.aCol = ia('iCol', 4); this.aMisc = ia('iMisc', 4); this.aVel = ia('iVel', 4); this.aSeed = ia('iSeed', 1);
     g.instanceCount = 0;
-    this.pMat = new THREE.ShaderMaterial({ uniforms: { uLight: { value: new THREE.Vector3(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uCamVel: { value: new THREE.Vector3() }, uFocusV: { value: new THREE.Vector3() }, uShutter: { value: 0.011 }, uPx: { value: 700 }, uNoise: { value: this.noise }, uAtlas: { value: this.atlas }, uAtlasOn: { value: this.atlas.image ? 1 : 0 } }, vertexShader: P_VERT, fragmentShader: P_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    this.pMat = new THREE.ShaderMaterial({ uniforms: { uLight: { value: new THREE.Vector3(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uSunL: { value: new THREE.Vector3(1, 1, 1) }, uAmbL: { value: new THREE.Vector3(0.4, 0.4, 0.4) }, uSee: { value: 0.5 }, uCamVel: { value: new THREE.Vector3() }, uFocusV: { value: new THREE.Vector3() }, uShutter: { value: 0.011 }, uPx: { value: 700 }, uNoise: { value: this.noise }, uAtlas: { value: this.atlas }, uAtlasOn: { value: this.atlas.image ? 1 : 0 } }, vertexShader: P_VERT, fragmentShader: P_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     this.points = new THREE.Mesh(g, this.pMat); this.points.frustumCulled = false; this.points.renderOrder = 6; this.points.name = 'ground-fx';
     scene.add(this.points);
     // آثار الإطارات
@@ -216,15 +207,18 @@ export class GroundFx {
 
   /** يأخذ إضاءة المشهد (الشمس والسماء) ليكون لون الرمل المتطاير كلون الأرض المضاءة */
   setLight(env) {
-    const c = new THREE.Color(0, 0, 0), t = new THREE.Color();
-    if (env && env.sun) c.add(t.copy(env.sun.color).multiplyScalar(env.sun.intensity * Math.max(0, env.sunDir ? env.sunDir.y : 0.7)));
-    if (env && env.hemi) c.add(t.copy(env.hemi.color).multiplyScalar(env.hemi.intensity));
-    if (env && env.amb) c.add(t.copy(env.amb.color).multiplyScalar(env.amb.intensity));
-    if (!env) c.setRGB(3, 3, 3);
+    const sun = new THREE.Color(0, 0, 0), amb = new THREE.Color(0, 0, 0), t = new THREE.Color(), k = this.lightScale;
+    if (env && env.sun) sun.copy(env.sun.color).multiplyScalar(env.sun.intensity);
+    if (env && env.hemi) amb.add(t.copy(env.hemi.color).multiplyScalar(env.hemi.intensity));
+    if (env && env.amb) amb.add(t.copy(env.amb.color).multiplyScalar(env.amb.intensity));
+    if (!env) { sun.setRGB(2.4, 2.4, 2.4); amb.setRGB(1, 1, 1); }
     if (env && env.sunDir) this.sunDir.copy(env.sunDir).normalize();
+    const up = Math.max(0, this.sunDir.y), U = this.pMat.uniforms;
     this.tMat.uniforms.uSun.value.copy(this.sunDir);
-    this.pMat.uniforms.uLight.value.set(c.r, c.g, c.b).multiplyScalar(this.lightScale);
-    this.tMat.uniforms.uLight.value.copy(this.pMat.uniforms.uLight.value);
+    U.uLight.value.set(sun.r * up + amb.r, sun.g * up + amb.g, sun.b * up + amb.b).multiplyScalar(k);     // ضوء الأرض المستوية (للحبيبات والآثار)
+    // النفثة الحجمية: وجهها المقابل للشمس يأخذ ضوءها كاملاً (فهو أفتح من الأرض المائلة عنها)، وظلّها يبقى له ضوء السماء
+    U.uSunL.value.set(sun.r, sun.g, sun.b).multiplyScalar(k * (0.55 + 0.45 * up)); U.uAmbL.value.set(amb.r, amb.g, amb.b).multiplyScalar(k);
+    this.tMat.uniforms.uLight.value.copy(U.uLight.value);
   }
 
   /** هل هذا السطح رخو يتطاير (رمل)؟ */
@@ -251,48 +245,48 @@ export class GroundFx {
   }
 
   /**
-   * عجلة تدور على سطح رخو. slot: رقم العجلة · (x,y,z): نقطة تماسّها بالأرض · (bx,bz): اتجاه قذف الرمل (وحدة، عادةً عكس اتجاه السيارة)
-   * power: شدة الانزلاق والدفع من 0 إلى 1.6 · (cvx,cvz): سرعة السيارة · dt: زمن الإطار
-   * (ox,oz) اختياري: اتجاه خارج السيارة عند هذه العجلة (وحدة)، فينفرج الرذاذ على الجانبين كأثر القارب · hex اختياري: لون التلوين الخاص للسطح
-   * الرمل الذي ترفعه العجلة يخرج محمولاً بجزء من سرعة السيارة (يلتصق بالإطار ويسحبه الهواء خلفها)،
-   * فيبقى الذيل ملتصقاً بالعجلة ثم يتخلّف عنها ويتمدد.
+   * عجلة تسير على سطح رخو. slot: رقم العجلة · (x,y,z): نقطة تماسّها بالأرض · (bx,bz): اتجاه قذف التراب (وحدة، عادةً عكس اتجاه السيارة)
+   * power: كمية الغبار من 0 إلى 2 — يحسبها المنادي من السرعة: صفر في السير البطيء، وتزداد مع السرعة، وتبلغ أقصاها في التفحيط
+   * (cvx,cvz): سرعة السيارة · dt: زمن الإطار · (ox,oz) اختياري: اتجاه خارج السيارة عند هذه العجلة · hex اختياري: لون التلوين الخاص للسطح
+   * drift من 0 إلى 1: مقدار التفحيط؛ معه تكبر النفثات وتنتشر في كل الجهات وتسير مع السيارة حتى تغمرها
    */
-  wheel(slot, key, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0, hex = null) {
+  wheel(slot, key, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0, hex = null, drift = 0) {
     if (!this.loose(key) || power <= 0.02) return;
-    const q = this._q(), p = Math.min(1.6, power), c = this._color(key, hex), v = Math.min(45, Math.hypot(cvx, cvz));
+    const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), c = this._color(key, hex), v = Math.min(45, Math.hypot(cvx, cvz));
     const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]), sx = bz, sz = -bx, slip = 1 - 0.5 * Math.min(1, v / 25);
     this._cx = cvx; this._cz = cvz;
-    // 1) ذيل الديك: رذاذ رمل كثيف يندفع للخلف وللأعلى ثم يسقط كالستارة
-    A[1] += dt * (110 + 1.6 * v) * p * q;
-    while (A[1] >= 1) {
-      A[1]--; const f = U(0.2, 0.55), kb = U(1.5, 7.5) * (0.35 + 0.65 * p) * slip, ku = U(1.3, 6.2) * (0.5 + 0.6 * p) + v * U(0.02, 0.09), ks = U(-1.4, 1.4) * (1 + v * 0.02), j = U(-0.14, 0.14), ko = U(0.2, 2.6) * (0.4 + 0.6 * p) + v * U(0, 0.05);
-      this._emit(1, x + bx * 0.2 + sx * j, y + 0.06, z + bz * 0.2 + sz * j, bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, U(0.9, 1.6), U(0.16, 0.26), U(0.65, 1.1), c, U(0.88, 1.14), 0.85, 1.3, 9.8, y, Math.random() * dt);
-    }
-    // 2) الحبيبات: دقيقة وسريعة، تُرى خطوطاً قصيرة
-    A[0] += dt * (260 + 3 * v) * p * q;
+    // 1) الحبيبات: دقيقة وسريعة، تُرى خطوطاً قصيرة
+    A[0] += dt * (70 + 4 * v) * p * q;
     while (A[0] >= 1) {
-      A[0]--; const clump = Math.random() < 0.25, f = U(0.15, 0.6), kb = U(2.5, 10) * (0.4 + 0.7 * p) * slip, ku = U(1.5, 6) * (0.5 + 0.55 * p) + v * U(0.01, 0.07), ks = U(-2.2, 2.2) * (1 + v * 0.02), j = U(-0.15, 0.15), ko = U(0, 3.2) * (0.4 + 0.6 * p) + v * U(0, 0.06);
-      this._emit(0, x + bx * 0.15 + sx * j, y + 0.05, z + bz * 0.15 + sz * j, bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, 1.4, clump ? U(0.022, 0.05) : U(0.01, 0.024), 0, c, clump ? U(0.32, 0.6) : U(0.6, 1.12), 0.95, clump ? 0.25 : 0.45, 14, y, Math.random() * dt);
+      A[0]--; const clump = Math.random() < 0.25, f = U(0.15, 0.6), kb = U(2.5, 9) * (0.4 + 0.6 * pp) * slip, ku = U(1.2, 5) * (0.4 + 0.6 * pp) + v * U(0.01, 0.06), ks = U(-2.2, 2.2) * (1 + v * 0.02), j = U(-0.15, 0.15), ko = U(0, 3.2) * (0.4 + 0.6 * pp) + v * U(0, 0.06);
+      this._emit(0, x + bx * 0.15 + sx * j, y + 0.05, z + bz * 0.15 + sz * j, bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, 1.4, clump ? U(0.022, 0.05) : U(0.01, 0.024), 0, c, clump ? U(0.4, 0.65) : U(0.65, 1.1), 0.95, clump ? 0.25 : 0.45, 14, y, Math.random() * dt);
     }
-    // 3) سحابة الغبار: نفثات كثيفة تخرج صغيرة ثم تتمدد وترتفع وتبقى معلّقة، ثم تتآكل وتتلاشى
-    A[2] += dt * (3.2 + 0.85 * v) * Math.min(1, 0.3 + 0.6 * p) * q;
-    A[2] -= dt * (3.2 + 0.85 * v) * Math.min(1, 0.3 + 0.6 * p) * q * this._over * 0.8;
+    // 2) رذاذ التراب: نفثات صغيرة كثيفة تندفع من تحت العجلة للخلف وللأعلى ثم تهبط
+    A[1] += dt * (22 + 1.3 * v) * p * q;
+    while (A[1] >= 1) {
+      A[1]--; const f = U(0.2, 0.5), kb = U(1.2, 5) * (0.35 + 0.65 * pp) * slip, ku = U(1, 3.6) * (0.4 + 0.6 * pp) + v * U(0.01, 0.05), ks = U(-1.2, 1.2), j = U(-0.14, 0.14), ko = U(0.2, 2.2) * (0.4 + 0.6 * pp);
+      this._emit(1, x + bx * 0.25 + sx * j, y + 0.14, z + bz * 0.25 + sz * j, bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, U(0.7, 1.3), U(0.24, 0.36), U(0.75, 1.25) * (0.75 + 0.35 * pp), c, U(0.92, 1.06), U(0.5, 0.85) * Math.min(1, 0.35 + 0.65 * pp), 1.5, 6, y, Math.random() * dt);
+    }
+    // 3) سحابة الغبار: تخرج صغيرة ثم تتمدد وترتفع وتبقى معلّقة حتى تتبدد. حجمها وكثافتها وعمرها مع الكمية، وفي التفحيط تنتشر في كل الجهات
+    const rate = (2.2 + 0.75 * v) * Math.min(1.6, p) * (1 + 0.6 * drift) * q;
+    A[2] += dt * rate * (1 - this._over);                          // الشاشة امتلأت غباراً: يتوقف خروج الجديد حتى يتبدد بعض القائم
     if (this.nd > DUST_CAP * q) A[2] = Math.min(A[2], 0.5);       // سقف لعدد النفثات الحيّة: السحابة القائمة تكفي حتى يتبدد بعضها
     while (A[2] >= 1) {
-      A[2]--; const dc = dustColor(c), f = U(0.28, 0.5), ko = U(0, 2.2) * (0.4 + 0.6 * p) + v * U(0, 0.04);
-      this._emit(2, x + bx * 0.35 + sx * U(-0.25, 0.25), y + 0.3, z + bz * 0.35 + sz * U(-0.25, 0.25), bx * U(0.3, 2) * slip + sx * U(-0.9, 0.9) + ox * ko + cvx * f, U(0.5, 2.9) * (0.6 + 0.5 * p) + v * 0.03, bz * U(0.3, 2) * slip + sz * U(-0.9, 0.9) + oz * ko + cvz * f,
-        U(3.2, 5.4), U(0.75, 1.35), (U(1.16, 1.62) ** 3 + v * 0.03) * (0.75 + 0.35 * p), dc, U(0.9, 1.1), U(0.7, 1) * Math.min(1, 0.55 + 0.5 * p), 2.0, -0.34, y, Math.random() * dt);
+      A[2]--; const big = 0.5 + 0.95 * Math.pow(pp, 0.7) + 0.6 * drift, f = drift > 0.2 ? U(0.4, 0.5 + 0.4 * drift) : U(0.25, 0.5), an = Math.random() * 6.283, sp = drift * U(0.4, 3.4), ko = U(0, 2) * (0.3 + 0.7 * pp);
+      this._emit(2, x + bx * 0.35 + sx * U(-0.3, 0.3), y + 0.25, z + bz * 0.35 + sz * U(-0.3, 0.3), bx * U(0.3, 1.8) * slip + sx * U(-0.8, 0.8) + ox * ko + Math.cos(an) * sp + cvx * f, (U(0.35, 1.5) + 0.9 * drift) * (0.4 + 0.6 * pp) + v * 0.02, bz * U(0.3, 1.8) * slip + sz * U(-0.8, 0.8) + oz * ko + Math.sin(an) * sp + cvz * f,
+        U(2.6, 4.4) * (0.7 + 0.35 * pp + 0.3 * drift), U(0.5, 0.85) * (0.55 + 0.45 * big), U(1.25, 2.2) * big, c, U(0.94, 1.06), Math.min(0.97, (0.42 + 0.55 * pp + 0.2 * drift) * U(0.85, 1.1)), 2.0, -0.3, y, Math.random() * dt);
     }
   }
 
-  /** دفعة واحدة (عند هبوط السيارة من قفزة على الرمل مثلاً) */
+  /** دفعة واحدة (عند هبوط السيارة من قفزة على التراب مثلاً) */
   burst(key, x, y, z, strength = 1, hex = null) {
     if (!this.loose(key)) return;
-    const c = this._color(key, hex), q = this._q(), n = Math.round(60 * strength * q);
+    const c = this._color(key, hex), q = this._q(), n = Math.round(36 * strength * q);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.283, cx = Math.cos(a), cz = Math.sin(a), k = U(1.5, 5.5) * strength;
-      this._emit(1, x + cx * 0.3, y + 0.06, z + cz * 0.3, cx * k, U(1.5, 4.5) * strength, cz * k, U(0.8, 1.2), U(0.16, 0.26), U(0.65, 1.0), c, U(0.88, 1.14), 0.85, 1.3, 9.8, y);
-      if (i % 3 === 0) this._emit(2, x + cx * 0.5, y + 0.3, z + cz * 0.5, cx * k * 0.35, U(0.5, 1.3), cz * k * 0.35, U(2.4, 3.8), U(0.55, 0.85), U(1.8, 2.9), dustColor(c), U(0.9, 1.1), U(0.6, 0.9), 2.0, -0.2, y);
+      this._emit(1, x + cx * 0.3, y + 0.12, z + cz * 0.3, cx * k, U(1.2, 3.6) * strength, cz * k, U(0.7, 1.2), U(0.24, 0.36), U(0.8, 1.3), c, U(0.92, 1.06), 0.75, 1.5, 6, y);
+      if (i % 2 === 0) this._emit(2, x + cx * 0.5, y + 0.3, z + cz * 0.5, cx * k * 0.4, U(0.5, 1.4), cz * k * 0.4, U(2.4, 3.8), U(0.6, 0.9), U(1.6, 2.8) * (0.7 + 0.3 * strength), c, U(0.94, 1.06), U(0.55, 0.85), 2.0, -0.2, y);
+      for (let g = 0; g < 3; g++) this._emit(0, x + cx * 0.3, y + 0.05, z + cz * 0.3, cx * k * U(0.8, 1.6), U(1.5, 5) * strength, cz * k * U(0.8, 1.6), 1.2, U(0.01, 0.03), 0, c, U(0.6, 1.1), 0.95, 0.4, 14, y);
     }
   }
 
@@ -327,6 +321,18 @@ export class GroundFx {
     L.x = x; L.y = y; L.z = z; L.l = l1; L.r = r1; L.v = v1; L.step = Math.min(slope ? 0.6 : 1.3, Math.max(0.3, d * 0.9));   // القطع تطول مع السرعة فلا تُستهلك سريعاً
   }
 
+  /**
+   * بقعة تراب منثور على سطح صلب (حافة الإسفلت المجاور للتراب): تتراكم مع المرور، وتبهت أقدمها حين يمتلئ المخزن.
+   * key و hex: نوع التراب ولونه الخاص · size: نصف قطرها بالمتر · strength: كثافتها من 0 إلى 1
+   */
+  splat(x, y, z, key, hex = null, size = 0.5, strength = 0.2) {
+    const c = this._color(key, hex), i = this.head % MAXT, an = Math.random() * 6.283, ax = Math.cos(an) * size, az = Math.sin(an) * size, yy = y + 0.03, sd = Math.random();
+    this.tPos.array.set([x - ax + az, yy, z - az - ax, x + ax + az, yy, z + az - ax, x - ax - az, yy, z - az + ax, x + ax - az, yy, z + az + ax], i * 12);
+    this.tUv.array.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8); this.tSer.array.set([this.head, sd, 2, this.head, sd, 2, this.head, sd, 2, this.head, sd, 2], i * 12);
+    this.tAc.array.set([strength, 0, strength, 0, strength, 0, strength, 0], i * 8); this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12);
+    this.head++; this._tDirty = true;
+  }
+
   /** يُنادى كل إطار. focus (اختياري): موضع السيارة، ليُخفَّف الغبار الواقع بينها وبين الكاميرا */
   update(dt, camera, focus) {
     const { x, y, z, vx, vy, vz, age, life, s0, s1, rot, vr, kind, drag, grav, gy } = this;
@@ -347,7 +353,7 @@ export class GroundFx {
       u.uSunV.value.copy(this.sunDir).applyQuaternion(_q);
       u.uPx.value = (this.opts.viewHeight ? this.opts.viewHeight() : (typeof innerHeight !== 'undefined' ? innerHeight : 800)) * 0.5 * camera.projectionMatrix.elements[5];
     }
-    const wx = this.wind[0], wz = this.wind[1], hurry = (1 + (1 - this.auto) * 1.6) * (1 + 2.2 * this._over); let nd = 0;
+    const wx = this.wind[0], wz = this.wind[1], hurry = (1 + (1 - this.auto) * 1.6) * (1 + 4 * this._over); let nd = 0;
     for (let i = 0; i < this.n;) {
       age[i] += kind[i] === 2 ? dt * hurry : dt;
       let dead = age[i] >= life[i];
@@ -380,15 +386,15 @@ export class GroundFx {
     for (let k = 0; k < n; k++) {
       const i = ord[k], t = age[i] / life[i], kd = kind[i]; let s, a;
       if (kd === 0) { s = s0[i]; a = this.a0[i] * (1 - sm(0.75, 1, t)); }
-      else if (kd === 1) { s = s0[i] + (s1[i] - s0[i]) * Math.pow(t, 0.7); a = this.a0[i] * (1 - sm(0.5, 1, t)); }
-      else { s = s0[i] + (s1[i] - s0[i]) * (1 - (1 - t) * (1 - t)); a = this.a0[i] * sm(0, 0.03, t) * (1 - sm(0.5, 1, t)); }
+      else if (kd === 1) { s = s0[i] + (s1[i] - s0[i]) * Math.pow(t, 0.7); a = this.a0[i] * sm(0, 0.05, t) * (1 - sm(0.55, 1, t)); }
+      else { s = s0[i] + (s1[i] - s0[i]) * (1 - (1 - t) * (1 - t)); a = this.a0[i] * sm(0, 0.04, t) * (1 - sm(0.8, 1, t)); }   // تبدّد السحابة في الفيلم نفسه
       if (kd === 2) { const d = this._dp[i]; if (d > s * 1.6) cov += Math.min(1, s * s * kc / (d * d)); }
       P[k * 3] = x[i]; P[k * 3 + 1] = y[i]; P[k * 3 + 2] = z[i];
       C[k * 4] = this.cr[i]; C[k * 4 + 1] = this.cg[i]; C[k * 4 + 2] = this.cb[i]; C[k * 4 + 3] = a;
       M[k * 4] = s; M[k * 4 + 1] = rot[i]; M[k * 4 + 2] = kd; M[k * 4 + 3] = t;
       V[k * 4] = vx[i]; V[k * 4 + 1] = vy[i]; V[k * 4 + 2] = vz[i]; V[k * 4 + 3] = gy[i]; D[k] = this.seed[i];
     }
-    this.cover = cov; this._over += (Math.min(1, Math.max(0, (cov - COVER) / COVER)) - this._over) * Math.min(1, dt * 4);
+    this.cover = cov; this._over += (Math.min(1, Math.max(0, (cov - COVER * 0.7) / (COVER * 0.6))) - this._over) * Math.min(1, dt * 4);
     if (n) for (const a of [this.aPos, this.aCol, this.aMisc, this.aVel, this.aSeed]) {     // نرفع إلى البطاقة ما هو حيّ فقط
       if (a.clearUpdateRanges) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); }
       a.needsUpdate = true;
