@@ -170,6 +170,8 @@ export const TEXTURES = Object.keys(MAKE);
 const _photoWait = new Set();
 /** يُستدعى حين تنتهي صورة حقيقية من التحميل (ليعيد المحرّر الرسم) */
 export function onPhotoLoad(fn) { _photoWait.add(fn); }
+/** تُبلِّغ المنتظرين بأن صورة (من خارج هذا الملف، كصورة السماء) اكتمل تحميلها */
+export function photoReady(name) { for (const f of _photoWait) f(name); }
 function photo(name) {
   const img = new Image(), t = new THREE.Texture(img);
   t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;

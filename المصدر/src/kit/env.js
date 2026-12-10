@@ -3,44 +3,79 @@ import * as THREE from 'three';
 import { MeshBuilder, color } from './util.js';
 import { GROUNDS } from './format.js';
 import { surfaceMat, groundOpts } from './materials.js';
-import { getTexture } from './textures.js';
+import { getTexture, photoReady } from './textures.js';
+import { SKY_PANO, SKY_CLOUD, SKY_INFO } from './sky.gen.js';
 
+// السماء صورة حقيقية: بانوراما 360° مركّبة من صور المستخدم الأربع (تغطي القبّة كلها)، تُعرض في «نهار» كما هي تماماً.
+// وفي الغروب والليل والغائم، وعند اختيار لون للسماء: تُلوَّن السماء بتدرّج النمط، وتبقى الغيوم نفسها (من قناة الغيم) بألوان تناسبه.
 export const SKY = {
-  day: { top: [0.07, 0.36, 0.86], mid: [0.25, 0.55, 0.93], hor: [0.80, 0.89, 0.98], fog: 0xcfe4fb, near: 450, far: 2300, hs: 0xd6ebff, hg: 0x56643f, hemi: 0.75, sun: 0xfff4e2, sunI: 2.6, dir: [-0.45, 0.75, -0.5], cloud: 0xffffff, cop: 1, exposure: 1 },
-  sunset: { top: [0.13, 0.20, 0.46], mid: [0.86, 0.47, 0.36], hor: [1.0, 0.78, 0.50], fog: 0xf2b98f, near: 300, far: 2000, hs: 0xffd9bd, hg: 0x7a6558, hemi: 1.0, amb: 0.5, sun: 0xffb070, sunI: 2.6, dir: [-0.72, 0.42, -0.35], cloud: 0xffc8a8, cop: 0.95, exposure: 1.05 },
-  night: { top: [0.01, 0.015, 0.04], mid: [0.04, 0.055, 0.12], hor: [0.07, 0.09, 0.17], fog: 0x0a1020, near: 200, far: 1500, hs: 0x8597cc, hg: 0x2a3040, hemi: 0.95, amb: 0.5, sun: 0xb8c8ff, sunI: 1.1, dir: [0.4, 0.7, 0.3], cloud: 0x1c2338, cop: 0.55, exposure: 1.1, stars: true },
-  cloudy: { top: [0.50, 0.56, 0.63], mid: [0.66, 0.70, 0.75], hor: [0.83, 0.85, 0.87], fog: 0xcdd4da, near: 220, far: 1500, hs: 0xe8eef5, hg: 0x5f6458, hemi: 1.05, sun: 0xffffff, sunI: 1.1, dir: [-0.3, 0.85, -0.3], cloud: 0xdfe3e8, cop: 0.9, exposure: 1 },
+  day: { photo: true, top: [0.07, 0.36, 0.86], mid: [0.25, 0.55, 0.93], hor: [0.80, 0.89, 0.98], fog: 0xcfe4fb, near: 450, far: 2300, hs: 0xd6ebff, hg: 0x56643f, hemi: 0.75, sun: 0xfff4e2, sunI: 2.6, dir: [-0.45, 0.75, -0.5], cl: [[1, 1, 1], [0.60, 0.65, 0.73]], cop: 1, exposure: 1 },
+  sunset: { top: [0.13, 0.20, 0.46], mid: [0.86, 0.47, 0.36], hor: [1.0, 0.78, 0.50], fog: 0xf2b98f, near: 300, far: 2000, hs: 0xffd9bd, hg: 0x7a6558, hemi: 1.0, amb: 0.5, sun: 0xffb070, sunI: 2.6, dir: [-0.72, 0.42, -0.35], cl: [[1.0, 0.80, 0.60], [0.46, 0.33, 0.42]], cop: 0.97, exposure: 1.05 },
+  night: { top: [0.01, 0.015, 0.04], mid: [0.04, 0.055, 0.12], hor: [0.07, 0.09, 0.17], fog: 0x0a1020, near: 200, far: 1500, hs: 0x8597cc, hg: 0x2a3040, hemi: 0.95, amb: 0.5, sun: 0xb8c8ff, sunI: 1.1, dir: [0.4, 0.7, 0.3], cl: [[0.17, 0.20, 0.30], [0.035, 0.045, 0.085]], cop: 0.92, exposure: 1.1, stars: true },
+  cloudy: { top: [0.50, 0.56, 0.63], mid: [0.66, 0.70, 0.75], hor: [0.83, 0.85, 0.87], fog: 0xcdd4da, near: 220, far: 1500, hs: 0xe8eef5, hg: 0x5f6458, hemi: 1.05, sun: 0xffffff, sunI: 1.1, dir: [-0.3, 0.85, -0.3], cl: [[0.90, 0.92, 0.94], [0.52, 0.55, 0.60]], cop: 1, veil: 0.4, exposure: 1 },
 };
 
-function cloudTex(seed) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
-  let s = seed; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 22; i++) {
-    const x = 40 + R() * 176, y = 56 + R() * 34, r = 14 + R() * 28, gr = g.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, 'rgba(255,255,255,.95)'); gr.addColorStop(0.6, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+// صورتا السماء تُحمَّلان مرة واحدة ويتشاركهما كل عالم
+let _sky = null;
+function skyTextures() {
+  if (_sky) return _sky;
+  const low = typeof navigator !== 'undefined' && ((navigator.deviceMemory && navigator.deviceMemory <= 2) || /Android/i.test(navigator.userAgent || ''));   // الأجهزة الضعيفة: نسخة أصغر
+  const mk = (src, max, on) => {
+    const t = new THREE.Texture(); t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false;
+    if (typeof Image !== 'undefined') {
+      const img = new Image();
+      img.onload = () => {
+        let im = img;
+        if (img.width > max) { im = document.createElement('canvas'); im.width = max; im.height = Math.round(max * img.height / img.width); im.getContext('2d').drawImage(img, 0, 0, im.width, im.height); }
+        t.image = im; t.needsUpdate = true; t.userData.ready = true; if (on) on(img); photoReady('sky');
+      };
+      img.src = src;
+    }
+    return t;
+  };
+  _sky = { cloudData: null };
+  _sky.pano = mk(SKY_PANO, low ? 4096 : 8192);
+  _sky.cloud = mk(SKY_CLOUD, 2048, (img) => {   // نسخة صغيرة من قناة الغيم على المعالج: لإخفاء النجوم التي خلف الغيوم
+    const c = document.createElement('canvas'); c.width = 512; c.height = 128; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 512, 128); _sky.cloudData = g.getImageData(0, 0, 512, 128).data;
+  });
+  return _sky;
 }
+const SKY_FRAG = `
+uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uLit; uniform vec3 uShade; uniform sampler2D uPano; uniform sampler2D uCloud;
+uniform float uRot; uniform float uPhoto; uniform float uReady; uniform float uCop; uniform float uVeil;
+varying vec3 vP;
+void main() {
+  vec3 d = normalize(vP); float h = clamp(d.y, 0.0, 1.0);
+  vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.18, 0.7, h));
+  if (uReady > 0.5) {
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + uRot, asin(h) * 0.63661977);
+    vec3 p = texture2D(uPano, uv).rgb;
+    if (uPhoto > 0.5) c = p;
+    else {
+      float a = texture2D(uCloud, uv).r, lum = dot(p, vec3(0.299, 0.587, 0.114));
+      float t = smoothstep(0.42, 0.95, (lum - (1.0 - a) * 0.36) / max(a, 0.12));   // لمعان الغيمة نفسها (بعد طرح نصيب السماء عند الأطراف الرقيقة)
+      a = clamp(a * uCop + uVeil * smoothstep(0.0, 0.2, h) * (1.0 - a), 0.0, 1.0);
+      c = mix(c, mix(uShade, uLit, t), a);
+    }
+  }
+  gl_FragColor = vec4(c, 1.0);
+}`;
 
 export class Env {
   constructor(scene) {
     this.scene = scene; this.group = new THREE.Group(); this.group.name = 'env'; scene.add(this.group);
+    const st = skyTextures(), V3 = () => ({ value: new THREE.Vector3() });
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uTop: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHor: { value: new THREE.Vector3() } },
+      uniforms: { uTop: V3(), uMid: V3(), uHor: V3(), uLit: V3(), uShade: V3(), uPano: { value: st.pano }, uCloud: { value: st.cloud }, uRot: { value: 0 }, uPhoto: { value: 1 }, uReady: { value: 0 }, uCop: { value: 1 }, uVeil: { value: 0 } },
       vertexShader: 'varying vec3 vP;void main(){vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: 'uniform vec3 uTop;uniform vec3 uMid;uniform vec3 uHor;varying vec3 vP;void main(){float h=clamp(vP.y,0.,1.);vec3 c=mix(uHor,uMid,smoothstep(0.,.18,h));c=mix(c,uTop,smoothstep(.18,.7,h));gl_FragColor=vec4(c,1.);}',
+      fragmentShader: SKY_FRAG,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), this.skyMat); this.sky.renderOrder = -10; this.sky.frustumCulled = false; scene.add(this.sky);
-    this.clouds = new THREE.Group(); scene.add(this.clouds);
-    const ct = [cloudTex(7), cloudTex(19), cloudTex(31)]; let s = 5; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 34; i++) {
-      const a = R() * Math.PI * 2, d = 900 + R() * 1500, sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: ct[i % 3], transparent: true, depthWrite: false, fog: false }));
-      const sz = 180 + R() * 260; sp.scale.set(sz, sz / 2, 1); sp.position.set(Math.cos(a) * d, 120 + R() * 420 + d * 0.08, Math.sin(a) * d); this.clouds.add(sp);
-    }
+    let s = 5; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
     const n = 1200, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const u = R() * Math.PI * 2, v = Math.acos(R() * 0.95); pos[i * 3] = Math.cos(u) * Math.sin(v) * 2600; pos[i * 3 + 1] = Math.cos(v) * 2600 + 60; pos[i * 3 + 2] = Math.sin(u) * Math.sin(v) * 2600; }
+    this.starPos = pos.slice(); this._starKey = '';
     this.stars = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.9 }));
     this.stars.visible = false; this.stars.frustumCulled = false; scene.add(this.stars);
     this.hemi = new THREE.HemisphereLight(0xd6ebff, 0x56643f, 0.75); scene.add(this.hemi);
@@ -105,20 +140,40 @@ export class Env {
       top.set(c.r, c.g, c.b); const w = new THREE.Vector3(1, 1, 1);
       if (world.sky === 'night') { mid.copy(top).multiplyScalar(0.8); hor.copy(top).multiplyScalar(1.3); } else { mid.copy(top).lerp(w, 0.38); hor.copy(top).lerp(w, 0.78); }
     }
-    u.uTop.value.copy(top); u.uMid.value.copy(mid); u.uHor.value.copy(hor);
-    const fogC = world.skyColor && world.sky !== 'night' ? new THREE.Color(hor.x, hor.y, hor.z) : new THREE.Color(S.fog);
+    const photo = !!S.photo && !world.skyColor;                 // الصورة كما هي (نهار بلا لون مختار)
+    if (photo) { top.set(...SKY_INFO.zenith); hor.set(...SKY_INFO.haze); mid.copy(top).lerp(hor, 0.35); }   // ريثما تُحمَّل الصورة: تدرّج بألوانها
+    u.uTop.value.copy(top); u.uMid.value.copy(mid); u.uHor.value.copy(hor); u.uPhoto.value = photo ? 1 : 0;
+    u.uLit.value.set(...S.cl[0]); u.uShade.value.set(...S.cl[1]); u.uCop.value = S.cop; u.uVeil.value = S.veil || 0;
+    this.sunDir.set(...S.dir).normalize();
+    u.uRot.value = (SKY_INFO.sunAz + 180) / 360 - Math.atan2(this.sunDir.z, this.sunDir.x) / (2 * Math.PI);   // شمس الصورة في جهة ضوء المشهد
+    let fogC;
+    if (photo) fogC = new THREE.Color().setRGB(...SKY_INFO.haze, THREE.SRGBColorSpace);   // ضباب المسافة = لون أفق الصورة تماماً (الضباب يُمزج بعد منحنى الألوان فيظهر بلونه كما هو)
+    else fogC = world.skyColor && world.sky !== 'night' ? new THREE.Color(hor.x, hor.y, hor.z) : new THREE.Color(S.fog);
     this.scene.fog.color.copy(fogC); this.scene.fog.near = S.near; this.scene.fog.far = S.far;
     this.hemi.color.set(S.hs); this.hemi.groundColor.set(S.hg); this.hemi.intensity = S.hemi * L;
     this.amb.intensity = (S.amb === undefined ? 0.3 : S.amb) * L; this.amb.color.set(S.hs);
-    this.sun.color.set(S.sun); this.sun.intensity = S.sunI * L; this.sunDir.set(...S.dir).normalize();
-    for (const sp of this.clouds.children) { sp.material.color.set(S.cloud); sp.material.opacity = S.cop; }
-    this.stars.visible = !!S.stars; this.exposure = S.exposure; this.night = world.sky === 'night';
+    this.sun.color.set(S.sun); this.sun.intensity = S.sunI * L;
+    this.stars.visible = !!S.stars; this.exposure = S.exposure; this.night = world.sky === 'night'; this._starKey = '';
+  }
+
+  /** النجوم التي خلف الغيوم تُخفى (بحسب قناة الغيم ودوران الصورة الحالي) */
+  _stars() {
+    const st = skyTextures(), u = this.skyMat.uniforms, key = (st.cloudData ? 1 : 0) + ':' + u.uRot.value.toFixed(4) + ':' + u.uCop.value;
+    if (key === this._starKey) return; this._starKey = key;
+    const src = this.starPos, dst = this.stars.geometry.attributes.position.array, D = st.cloudData; let k = 0;
+    for (let i = 0; i < src.length; i += 3) {
+      const x = src[i], y = src[i + 1], z = src[i + 2];
+      if (D) { const r = Math.hypot(x, y, z), uu = (((Math.atan2(z, x) / (2 * Math.PI) + u.uRot.value) % 1) + 1) % 1, vv = Math.asin(Math.max(0, y / r)) / (Math.PI / 2); if (D[((Math.min(127, Math.floor((1 - vv) * 128)) * 512) + Math.min(511, Math.floor(uu * 512))) * 4] / 255 * u.uCop.value > 0.22) continue; }
+      dst[k++] = x; dst[k++] = y; dst[k++] = z;
+    }
+    this.stars.geometry.setDrawRange(0, k / 3); this.stars.geometry.attributes.position.needsUpdate = true;
   }
 
   /** يُنادى كل إطار: السماء تتبع الكاميرا، والظل يتبع نقطة الاهتمام، والماء يتحرّك */
   update(dt, camera, focus, radius = 60) {
     this.sky.position.copy(camera.position); this.stars.position.copy(camera.position);
-    this.clouds.position.set(camera.position.x, 0, camera.position.z);
+    const st = skyTextures(), u = this.skyMat.uniforms; u.uReady.value = st.pano.userData.ready && (u.uPhoto.value > 0.5 || st.cloud.userData.ready) ? 1 : 0;
+    if (this.stars.visible) this._stars();
     const f = focus || camera.position, sc = this.sun.shadow.camera;
     this.sun.position.copy(f).addScaledVector(this.sunDir, Math.max(120, radius * 2)); this.sun.target.position.copy(f);
     if (sc.right !== radius) { sc.left = sc.bottom = -radius; sc.right = sc.top = radius; sc.near = 1; sc.far = Math.max(400, radius * 5); sc.updateProjectionMatrix(); }
