@@ -75,16 +75,19 @@ export function initView(host) {
     renderer.setSize(w, h); ed.camera.aspect = w / h; ed.camera.updateProjectionMatrix(); ed.invalidate();
   };
   addEventListener('resize', resize); resize();
-  let last = performance.now(), slow = 0, fast = 0, level = 0;
+  let last = performance.now(), slow = 0, fast = 0, level = 0, anim = 0;
   const loop = (t) => {
     requestAnimationFrame(loop);
     const dt = Math.min(0.05, (t - last) / 1000), raw = t - last; last = t;
     ed.emit('frame', dt);
     let draw = ed._dirty;
     if (!ed.playing) { if (rig.update(dt)) draw = true; } else draw = true;
+    const wet = !ed.playing && ed.world.hasWater;               // الماء يتحرك وأمواجه تتقدّم وتنحسر: نرسمه نحو 30 مرة في الثانية
+    if (wet) { anim += raw; if (anim >= 33) draw = true; }
     if (!draw) return;
     ed._dirty = false;
-    if (!ed.playing) ed.world.env.update(0, ed.camera, rig.target, clamp(rig.dist * 0.9, 50, 420));
+    const adt = wet ? Math.min(0.1, anim / 1000) : 0; anim = 0;
+    if (!ed.playing) ed.world.env.update(adt, ed.camera, rig.target, clamp(rig.dist * 0.9, 50, 420));
     ed.emit('render', dt);
     renderer.toneMappingExposure = ed.world.env.exposure;
     renderer.render(scene, ed.camera);

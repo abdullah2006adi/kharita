@@ -32,16 +32,21 @@ export function groundOpts(G, custom) {
   return o.bright || o.exact || o.st ? o : undefined;
 }
 
-/** سطح بخامة مكرّرة ولون (أرض، طريق، مساحة، جدار) */
+// ترتيب الطبقات المسطّحة على الأرض بإزاحة العمق (وحداتها بدقّة مخزن العمق نفسه، فيبقى الترتيب صحيحاً من أي بُعد):
+// المساحات بحسب ترتيبها (الأعلى فوق) · ثم الطرق فوقها · ثم خطوط الطرق · ثم علامات اللعب · ثم آثار الإطارات
+export const LAYERS = 60;
+export const areaUnits = (L) => -(4 + Math.min(Math.max(0, L | 0), LAYERS));
+export const ROAD_UNITS = -70, MARK_UNITS = -78, MARKER_UNITS = -84, DECAL_UNITS = -90;
+/** سطح بخامة مكرّرة ولون (أرض، طريق، مساحة، جدار). offset: 1 مساحة (extra.layer ترتيبها) · 2 طريق */
 export function surfaceMat(texName, hex, offset = 0, extra) {
   const key = `s|${texName}|${hex}|${offset}|${extra ? JSON.stringify(extra) : ''}`;
   return get(key, () => {
-    const { bright, exact, soft, ruts, st, ...rest } = extra || {};
+    const { bright, exact, soft, ruts, st, layer, ...rest } = extra || {};
     const m = new THREE.MeshLambertMaterial({ map: texName ? getTexture(texName) : null, color: color(hex).clone(), ...rest });
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
     if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st); }
     if (soft) softLook(m, !!ruts);
-    if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -offset; m.polygonOffsetUnits = -offset * 4; }
+    if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -offset; m.polygonOffsetUnits = offset === 1 ? areaUnits(layer) : offset === 2 ? ROAD_UNITS : -offset * 4; }
     return m;
   });
 }
@@ -150,7 +155,7 @@ export function glowMat() {
 export function lineMat(yellow) {
   return get(yellow ? 'marksY' : 'marks', () => {
     const m = new THREE.MeshLambertMaterial({ color: yellow ? 0xdcb12c : 0xe4e2da });
-    m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -16; return m;
+    m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = MARK_UNITS; return m;
   });
 }
 export function basicMat(hex, opts = {}) {

@@ -71,7 +71,7 @@ export class Physics {
   }
 
   /**
-   * يدفع الجسم خارج العوائق. a = { x, z, y (القدمان), r, h (الطول), step (أعلى درجة يصعدها), car }
+   * يدفع الجسم خارج العوائق. a = { x, z, y (القدمان), r, h (الطول), step (أعلى درجة يصعدها), car, on (شكل الطريق الذي يسير عليه الجسم الآن، اختياري) }
    * يعيد أقوى صدمة: { nx, nz, depth, item } أو null. onPush(item) يُنادى عند صدم جسم خفيف بسيارة.
    */
   collide(a, onPush) {
@@ -122,7 +122,8 @@ export class Physics {
         }
         if (!best) continue;
         const top = best.ry + sh.lift, sgn = best.lat >= 0 ? 1 : -1, nx = best.tz * sgn, nz = -best.tx * sgn, al = Math.abs(best.lat);
-        if (top <= a.y + a.step) {
+        const along = a.on === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
+        if (top <= a.y + a.step || along) {
           if (sh.rails && best.ry >= RAIL_MIN && a.y < top + RAIL_H - 0.05 && a.y > top - 1.5 && !best.end) {
             const lim = hw - RAIL_T - a.r;
             if (al < hw && al > lim && lim > 0) { const p = al - lim; a.x -= nx * p; a.z -= nz * p; moved = true; note(-nx, -nz, p, { rail: true }); }

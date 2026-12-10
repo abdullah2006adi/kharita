@@ -9,7 +9,7 @@ const ICONS = ['hand-pointing', 'square', 'wave-sine', 'line-segment', 'road-hor
   'copy', 'trash', 'arrows-clockwise', 'arrows-out', 'arrow-fat-up', 'arrows-out-cardinal', 'plus', 'minus', 'check', 'x', 'hash', 'infinity',
   'car', 'person-simple-walk', 'airplane-tilt', 'arrow-clockwise', 'arrow-counter-clockwise', 'magnifying-glass-plus', 'magnifying-glass-minus', 'house',
   'cube-focus', 'clipboard-text', 'pencil-simple', 'arrow-left', 'arrows-horizontal', 'arrows-vertical', 'sign-out', 'warning-circle', 'info', 'lightbulb',
-  'image-square', 'stack-plus', 'check-circle', 'map-pin', 'hand-grabbing', 'mouse-simple', 'hand-tap', 'export', 'sliders', 'eye', 'target', 'sparkle', 'cube', 'path', 'bridge', 'file-arrow-up', 'caret-down'];
+  'image-square', 'stack-plus', 'check-circle', 'map-pin', 'hand-grabbing', 'mouse-simple', 'hand-tap', 'export', 'sliders', 'eye', 'target', 'sparkle', 'cube', 'path', 'bridge', 'file-arrow-up', 'caret-down', 'stack', 'arrow-line-up', 'arrow-up', 'arrow-down', 'arrow-line-down'];
 const ic = {};
 for (const n of ICONS) {
   const svg = fs.readFileSync(`node_modules/@phosphor-icons/core/assets/duotone/${n}-duotone.svg`, 'utf8');

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DEG, color, MeshBuilder } from './util.js';
 import { MARKERS } from './format.js';
 import { textTexture } from './textures.js';
+import { MARKER_UNITS } from './materials.js';
 import { registerPrefab, buildPrefab } from './prefabs.js';
 
 registerPrefab('_plane', { name: 'طائرة', group: '_', hit: 'none', parts: [
@@ -24,7 +25,7 @@ registerPrefab('_person', { name: 'شخص', group: '_', hit: 'none', tint: '#ef4
 const _mats = new Map();
 function flat(hex, opacity = 1) {
   const k = hex + opacity; let m = _mats.get(k);
-  if (!m) { m = new THREE.MeshBasicMaterial({ color: color(hex).clone(), transparent: opacity < 1, opacity, depthWrite: opacity >= 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -24 }); _mats.set(k, m); }
+  if (!m) { m = new THREE.MeshBasicMaterial({ color: color(hex).clone(), transparent: opacity < 1, opacity, depthWrite: opacity >= 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: MARKER_UNITS }); _mats.set(k, m); }
   return m;
 }
 function arrowGeo(len, w) { // سهم مسطّح على الأرض يشير إلى +z

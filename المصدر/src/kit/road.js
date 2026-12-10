@@ -130,18 +130,22 @@ export class RoadShape {
     if (px < b.x0 || px > b.x1 || pz < b.z0 || pz > b.z1) return null;
     const cell = this.grid.at(px, pz); if (!cell) return null;
     const { x, z, y, N, closed, segs } = this, hw2 = this.hw * this.hw;
-    let best = null;
+    // الارتفاع من القطعة التي تقع النقطة في مداها (لا من عقد القطع المجاورة، وإلا سبق الارتفاعُ موضعَه على المنحدر بعرض الطريق
+    // فتقفز السيارة أو تغوص في المنحدر). وعند المنعطف من الخارج، حيث لا قطعة تحويها: أقرب عقدة
+    let best = null, joint = null, jd = Infinity;
     for (let q = 0; q < cell.length; q++) {
       const i = cell[q], j = (i + 1) % N, dx = x[j] - x[i], dz = z[j] - z[i], L2 = dx * dx + dz * dz || 1e-9;
       let t = ((px - x[i]) * dx + (pz - z[i]) * dz) / L2;
       if (!closed && ((i === 0 && t < -0.01) || (i === segs - 1 && t > 1.01))) continue;
+      const inside = t >= -1e-3 && t <= 1 + 1e-3;
       t = clamp(t, 0, 1);
-      const cx = x[i] + dx * t, cz = z[i] + dz * t;
-      if ((px - cx) * (px - cx) + (pz - cz) * (pz - cz) > hw2) continue;
+      const cx = x[i] + dx * t, cz = z[i] + dz * t, d2 = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+      if (d2 > hw2) continue;
       const yy = y[i] + (y[j] - y[i]) * t + this.lift;
-      if (yy <= yMax && (best === null || yy > best)) best = yy;
+      if (yy > yMax) continue;
+      if (inside) { if (best === null || yy > best) best = yy; } else if (d2 < jd) { jd = d2; joint = yy; }
     }
-    return best;
+    return best !== null ? best : joint;
   }
 
   /** نقطة على المحور عند المسافة s */

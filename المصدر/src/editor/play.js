@@ -176,10 +176,11 @@ function drive(dt) {
     vl *= Math.exp(-g * dt); if (!hb && vf > 2) vf += (before - Math.abs(vl)) * 0.18;
   } else S.yr *= Math.pow(0.4, dt);
   S.vx = fx * vf + lx * vl; S.vz = fz * vf + lz * vl;
+  const onRoad = S.ground ? ed.world.roadUnder(S.x, S.z, S.y) : null;       // الطريق الذي تقف عليه السيارة قبل أن تتحرك في هذا الإطار
   S.h += S.yr * dt; S.x += S.vx * dt; S.z += S.vz * dt;
-  // الاصطدام: دائرتان أمامية وخلفية كما في اللعبة
+  // الاصطدام: دائرتان أمامية وخلفية كما في اللعبة (والطريق الذي تسير عليه السيارة لا يصدّها منحدره، فتصعد الجسر)
   for (const sg of [1, -1]) {
-    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.y, r: 1.05, h: 1.4, step: 0.45, car: true }, ax = a.x, az = a.z;
+    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.y, r: 1.05, h: 1.4, step: 0.45, car: true, on: onRoad }, ax = a.x, az = a.z;
     const hit = ph.collide(a, onPush); if (!hit) continue;
     S.x += a.x - ax; S.z += a.z - az;
     if (hit.depth > 0.011) {
@@ -192,8 +193,9 @@ function drive(dt) {
     }
   }
   // الارتفاع: التصاق بالسطح، وطيران عند القمم ونهايات المنحدرات
-  const gy = ph.floorY(S.x, S.z, S.y + 0.6, true), free = S.y + S.vy * dt - 0.5 * G * dt * dt;
-  const yF = ph.floorY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.1, true), yB = ph.floorY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.1, true);
+  const reach = S.y + 0.6 + Math.hypot(S.vx, S.vz) * dt * 1.3;       // على منحدر الطريق: ما تصعده السيارة في هذا الإطار مهما سرعت أو بطؤ الجهاز
+  const gy = Math.max(ph.floorY(S.x, S.z, S.y + 0.6, true), S.ground ? ed.world.groundY(S.x, S.z, reach) : -1e9), free = S.y + S.vy * dt - 0.5 * G * dt * dt;
+  const yF = Math.max(ph.floorY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.1, true), ed.world.groundY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.8)), yB = Math.max(ph.floorY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.1, true), ed.world.groundY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.8));
   if (gy >= free - (S.ground ? 0.12 : 0.002)) {         // السيارة تلتصق بالنزلات الناعمة ولا تطير إلا عند الحواف
     const landed = !S.ground, both = yF > gy - 0.7 && yB > gy - 0.7;
     let raw = clamp((yF - yB) / 2.8, -0.9, 0.9); if (Math.abs(yF - yB) < 0.2) raw = 0; // فروق الأرصفة الصغيرة لا تُحسب ميلاً
@@ -245,8 +247,9 @@ function walk(dt) {
   const wd = W.ground ? ed.world.waterAt(W.x, W.z, W.y) : 0, wk = clamp(wd / 0.9, 0, 1), wg = W.ground;     // الماء يبطئ المشي بقدر عمقه
   const sp = (K.run ? 5.9 : 4.7) * (1 - 0.55 * wk), fx = Math.sin(W.yaw), fz = Math.cos(W.yaw), k = Math.min(1, dt * (W.ground ? 12 : 2.5));
   W.vx += ((fx * f - fz * s) * sp - W.vx) * k; W.vz += ((fz * f + fx * s) * sp - W.vz) * k;
+  const onRoadW = W.ground ? ed.world.roadUnder(W.x, W.z, W.y) : null;
   W.x += W.vx * dt; W.z += W.vz * dt;
-  const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5 }; ph.collide(a); W.x = a.x; W.z = a.z;
+  const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5, on: onRoadW }; ph.collide(a); W.x = a.x; W.z = a.z;
   if (W.ground && K.brake) { W.vy = 7.1; W.ground = false; K.brake = ed.touch ? 0 : K.brake; }
   const gy = ph.floorY(W.x, W.z, W.y + 0.5), free = W.y + W.vy * dt - 0.5 * G * dt * dt;
   if (W.vy <= 0 && gy >= free - (W.ground ? 0.3 : 0.002)) { W.y = gy; W.vy = 0; W.ground = true; } else { W.y = free; W.vy -= G * dt; W.ground = false; }

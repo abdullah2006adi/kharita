@@ -43,6 +43,18 @@ function styToRoad(v, r, isDefaults) {
 /** يطبّق ستايلاً على مساحة (أو على إعدادات أداة المساحة) */
 function styToArea(v, a) { const k = v.slice(2); if (v[0] === 'r') { presetToArea(k, a); a.shape = 'rect'; } else { a.type = k; delete a.road; delete a.color; } if (!isWater(a)) { delete a.depth; delete a.waves; } }
 const isWater = (a) => a.type === 'water' && !a.road;
+/** ترتيب طبقات المساحات: فوق المساحة المتداخلة التي فوقها أو تحت التي تحتها، أو فوق الكل أو تحت الكل */
+function moveLayer(e, how) {
+  const A = ed.map.areas, i = A.indexOf(e); if (i < 0) return;
+  const R = (a) => Math.hypot(a.size[0], a.size[1]) / 2, hit = (a) => a !== e && Math.hypot(a.pos[0] - e.pos[0], a.pos[1] - e.pos[1]) < R(a) + R(e);
+  let j = -1;
+  if (how === 'top') j = A.length - 1; else if (how === 'bottom') j = 0;
+  else if (how === 'up') { for (let k = i + 1; k < A.length; k++) if (hit(A[k])) { j = k; break; } }
+  else for (let k = i - 1; k >= 0; k--) if (hit(A[k])) { j = k; break; }
+  if (j < 0 || j === i) { toast(how === 'top' || how === 'up' ? 'هي فوق كل المساحات المتداخلة معها' : 'هي تحت كل المساحات المتداخلة معها'); return; }
+  A.splice(i, 1); A.splice(j, 0, e); ed.world.relayer(); commit(); ed.invalidate();
+  toast({ top: 'صارت فوق كل المساحات', bottom: 'صارت تحت كل المساحات', up: 'صعدت فوق المساحة التي كانت فوقها', down: 'نزلت تحت المساحة التي كانت تحتها' }[how]);
+}
 const DEP = (v) => r2(v) + ' م';
 /** عمق الماء وأمواج الشاطئ (لمساحة الماء)، أو ارتفاع التلّ (لغيرها) */
 function areaExtra(a, hill) {
@@ -99,6 +111,11 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
     S.push(...areaExtra(e, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
+    S.push({ t: 'label', icon: 'stack', text: 'ترتيب الطبقة' },
+      { t: 'btn', icon: 'arrow-line-up', label: 'فوق الكل', title: 'اجعلها فوق كل المساحات', fn: () => moveLayer(e, 'top') },
+      { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'اجعلها فوق المساحة المتداخلة التي فوقها', fn: () => moveLayer(e, 'up') },
+      { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'اجعلها تحت المساحة المتداخلة التي تحتها', fn: () => moveLayer(e, 'down') },
+      { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'اجعلها تحت كل المساحات', fn: () => moveLayer(e, 'bottom') });
     tail();
     if (showNums) S.push({ t: 'nums', fields: [
       { label: 'x', get: () => e.pos[0], set: (v) => { e.pos[0] = v; } }, { label: 'z', get: () => e.pos[1], set: (v) => { e.pos[1] = v; } },

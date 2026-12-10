@@ -46,7 +46,7 @@ export class World {
     let hills = false;                                     // تغيّر تلّ (أُضيف أو عُدّل أو حُذف): ما فوقه يُعاد إلصاقه بالسطح
     for (const kind of KINDS) for (const e of map[kind]) {
       seen.add(e._id); const v = this.views.get(e._id);
-      if (v && v.sig === JSON.stringify(e)) { v.e = e; continue; }
+      if (v && v.sig === JSON.stringify(e) && (kind !== 'areas' || v.layer === map.areas.indexOf(e))) { v.e = e; continue; }   // المساحة تُعاد إن تغيّر ترتيبها
       if (kind === 'areas' && (e.height > 0 || (v && v.hill))) hills = true;
       if (kind === 'roads') roads = true; else todo.push([kind, e]);
     }
@@ -155,7 +155,7 @@ export class World {
       o = buildWall(e); const f = wallFrame(e); o.position.y += this.footY('walls', e);
       o.userData.box = new THREE.Box3(new THREE.Vector3(-f.len / 2, 0, -e.thick / 2), new THREE.Vector3(f.len / 2, e.height, e.thick / 2));
     } else if (kind === 'areas') {
-      o = buildArea(e, this.map.areas.indexOf(e)); v.hill = hillH(e) > 0;
+      v.layer = this.map.areas.indexOf(e); o = buildArea(e, v.layer); v.hill = hillH(e) > 0;
       o.userData.box = new THREE.Box3(new THREE.Vector3(-e.size[0] / 2, 0, -e.size[1] / 2), new THREE.Vector3(e.size[0] / 2, Math.max(0.06, hillH(e)), e.size[1] / 2));
     } else if (kind === 'objects') {
       o = e.type.startsWith('model:') ? buildModel(e.type.slice(6), e.color) : (buildPrefab(e.type, e) || buildModel('\u0000'));
@@ -185,7 +185,17 @@ export class World {
   }
   refreshAllRoads() { for (const r of this.map.roads) this._shape(r); for (const r of this.map.roads) this._build('roads', r); this.restick(); }
   refreshEnv() { this.env.apply(this.map.world); }
-  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); } }
+  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') this.relayer(); } }
+  /** بعد تغيير ترتيب المساحات (أو حذف إحداها): يُعاد بناء ما تغيّرت طبقته */
+  relayer() { if (this.map) this.map.areas.forEach((a, i) => { const v = this.views.get(a._id); if (v && v.layer !== i) this._build('areas', a); }); }
+  /** في الخريطة ماء (يتحرك سطحه وأمواجه فيُرسم المشهد باستمرار) */
+  get hasWater() { const m = this.map; return !!m && (m.areas.some((a) => a.type === 'water' && !a.road) || m.roads.some((r) => r.ground === 'water')); }
+  /** الطريق الذي يقف عليه جسم عند (x,z) وقدماه على ارتفاع y، أو null */
+  roadUnder(x, z, y) {
+    if (!this.map) return null;
+    for (const r of this.map.roads) { const v = this.views.get(r._id); if (!v || !v.shape) continue; const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && Math.abs(h - y) < 0.4) return v.shape; }
+    return null;
+  }
 
   /** يعيد وضع العناصر الملتصقة بالسطح بعد تغيّر الطرق أو التلال */
   restick() {

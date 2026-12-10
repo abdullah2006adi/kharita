@@ -3,7 +3,7 @@
 // الأرض المجاورة من تحته (تداخل طبيعي) وزبد خفيف. ومع «أمواج الشاطئ» يتقدّم الماء على اليابسة ثم ينحسر ويترك الرمل مبتلّاً.
 import * as THREE from 'three';
 import { SKY_GLSL } from './skyglsl.js';
-import { INV_GLSL } from './materials.js';
+import { INV_GLSL, areaUnits, ROAD_UNITS } from './materials.js';
 import { WATER_OUT, WAVE_AMP } from './terrain.js';
 
 const V3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
@@ -56,10 +56,14 @@ void main() {
   float tt = clamp(e / uArea.w, 0.0, 1.0), bed = e > 0.0 ? uArea.z * tt * tt * (3.0 - 2.0 * tt) : e * ${WATER_OUT.toFixed(5)};
   vec2 p = vW.xz;
   // أمواج الشاطئ: منسوب الماء يرتفع سريعاً ثم ينحسر على مهل، وتوقيته يختلف من موضع لآخر على طول الشاطئ
-  float surge = 0.0, rise = 0.0, sph = 0.0;
+  float surge = 0.0, rise = 0.0, sph = 0.0, crest = 0.0, ph0 = 0.0;
   if (uMode.y > 0.0) {
-    sph = fract(uTime * 0.09 + texture2D(uWaterTex, p * 0.0033).b * 1.6 + (p.x - p.y) * 0.0017);
-    surge = uMode.y * (sph < 0.3 ? smoothstep(0.0, 0.3, sph) : 1.0 - smoothstep(0.3, 1.0, sph)); rise = sph < 0.3 ? 1.0 : 0.0;
+    ph0 = texture2D(uWaterTex, p * 0.0033).b * 1.6 + (p.x - p.y) * 0.0017;          // توقيت الموجة يختلف قليلاً على طول الشاطئ
+    sph = fract(uTime / 8.0 + ph0);                                                   // دورة موجة كل 8 ثوانٍ عند خط الشاطئ
+    surge = uMode.y * (sph < 0.25 ? smoothstep(0.0, 0.25, sph) : 1.0 - smoothstep(0.25, 1.0, sph)); rise = sph < 0.25 ? 1.0 : 0.0;
+    // الموجات القادمة: خطوط تتقدّم نحو الشاطئ (طولها 13 م) وتصل إليه في لحظة بدء المدّ نفسها
+    float f = fract(uTime / 8.0 + ph0 + max(e, 0.0) / 13.0), dc = min(f, 1.0 - f);
+    crest = smoothstep(0.07, 0.0, dc) + 0.45 * smoothstep(0.0, 0.02, f) * smoothstep(0.2, 0.03, f);   // القمّة، وزبد يتخلّف وراءها
   }
   float h = bed + surge;
   if (h <= 0.0) {                                   // يابسة: إن كانت الموجة تبلغها فرملها مبتلّ داكن (أدكن قرب الماء وبُعيد انحسار الموجة)
@@ -99,6 +103,7 @@ void main() {
   float fn = texture2D(uWaterTex, p * 0.21 + uTime * vec2(0.03, -0.02)).b * 0.6 + texture2D(uWaterTex, p * 0.57 - uTime * vec2(0.02, 0.05)).b * 0.4;
   float foam = smoothstep(0.12, 0.0, h) * smoothstep(0.40, 0.62, fn) * 0.85;
   foam = max(foam, rise * smoothstep(0.24, 0.02, h) * smoothstep(0.30, 0.55, fn));
+  foam = max(foam, crest * smoothstep(1.3, 0.3, h) * smoothstep(0.02, 0.15, h) * smoothstep(0.25, 0.6, fn) * 0.95);   // الموجة تنكسر زبداً أبيض في الماء الضحل
   foam = max(foam, (1.0 - rise) * uMode.y * 2.0 * smoothstep(0.10, 0.0, h) * smoothstep(0.52, 0.7, fn));
   Cpm = mix(Cpm, vec3(0.80) * uLight, foam); alpha = mix(alpha, 1.0, foam);
   float edge = smoothstep(0.0, 0.03, h); Cpm *= edge; alpha *= edge;
@@ -109,7 +114,7 @@ void main() {
   gl_FragColor = vec4(o * alpha, alpha);
 }`;
 
-/** مادة سطح الماء. o: { hw, hd, depth, beach, shape: 0 مستطيل | 1 دائرة | 2 شريط طريق, waves, tile, color } */
+/** مادة سطح الماء. o: { hw, hd, depth, beach, shape: 0 مستطيل | 1 دائرة | 2 شريط طريق, waves, tile, color, layer (ترتيب المساحة) } */
 export function waterMaterial(o) {
   if (!WATER_U.uWaterTex.value) WATER_U.uWaterTex.value = makeWaterTex();
   const tint = new THREE.Vector3(0.01, 0.085, 0.17);
@@ -117,6 +122,7 @@ export function waterMaterial(o) {
   return new THREE.ShaderMaterial({
     uniforms: { ...WATER_U, uArea: { value: new THREE.Vector4(o.hw, o.hd || 1, o.depth, o.beach) }, uMode: { value: new THREE.Vector3(o.shape || 0, o.waves ? WAVE_AMP : 0, o.tile || 1) }, uTint: { value: tint } },
     vertexShader: W_VERT, fragmentShader: W_FRAG, transparent: true, depthWrite: false, fog: false,
+    polygonOffset: true, polygonOffsetFactor: o.shape === 2 ? -2 : -1, polygonOffsetUnits: o.shape === 2 ? ROAD_UNITS : areaUnits(o.layer),   // في طبقته كأي مساحة أو طريق
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
 }
