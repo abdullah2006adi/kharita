@@ -64,6 +64,8 @@ export const WAVE_AMP = 0.38;             // ارتفاع مدّ موجة الش
 export function waterMax(a) { return a.depth > 0 ? a.depth : WATER_DEPTH; }
 /** عرض «الشاطئ»: المسافة من الحافة حتى يبلغ القاع عمقه الأقصى */
 export function waterBeach(a) { const m = Math.min(a.size[0], a.size[1]) / 2; return Math.max(0.5, Math.min(Math.max(1.5, waterMax(a) * 4.5), m * 0.9)); }
+/** عرض ضفّة طريق الماء: ناعمة (ضفّة ضحلة تنحدر إلى العمق) أو حادّة (قناة يبلغ ماؤها حافتها) */
+export function waterBank(hw, soft) { return soft ? Math.min(hw * 0.9, Math.max(1.5, WATER_DEPTH * 4.5)) : Math.min(hw * 0.5, 0.35); }
 /** عمق القاع عند نقطة: صفر عند الحافة، ويزداد بنعومة نحو الداخل حتى العمق الأقصى؛ خارج المساحة سالب (يابسة ترتفع بميل لطيف) */
 export function waterDepthAt(a, x, z) {
   const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);

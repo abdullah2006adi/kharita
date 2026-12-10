@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
-import { surfaceMat, vertexMat, lineMat, groundOpts } from './materials.js';
+import { surfaceMat, vertexMat, lineMat, groundOpts, layerY } from './materials.js';
 import { waterMaterial } from './water.js';
-import { WATER_DEPTH } from './terrain.js';
+import { WATER_DEPTH, waterBank } from './terrain.js';
 
 const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
 export const DECK_H = 3.2;    // من هذا الارتفاع يصير الطريق جسراً على أعمدة
@@ -170,7 +170,7 @@ const C_SIDE = color('#a9a79f'), C_UNDER = color('#7c7a73'), C_PILLAR = color('#
  * ctx.index: ترتيب الطريق (لتفادي تداخل الأسطح) · ctx.onOtherRoad(x,z,y,shape): هل النقطة داخل طريق آخر
  */
 /** خطوط طريق مستقيم في إحداثيات محلية: على طول x من -len/2 إلى len/2 وبعرض width (لمساحة بنمط طريق) */
-export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012) {
+export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012, layer = 0) {
   const hw = width / 2, mb = new MeshBuilder(), yb = new MeshBuilder(), out = [];
   if (width < 5) return out;
   lanes = Math.max(1, Math.min(6, lanes || 1));
@@ -184,19 +184,33 @@ export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012)
     if (center === 'dash' && width >= 7) strip(x, x1, -0.1, 0.1);
     for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(x, x1, o - 0.08, o + 0.08); strip(x, x1, -o - 0.08, -o + 0.08); }
   }
-  if (!mb.empty) out.push(new THREE.Mesh(mb.geometry(), lineMat()));
-  if (!yb.empty) out.push(new THREE.Mesh(yb.geometry(), lineMat(true)));
+  if (!mb.empty) out.push(new THREE.Mesh(mb.geometry(), lineMat(false, layer)));
+  if (!yb.empty) out.push(new THREE.Mesh(yb.geometry(), lineMat(true, layer)));
   return out;
 }
 export function buildRoad(shape, ctx = {}) {
   const { x, y, z, nx, nz, s, N, hw, width, closed, segs, type: T } = shape;
   const grp = new THREE.Group();
-  const yo = (shape.road.edge === 'soft' ? 0.02 : T.lift) + Math.min(ctx.index || 0, 14) * 0.004;
+  const em = shape.road.edge, rank = ctx.rank || 0;                  // الأطراف: 'soft' ناعمة · 'sharp' حادّة · غير محدّدة: تلقائية
   const other = ctx.onOtherRoad || (() => false);
   const G = shape.road.ground && GROUNDS[shape.road.ground], tile = G ? G.tile : T.tile;   // خامة مساحة على الطريق
+  const gkey = shape.road.ground || '', wet = gkey === 'water';
+  const paved = G ? /^(asphalt|concrete|white)/.test(gkey) : shape.road.type !== 'dirt';
+  // الأطراف التلقائية للطريق المرصوف: تذوب ناعمةً حيث يلاقي رملاً أو تراباً (كأن الرمل زحف على حافته)، وتبقى حادّة حيث سواه
+  const rows = closed ? N + 1 : N, sideL = new Uint8Array(N), sideR = new Uint8Array(N);
+  let anyLoose = false;
+  if (!em && paved && !wet && T.lift <= 0.1 && ctx.groundAt) {
+    const lo = (k) => { const g = GROUNDS[k]; return !!(g && g.loose); }, d = hw + 1.2;
+    for (let i = 0; i < N; i++) {
+      if (y[i] >= 0.08) continue;
+      sideL[i] = lo(ctx.groundAt(x[i] + nx[i] * d, z[i] + nz[i] * d)) ? 1 : 0; sideR[i] = lo(ctx.groundAt(x[i] - nx[i] * d, z[i] - nz[i] * d)) ? 1 : 0;
+      if (sideL[i] || sideR[i]) anyLoose = true;
+    }
+  }
+  const allSoft = em === 'soft' || (!em && (wet || !paved)), soft = allSoft || anyLoose;
+  const yo = (T.lift > 0.1 && !soft ? T.lift : 0) + layerY(rank);    // الارتفاع الظاهر بحسب رتبة الطبقة (الرصيف يبقى مرتفعاً بحافته)
 
   // ----- السطح -----
-  const rows = closed ? N + 1 : N, soft = shape.road.edge === 'soft';
   // الأطراف الناعمة: أعمدة إضافية خارج الحافة يذوب فيها السطح في الأرض (انظر softLook)
   const Fe = Math.min(4.5, Math.max(1.2, hw * 0.6)), inn = Math.max(0, hw - Fe), out = hw + Fe * 1.3;
   const cols = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw], nc = cols.length;
@@ -206,10 +220,11 @@ export function buildRoad(shape, ctx = {}) {
     const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
     const endD = closed ? 1e4 : Math.min(sv, shape.total - sv);
     for (let c = 0; c < nc; c++) {
-      const o = cols[c], k = r * nc + c, oo = soft && !ground ? Math.max(-hw, Math.min(hw, o)) : o;   // فوق الجسر تبقى الحافة حادّة
+      const o = cols[c], k = r * nc + c, side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0;
+      const oo = soft && (!ground || !side) ? Math.max(-hw, Math.min(hw, o)) : o;   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
       pos.set([x[i] + nx[i] * oo, yy, z[i] + nz[i] * oo], k * 3);
       uv.set([(hw - oo) / tile, v], k * 2);
-      if (soft) { aE.set([oo, hw, sv, endD], k * 4); aS[k] = ground; }
+      if (soft) { aE.set([oo, hw, sv, endD], k * 4); aS[k] = ground * side; }
     }
     if (r < rows - 1) for (let c = 0; c < nc - 1; c++) { const a = r * nc + c, b = a + nc; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
@@ -217,15 +232,15 @@ export function buildRoad(shape, ctx = {}) {
   sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   if (soft) { sg.setAttribute('aE', new THREE.BufferAttribute(aE, 4)); sg.setAttribute('aSoft', new THREE.BufferAttribute(aS, 1)); }
   sg.setIndex(idx); sg.computeVertexNormals();
-  const gkey = shape.road.ground || '', paved = G ? /^(asphalt|concrete|white|water)/.test(gkey) : shape.road.type !== 'dirt';
-  const sx = soft ? { soft: true, ruts: !paved } : null;
-  const wet = gkey === 'water', wb = Math.min(hw * 0.9, Math.max(1.5, WATER_DEPTH * 4.5));      // طريق بستايل الماء: سطح الماء نفسه (نهر أو قناة)
-  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: wb, shape: 2, tile, color: shape.road.color }) : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx }) : surfaceMat(T.tex, shape.road.color || T.color, 2, sx || undefined));
+  const sx = soft && !wet ? { soft: true, ruts: !paved } : null;
+  // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
+  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0 })
+    : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx, layer: rank }) : surfaceMat(T.tex, shape.road.color || T.color, 2, { ...(sx || {}), layer: rank }));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
   if (T.marks && width >= 5 && (!G || /^asphalt/.test(shape.road.ground))) {   // الخطوط على الأسفلت فقط
-    const mb = new MeshBuilder(), ym = yo + 0.012;
+    const mb = new MeshBuilder(), ym = yo + 0.0015;
     const strip = (i, j, a, b, B = mb) => {
       const mx = (x[i] + x[j]) / 2, mz = (z[i] + z[j]) / 2, mid = (a + b) / 2;
       if (other(mx + nx[i] * mid, mz + nz[i] * mid, (y[i] + y[j]) / 2, shape)) return;
@@ -238,13 +253,14 @@ export function buildRoad(shape, ctx = {}) {
     const dash = (i) => ((s[i] + 0.8) % 9) < 3.4;
     for (let i = 0; i < segs; i++) {
       const j = (i + 1) % N;
-      if (!soft) { strip(i, j, hw - 0.62, hw - 0.44); strip(i, j, -(hw - 0.44), -(hw - 0.62)); }   // خطّا الحافتين (لا خطوط على الحافة الناعمة)
+      if (!allSoft && !sideL[i] && !sideL[j]) strip(i, j, hw - 0.62, hw - 0.44);              // خطّا الحافتين (لا خطّ حيث تذوب الحافة في الرمل)
+      if (!allSoft && !sideR[i] && !sideR[j]) strip(i, j, -(hw - 0.44), -(hw - 0.62));
       if (center === 'dash') { if (width >= 7 && dash(i)) strip(i, j, -0.1, 0.1); }
       else if (dbl) { strip(i, j, 0.12, 0.27, cb); strip(i, j, -0.27, -0.12, cb); }  // الخط المزدوج
       if (lanes > 1 && dash(i)) for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(i, j, o - 0.08, o + 0.08); strip(i, j, -o - 0.08, -o + 0.08); }  // فواصل المسارات
     }
-    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat()); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
-    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat(false, rank)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, rank)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
   }
 
   // ----- الجوانب والدعامات -----
@@ -252,7 +268,7 @@ export function buildRoad(shape, ctx = {}) {
   const L = (i, yy) => [x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw], R = (i, yy) => [x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw];
   const O = (i, off, yy) => [x[i] + nx[i] * off, yy, z[i] + nz[i] * off];
   const deck = (i) => y[i] >= DECK_H, bot = (i) => (deck(i) ? y[i] - DECK_T : 0);
-  const curb = T.lift > 0.1 && shape.road.edge !== 'soft';
+  const curb = T.lift > 0.1 && !soft;
   for (let i = 0; i < segs; i++) {
     const j = (i + 1) % N, ti = y[i] + yo, tj = y[j] + yo;
     const up = y[i] > 0.08 || y[j] > 0.08;

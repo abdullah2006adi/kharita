@@ -12,7 +12,14 @@ export function select(e, kind, point = -1) {
 export function deselect() { if (!ed.sel) return; ed.sel = null; ed.selKind = null; ed.selPoint = -1; ed.emit('select'); ed.invalidate(); }
 /** أعِد بناء شكل العنصر بعد تغيير خصائصه */
 export function touch(e = ed.sel, kind = ed.selKind, fast = false) { if (!e) return; ed.world.refresh(kind, e, fast); ed.emit('touch'); ed.invalidate(); }
-export function add(kind, e) { e._id = e._id || newId(); ed.map[kind].push(e); ed.world.refresh(kind, e); ed.invalidate(); return e; }
+export function add(kind, e) { e._id = e._id || newId(); if ((kind === 'areas' || kind === 'roads') && !Number.isFinite(e.z)) placeLayer(kind, e); ed.map[kind].push(e); ed.world.refresh(kind, e); ed.invalidate(); return e; }
+/** إن رُتّبت الطبقات يدوياً: الطريق الجديد فوق الكل، والمساحة الجديدة فوق المساحات وتحت ما فوقها من طرق (كالترتيب الافتراضي) */
+function placeLayer(kind, e) {
+  const m = ed.map, zs = [...m.areas, ...m.roads].filter((o) => Number.isFinite(o.z)).map((o) => o.z); if (!zs.length) return;
+  if (kind === 'roads') { e.z = Math.max(...zs) + 1; return; }
+  const az = m.areas.filter((o) => Number.isFinite(o.z)).map((o) => o.z), top = az.length ? Math.max(...az) : -1, above = zs.filter((z) => z > top);
+  e.z = above.length ? (top + Math.min(...above)) / 2 : top + 1;
+}
 export function remove(e, kind = kindOf(e)) {
   if (!kind) return;
   const a = ed.map[kind], i = a.indexOf(e); if (i >= 0) a.splice(i, 1);

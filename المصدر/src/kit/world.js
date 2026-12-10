@@ -10,7 +10,7 @@ import { buildModel } from './models.js';
 import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
-import { hillAt, hillH, waterDepthAt, WATER_DEPTH } from './terrain.js';
+import { hillAt, hillH, waterDepthAt, WATER_DEPTH, waterBank } from './terrain.js';
 import { ROAD_PRESETS } from './format.js';
 
 registerPrefabs(LIBRARY, true);
@@ -33,24 +33,57 @@ export class World {
       return false;
     };
     this.groundY = this.groundY.bind(this);
+    this._groundAt = (x, z) => this.groundKeyAt(x, z);           // نوع الأرض تحت نقطة بلا الطرق (لأطراف الطريق التلقائية)
+    this.rank = null;
+  }
+
+  /** ترتيب طبقات الطرق والمساحات معاً (الأعلى رتبةً فوق): بـ z إن وُجد، وإلا المساحات بترتيبها ثم الطرق فوقها */
+  _ranks() {
+    const m = this.map, L = []; if (!m) { this.rank = new Map(); return; }
+    m.areas.forEach((a, i) => L.push([a, Number.isFinite(a.z) ? a.z : i, 0, i]));
+    m.roads.forEach((r, i) => L.push([r, Number.isFinite(r.z) ? r.z : 1e6 + i, 1, i]));
+    L.sort((p, q) => p[1] - q[1] || p[2] - q[2] || p[3] - q[3]);
+    this.rank = new Map(L.map((p, k) => [p[0]._id, k]));
+  }
+  rankOf(e) { if (!this.rank || !this.rank.has(e._id)) this._ranks(); return this.rank.get(e._id) ?? 0; }
+  /** المساحة الظاهرة عند (x,z): الأعلى رتبةً (والتلّ الأعلى فوق ما يغطّيه) */
+  areaAt(x, z) {
+    const m = this.map; if (!m) return null; let top = null, th = -1, tr = -1;
+    for (const a of m.areas) {
+      const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
+      if (!(a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd)) continue;
+      const h = a.height > 0 ? hillAt(a, x, z) : 0, r = this.rankOf(a);
+      if (h > th + 1e-4 || (Math.abs(h - th) <= 1e-4 && r > tr)) { th = h; tr = r; top = a; }
+    }
+    return top;
+  }
+  /** نوع الأرض عند (x,z) بلا الطرق: المساحة الظاهرة، وإلا أرض العالم (أو ما خلف حدوده) */
+  groundKeyAt(x, z) {
+    const a = this.areaAt(x, z); if (a) return a.road && ROAD_PRESETS[a.road] ? 'asphalt' : a.type;
+    const w = this.map.world, out = Math.abs(x) > w.size[0] / 2 || Math.abs(z) > w.size[1] / 2;
+    return out && GROUNDS[w.outside] ? w.outside : w.ground;
   }
 
   setMap(map) { this.clear(); this.map = null; this.sync(map); }
 
   /** يطابق المشهد مع خريطة جديدة ويعيد بناء ما تغيّر فقط (للتراجع والإعادة والاستيراد) */
   sync(map) {
-    const old = this.map; this.map = map;
+    const old = this.map; this.map = map; this._ranks();
     registerPrefabs(map.prefabs, false);
-    if (!old || JSON.stringify(old.world) !== JSON.stringify(map.world)) this.env.apply(map.world);
-    const seen = new Set(), todo = []; let roads = false;
+    let envChanged = false;
+    if (!old || JSON.stringify(old.world) !== JSON.stringify(map.world)) { this.env.apply(map.world); envChanged = true; }
+    const seen = new Set(), todo = []; let roads = false, areas = false;
     let hills = false;                                     // تغيّر تلّ (أُضيف أو عُدّل أو حُذف): ما فوقه يُعاد إلصاقه بالسطح
     for (const kind of KINDS) for (const e of map[kind]) {
       seen.add(e._id); const v = this.views.get(e._id);
-      if (v && v.sig === JSON.stringify(e) && (kind !== 'areas' || v.layer === map.areas.indexOf(e))) { v.e = e; continue; }   // المساحة تُعاد إن تغيّر ترتيبها
+      if (v && v.sig === JSON.stringify(e) && ((kind !== 'areas' && kind !== 'roads') || v.layer === this.rankOf(e))) { v.e = e; continue; }   // الطريق والمساحة يُعادان إن تغيّرت رتبة طبقتهما
+      if (kind === 'areas') areas = true;
       if (kind === 'areas' && (e.height > 0 || (v && v.hill))) hills = true;
       if (kind === 'roads') roads = true; else todo.push([kind, e]);
     }
     for (const [id, v] of [...this.views]) if (!seen.has(id)) { if (v.kind === 'roads') roads = true; if (v.hill) hills = true; disposeObject(v.obj); this.views.delete(id); }
+    if (areas || envChanged) roads = true;                    // أطراف الطرق التلقائية تتبع ما حولها من رمل
     if (roads) { for (const r of map.roads) this._shape(r); for (const r of map.roads) this._build('roads', r); }
     for (const [kind, e] of todo) this._build(kind, e);
     if (roads || hills) this.restick();
@@ -92,47 +125,41 @@ export class World {
    * نوع السطح تحت النقطة: 'road:<النوع>' إن كانت على طريق، أو مفتاح من GROUNDS (رمل، عشب...)، أو 'none' فوق مبنى أو منحدر.
    * y: ارتفاع الجسم الواقف هناك (حتى لا يُحسب الجسر الذي فوقه ولا الأرض التي تحت الجسر)
    */
+  /** ما يظهر على الأرض عند (x,z) لجسم قدماه على ارتفاع y: طريق أو مساحة، الأعلى رتبةً (والطريق المرتفع أو الجسر لمن فوقه) */
+  topAt(x, z, y = 0) {
+    const m = this.map; if (!m) return null;
+    let road = null, rr = -1, rh = 0, rs = null;
+    for (const r of m.roads) {
+      const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      const h = v.shape.heightAt(x, z, y + 0.6); if (h === null || h <= y - 0.6) continue;
+      const k = this.rankOf(r); if (k > rr) { rr = k; road = r; rh = h; rs = v.shape; }
+    }
+    const ty = this.terrainY(x, z), a = y > ty + 0.5 ? null : this.areaAt(x, z);
+    if (road && (!a || rh > ty + 0.3 || rr > this.rankOf(a))) return { kind: 'roads', e: road, shape: rs };
+    return a ? { kind: 'areas', e: a } : null;
+  }
   surfaceAt(x, z, y = 0, info) {                          // info (اختياري): يُملأ info.color بلون التلوين الخاص لذلك السطح إن وُجد
     const m = this.map; if (info) info.color = null; if (!m) return 'none';
-    for (let i = 0; i < m.roads.length; i++) {
-      const v = this.views.get(m.roads[i]._id); if (!v || !v.shape) continue;
-      const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && h > y - 0.6) { const r = m.roads[i]; if (r.ground && GROUNDS[r.ground]) { if (info) info.color = r.color || null; return r.ground; } return 'road:' + r.type; }
-    }
+    const t = this.topAt(x, z, y);
+    if (t && t.kind === 'roads') { const r = t.e; if (r.ground && GROUNDS[r.ground]) { if (info) info.color = r.color || null; return r.ground; } return 'road:' + r.type; }
+    if (t) { if (info) info.color = t.e.color || null; return t.e.road && ROAD_PRESETS[t.e.road] ? 'road:' + (ROAD_PRESETS[t.e.road].type || 'asphalt') : (GROUNDS[t.e.type] ? t.e.type : 'grass'); }
     if (y > this.terrainY(x, z) + 0.5) return 'none';
-    let top = null, th = -1;
-    for (let i = m.areas.length - 1; i >= 0; i--) {         // الأحدث فوق الأقدم، والتلّ فوق ما يغطّيه
-      const a = m.areas[i], dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
-      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
-      if (a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd) {
-        const h = a.height > 0 ? hillAt(a, x, z) : 0; if (h > th + 1e-4) { th = h; top = a; }
-      }
-    }
-    if (top) { if (info) info.color = top.color || null; return GROUNDS[top.type] ? top.type : 'grass'; }
     const w = m.world, out = Math.abs(x) > w.size[0] / 2 || Math.abs(z) > w.size[1] / 2;
     const key = out && GROUNDS[w.outside] ? w.outside : (GROUNDS[w.ground] ? w.ground : 'grass');
     if (info && key === w.ground) info.color = w.groundColor || null;
     return key;
   }
-  /** عمق الماء عند (x,z) بالمتر، أو 0 إن لم يكن هناك ماء (الطريق فوق المساحة، والأحدث من المساحات فوق الأقدم) */
+  /** عمق الماء عند (x,z) بالمتر، أو 0 إن لم يكن هناك ماء ظاهر هناك */
   waterAt(x, z, y = 0) {
-    const m = this.map; if (!m) return 0;
-    for (let i = 0; i < m.roads.length; i++) {
-      const v = this.views.get(m.roads[i]._id); if (!v || !v.shape) continue;
-      const h = v.shape.heightAt(x, z, y + 0.6); if (h === null || h < y - 0.6) continue;
-      if (m.roads[i].ground !== 'water') return 0;
-      const L = v.shape.locate(x, z); if (!L) return 0;
-      const hw = v.shape.hw, e = hw - Math.abs(L.d), t = Math.min(1, Math.max(0, e / Math.min(hw * 0.9, Math.max(1.5, WATER_DEPTH * 4.5))));
-      return WATER_DEPTH * t * t * (3 - 2 * t);
+    const t = this.topAt(x, z, y); if (!t) return 0;
+    if (t.kind === 'roads') {
+      if (t.e.ground !== 'water') return 0;
+      const L = t.shape.locate(x, z); if (!L) return 0;
+      const hw = t.shape.hw, e = hw - Math.abs(L.d), tt = Math.min(1, Math.max(0, e / waterBank(hw, t.e.edge !== 'sharp')));
+      return WATER_DEPTH * tt * tt * (3 - 2 * tt);
     }
-    if (y > this.terrainY(x, z) + 0.5) return 0;
-    for (let i = m.areas.length - 1; i >= 0; i--) {
-      const a = m.areas[i], dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
-      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
-      if (!(a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd)) continue;
-      if (a.type !== 'water' || (a.road && ROAD_PRESETS[a.road])) return 0;
-      return Math.max(0, waterDepthAt(a, x, z));
-    }
-    return 0;
+    const a = t.e; if (a.type !== 'water' || (a.road && ROAD_PRESETS[a.road])) return 0;
+    return Math.max(0, waterDepthAt(a, x, z));
   }
   shapeOf(road) { const v = this.views.get(road._id); return v ? v.shape : null; }
   viewOf(e) { return this.views.get(e._id); }
@@ -146,7 +173,7 @@ export class World {
     let o = null;
     if (kind === 'roads') {
       if (!v.shape) v.shape = new RoadShape(e);
-      o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), onOtherRoad: this._other });
+      v.layer = this.rankOf(e); o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), rank: v.layer, onOtherRoad: this._other, groundAt: this._groundAt });
     } else if (kind === 'buildings') {
       o = buildBuilding(e);
       o.position.set(e.pos[0], e.pos.length === 3 ? e.pos[1] : this.footY('buildings', e), e.pos[e.pos.length - 1]); o.rotation.y = (e.rot || 0) * DEG;
@@ -155,7 +182,7 @@ export class World {
       o = buildWall(e); const f = wallFrame(e); o.position.y += this.footY('walls', e);
       o.userData.box = new THREE.Box3(new THREE.Vector3(-f.len / 2, 0, -e.thick / 2), new THREE.Vector3(f.len / 2, e.height, e.thick / 2));
     } else if (kind === 'areas') {
-      v.layer = this.map.areas.indexOf(e); o = buildArea(e, v.layer); v.hill = hillH(e) > 0;
+      v.layer = this.rankOf(e); o = buildArea(e, v.layer); v.hill = hillH(e) > 0;
       o.userData.box = new THREE.Box3(new THREE.Vector3(-e.size[0] / 2, 0, -e.size[1] / 2), new THREE.Vector3(e.size[0] / 2, Math.max(0.06, hillH(e)), e.size[1] / 2));
     } else if (kind === 'objects') {
       o = e.type.startsWith('model:') ? buildModel(e.type.slice(6), e.color) : (buildPrefab(e.type, e) || buildModel('\u0000'));
@@ -178,16 +205,31 @@ export class World {
       if (!fast) for (const r of this.map.roads) if (r !== e) this._build('roads', r);
       this.restick();
     } else {
-      const v = this.views.get(e._id), was = !!(v && v.hill);
+      const v = this.views.get(e._id), was = !!(v && v.hill), ob = kind === 'areas' && v ? v.box2 : null;
       this._build(kind, e);
       if (kind === 'areas' && (was || e.height > 0)) this.restick();    // تغيّر التلّ: ما فوقه يتبع سطحه
+      if (kind === 'areas') this._roadsNear(e, ob);
     }
   }
   refreshAllRoads() { for (const r of this.map.roads) this._shape(r); for (const r of this.map.roads) this._build('roads', r); this.restick(); }
-  refreshEnv() { this.env.apply(this.map.world); }
-  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') this.relayer(); } }
+  refreshEnv() { this.env.apply(this.map.world); for (const r of this.map.roads) if (!r.edge) this._build('roads', r); }
+  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') { this._roadsNear(e, v.box2); this.relayer(); } } }
   /** بعد تغيير ترتيب المساحات (أو حذف إحداها): يُعاد بناء ما تغيّرت طبقته */
-  relayer() { if (this.map) this.map.areas.forEach((a, i) => { const v = this.views.get(a._id); if (v && v.layer !== i) this._build('areas', a); }); }
+  relayer() {
+    if (!this.map) return; this._ranks();
+    for (const a of this.map.areas) { const v = this.views.get(a._id); if (v && v.layer !== this.rankOf(a)) this._build('areas', a); }
+    for (const r of this.map.roads) { const v = this.views.get(r._id); if (v && v.shape && v.layer !== this.rankOf(r)) this._build('roads', r); }
+  }
+  /** الطرق ذات الأطراف التلقائية قرب مساحة تغيّرت (أو حُذفت) تُعاد، لتذوب حوافها حيث صار رمل */
+  _roadsNear(a, old) {
+    const R = Math.hypot(a.size[0], a.size[1]) / 2 + 6, b = [a.pos[0] - R, a.pos[1] - R, a.pos[0] + R, a.pos[1] + R];
+    if (old) { b[0] = Math.min(b[0], old[0]); b[1] = Math.min(b[1], old[1]); b[2] = Math.max(b[2], old[2]); b[3] = Math.max(b[3], old[3]); }
+    const v0 = this.views.get(a._id); if (v0) v0.box2 = [a.pos[0] - R, a.pos[1] - R, a.pos[0] + R, a.pos[1] + R];
+    for (const r of this.map.roads) {
+      if (r.edge) continue; const v = this.views.get(r._id); if (!v || !v.shape) continue; const x = v.shape.box;
+      if (x.x0 <= b[2] && x.x1 >= b[0] && x.z0 <= b[3] && x.z1 >= b[1]) this._build('roads', r);
+    }
+  }
   /** في الخريطة ماء (يتحرك سطحه وأمواجه فيُرسم المشهد باستمرار) */
   get hasWater() { const m = this.map; return !!m && (m.areas.some((a) => a.type === 'water' && !a.road) || m.roads.some((r) => r.ground === 'water')); }
   /** الطريق الذي يقف عليه جسم عند (x,z) وقدماه على ارتفاع y، أو null */

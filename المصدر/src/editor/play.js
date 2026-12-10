@@ -198,15 +198,17 @@ function drive(dt) {
   }
   // الارتفاع: التصاق بالسطح، وطيران عند القمم ونهايات المنحدرات
   const reach = S.y + 0.6 + Math.hypot(S.vx, S.vz) * dt * 1.3;       // على منحدر الطريق: ما تصعده السيارة في هذا الإطار مهما سرعت أو بطؤ الجهاز
-  const gy = Math.max(ph.floorY(S.x, S.z, S.y + 0.6, true), S.ground ? ed.world.groundY(S.x, S.z, reach) : -1e9), free = S.y + S.vy * dt - 0.5 * G * dt * dt;
+  const gr = S.ground ? ed.world.groundY(S.x, S.z, reach) : -1e9, gy = Math.max(ph.floorY(S.x, S.z, S.y + 0.6, true), gr), free = S.y + S.vy * dt - 0.5 * G * dt * dt;
+  // على الطرق والتلال تبقى العجلات على الأرض عند القمّة (كما يمتصّها التعليق)، ولا تطير السيارة إلا عن حافة حقيقية أو منحدر قفز
+  const hold = S.ground ? 0.12 + (gr >= gy - 0.01 ? Math.min(0.9, Math.hypot(S.vx, S.vz) * dt * 0.9) : 0) : 0.002;
   const yF = Math.max(ph.floorY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.1, true), ed.world.groundY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.8)), yB = Math.max(ph.floorY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.1, true), ed.world.groundY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.8));
-  if (gy >= free - (S.ground ? 0.12 : 0.002)) {         // السيارة تلتصق بالنزلات الناعمة ولا تطير إلا عند الحواف
+  if (gy >= free - hold) {                               // السيارة تلتصق بالنزلات الناعمة ولا تطير إلا عند الحواف
     const landed = !S.ground, both = yF > gy - 0.7 && yB > gy - 0.7;
-    let raw = clamp((yF - yB) / 2.8, -0.9, 0.9); if (Math.abs(yF - yB) < 0.2) raw = 0; // فروق الأرصفة الصغيرة لا تُحسب ميلاً
+    const dY = yF - yB, raw = clamp(Math.sign(dY) * Math.max(0, Math.abs(dY) - 0.12) / 2.8, -0.9, 0.9);   // فروق الأرصفة الصغيرة لا تُحسب ميلاً (بلا قفزة مفاجئة في الميل)
     S.y = gy; S.ground = true;
     if (landed) S.slope = both ? raw : 0;                 // عند الهبوط نأخذ ميل الأرض الفعلي فوراً
     else if (both) S.slope += (raw - S.slope) * Math.min(1, dt * 14);
-    S.vy = vf * S.slope;
+    S.vy = vf * (both ? raw : S.slope);                  // السرعة العمودية من ميل الأرض تحت السيارة الآن، لا من الميل الممهَّد المتأخر (وإلا قفزت عند قمّة الجسر)
   } else { S.y = free; S.vy -= G * dt; S.ground = false; }
   const ws = ed.map.world.size; if (S.y < -30 || Math.abs(S.x) > ws[0] / 2 + 400 || Math.abs(S.z) > ws[1] / 2 + 400) spawn();
   const tp = S.ground ? -Math.atan(S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;

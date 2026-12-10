@@ -32,11 +32,14 @@ export function groundOpts(G, custom) {
   return o.bright || o.exact || o.st ? o : undefined;
 }
 
-// ترتيب الطبقات المسطّحة على الأرض بإزاحة العمق (وحداتها بدقّة مخزن العمق نفسه، فيبقى الترتيب صحيحاً من أي بُعد):
-// المساحات بحسب ترتيبها (الأعلى فوق) · ثم الطرق فوقها · ثم خطوط الطرق · ثم علامات اللعب · ثم آثار الإطارات
+// ترتيب الطبقات المسطّحة على الأرض — الطرق والمساحات معاً، كلٌّ برتبته (الأعلى فوق): ارتفاع ضئيل لكل رتبة، وإزاحة عمق
+// بوحدات دقّة مخزن العمق نفسه (فيبقى الترتيب صحيحاً من أي بُعد). خطوط الطريق فوق طريقها مباشرة، ثم علامات اللعب، ثم آثار الإطارات فوق الكل
 export const LAYERS = 60;
-export const areaUnits = (L) => -(4 + Math.min(Math.max(0, L | 0), LAYERS));
-export const ROAD_UNITS = -70, MARK_UNITS = -78, MARKER_UNITS = -84, DECAL_UNITS = -90;
+const rk = (r) => Math.min(Math.max(0, r | 0), LAYERS);
+export const layerUnits = (r) => -(4 + 3 * rk(r));
+export const layerY = (r) => 0.012 + rk(r) * 0.002;
+export const areaUnits = layerUnits;
+export const MARKER_UNITS = -190, DECAL_UNITS = -196;
 /** سطح بخامة مكرّرة ولون (أرض، طريق، مساحة، جدار). offset: 1 مساحة (extra.layer ترتيبها) · 2 طريق */
 export function surfaceMat(texName, hex, offset = 0, extra) {
   const key = `s|${texName}|${hex}|${offset}|${extra ? JSON.stringify(extra) : ''}`;
@@ -46,7 +49,7 @@ export function surfaceMat(texName, hex, offset = 0, extra) {
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
     if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st); }
     if (soft) softLook(m, !!ruts);
-    if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -offset; m.polygonOffsetUnits = offset === 1 ? areaUnits(layer) : offset === 2 ? ROAD_UNITS : -offset * 4; }
+    if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
     return m;
   });
 }
@@ -152,10 +155,10 @@ export function tintMat(hex) {
 export function glowMat() {
   return get('glow', () => new THREE.MeshBasicMaterial({ vertexColors: true }));
 }
-export function lineMat(yellow) {
-  return get(yellow ? 'marksY' : 'marks', () => {
+export function lineMat(yellow, layer = 0) {
+  return get((yellow ? 'marksY' : 'marks') + '|' + layer, () => {
     const m = new THREE.MeshLambertMaterial({ color: yellow ? 0xdcb12c : 0xe4e2da });
-    m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = MARK_UNITS; return m;
+    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = layerUnits(layer) - 2; return m;   // فوق طريقها مباشرة وتحت الطبقة التي فوقه
   });
 }
 export function basicMat(hex, opts = {}) {

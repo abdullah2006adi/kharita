@@ -21,8 +21,8 @@ let showNums = false;
 /** نمط الطريق → مساحة (نوع الأرض تحت العجلات + نمط الطريق للمظهر) */
 const presetToArea = (k, A) => { A.road = k; A.type = ROAD_GROUND[ROAD_PRESETS[k].type] || 'asphalt'; delete A.color; };
 /** نمط مساحة → طريق */
-const groundToRoad = (g, R) => { R.ground = g; delete R.color; R.edge = softGround(g) ? 'soft' : 'sharp'; };
-const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : 'line-segment' }));
+const groundToRoad = (g, R) => { R.ground = g; delete R.color; if (softGround(g)) R.edge = 'soft'; else delete R.edge; };   // المرصوف والماء: أطراف تلقائية
+const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : id === 'auto' ? 'sparkle' : 'line-segment' }));
 const GRO = (g) => GR.find((o) => o.id === g);
 const PRO = (k) => C.pr.find((o) => o.id === k);
 const HILL = (v) => (v > 0 ? r2(v) + ' م' : 'سهل');           // ارتفاع التلّ: صفر = سهل مسطّح
@@ -36,26 +36,44 @@ function styToRoad(v, r, isDefaults) {
   const k = v.slice(2);
   if (v[0] === 'g') { groundToRoad(k, r); return; }
   const P = ROAD_PRESETS[k]; delete r.ground;
-  if (isDefaults) { r.edge = P.type === 'dirt' ? 'soft' : 'sharp'; Object.assign(r, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); return; }
+  if (isDefaults) { if (P.type === 'dirt') r.edge = 'soft'; else delete r.edge; Object.assign(r, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); return; }
   if (P.type === 'dirt') r.edge = 'soft'; else delete r.edge;
   r.type = P.type; r.width = P.width; if (P.lanes > 1) r.lanes = P.lanes; else delete r.lanes; if (P.center && P.center !== 'dash') r.center = P.center; else delete r.center;
 }
 /** يطبّق ستايلاً على مساحة (أو على إعدادات أداة المساحة) */
 function styToArea(v, a) { const k = v.slice(2); if (v[0] === 'r') { presetToArea(k, a); a.shape = 'rect'; } else { a.type = k; delete a.road; delete a.color; } if (!isWater(a)) { delete a.depth; delete a.waves; } }
 const isWater = (a) => a.type === 'water' && !a.road;
-/** ترتيب طبقات المساحات: فوق المساحة المتداخلة التي فوقها أو تحت التي تحتها، أو فوق الكل أو تحت الكل */
-function moveLayer(e, how) {
-  const A = ed.map.areas, i = A.indexOf(e); if (i < 0) return;
-  const R = (a) => Math.hypot(a.size[0], a.size[1]) / 2, hit = (a) => a !== e && Math.hypot(a.pos[0] - e.pos[0], a.pos[1] - e.pos[1]) < R(a) + R(e);
-  let j = -1;
-  if (how === 'top') j = A.length - 1; else if (how === 'bottom') j = 0;
-  else if (how === 'up') { for (let k = i + 1; k < A.length; k++) if (hit(A[k])) { j = k; break; } }
-  else for (let k = i - 1; k >= 0; k--) if (hit(A[k])) { j = k; break; }
-  if (j < 0 || j === i) { toast(how === 'top' || how === 'up' ? 'هي فوق كل المساحات المتداخلة معها' : 'هي تحت كل المساحات المتداخلة معها'); return; }
-  A.splice(i, 1); A.splice(j, 0, e); ed.world.relayer(); commit(); ed.invalidate();
-  toast({ top: 'صارت فوق كل المساحات', bottom: 'صارت تحت كل المساحات', up: 'صعدت فوق المساحة التي كانت فوقها', down: 'نزلت تحت المساحة التي كانت تحتها' }[how]);
+/** طبقات الطرق والمساحات معاً، من الأسفل إلى الأعلى (كما يرسمها العالم) */
+function layerList() {
+  const m = ed.map, L = [];
+  m.areas.forEach((a, i) => L.push([a, Number.isFinite(a.z) ? a.z : i, 0, i]));
+  m.roads.forEach((r, i) => L.push([r, Number.isFinite(r.z) ? r.z : 1e6 + i, 1, i]));
+  return L.sort((p, q) => p[1] - q[1] || p[2] - q[2] || p[3] - q[3]).map((p) => p[0]);
 }
+function layerBox(o) {
+  if (o.points) { const sh = ed.world.shapeOf(o); if (sh) return [sh.box.x0, sh.box.z0, sh.box.x1, sh.box.z1]; }
+  const R = Math.hypot(o.size[0], o.size[1]) / 2; return [o.pos[0] - R, o.pos[1] - R, o.pos[0] + R, o.pos[1] + R];
+}
+/** ترتيب الطبقة (طريقاً كانت أو مساحة): فوق المتداخل معها الذي فوقها أو تحت الذي تحتها، أو فوق الكل أو تحت الكل */
+function moveLayer(e, how) {
+  const L = layerList(), i = L.indexOf(e); if (i < 0) return;
+  const b = layerBox(e), hit = (o) => { const c = layerBox(o); return o !== e && c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]; };
+  let j = -1;
+  if (how === 'top') j = L.length - 1; else if (how === 'bottom') j = 0;
+  else if (how === 'up') { for (let k = i + 1; k < L.length; k++) if (hit(L[k])) { j = k; break; } }
+  else for (let k = i - 1; k >= 0; k--) if (hit(L[k])) { j = k; break; }
+  if (j < 0 || j === i) { toast(how === 'top' || how === 'up' ? 'هو فوق كل ما يتداخل معه' : 'هو تحت كل ما يتداخل معه'); return; }
+  L.splice(i, 1); L.splice(j, 0, e); L.forEach((o, k) => { o.z = k; });
+  ed.world.relayer(); commit(); ed.invalidate();
+  toast({ top: 'صار فوق كل الطرق والمساحات', bottom: 'صار تحت كل الطرق والمساحات', up: 'صعد فوق ما كان فوقه', down: 'نزل تحت ما كان تحته' }[how]);
+}
+const layerBtns = (e) => [{ t: 'label', icon: 'stack', text: 'ترتيب الطبقة' },
+  { t: 'btn', icon: 'arrow-line-up', label: 'فوق الكل', title: 'فوق كل الطرق والمساحات', fn: () => moveLayer(e, 'top') },
+  { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'فوق الطريق أو المساحة المتداخلة معه التي فوقه', fn: () => moveLayer(e, 'up') },
+  { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'تحت الطريق أو المساحة المتداخلة معه التي تحته', fn: () => moveLayer(e, 'down') },
+  { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'تحت كل الطرق والمساحات', fn: () => moveLayer(e, 'bottom') }];
 const DEP = (v) => r2(v) + ' م';
+const marked = (r) => r.type === 'asphalt' && (!r.ground || /^asphalt/.test(r.ground));   // طريق تُرسم عليه خطوط المسارات
 /** عمق الماء وأمواج الشاطئ (لمساحة الماء)، أو ارتفاع التلّ (لغيرها) */
 function areaExtra(a, hill) {
   if (!isWater(a)) return [hill];
@@ -69,11 +87,11 @@ function selSpecs() {
   const tail = () => { S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } }); };
   if (k === 'roads') {
     S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(e), set: (v) => { styToRoad(v, e); styToRoad(v, D.road, true); } });
-    if (e.type === 'asphalt') {
-      S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => e.lanes || 1, set: (v) => { if (v > 1) e.lanes = v; else delete e.lanes; e.width = Math.max(e.width, laneWidth(v)); D.road.lanes = v; D.road.width = e.width; } });
+    if (marked(e)) {
+      S.push({ t: 'chips', label: 'عدد المسارات في كل جهة', title: 'كم مساراً للسيارات في كل جهة من الطريق: يزيد عرضه وتُرسم بينها خطوط متقطّعة', options: C.ln, get: () => e.lanes || 1, set: (v) => { if (v > 1) e.lanes = v; else delete e.lanes; e.width = Math.max(e.width, laneWidth(v)); D.road.lanes = v; D.road.width = e.width; } });
       S.push({ t: 'chips', label: 'خط الوسط', options: C.ce, get: () => e.center || 'dash', set: (v) => { if (v !== 'dash') e.center = v; else delete e.center; D.road.center = v; } });
     }
-    S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => e.edge || 'sharp', set: (v) => { if (v === 'soft') e.edge = v; else delete e.edge; D.road.edge = v; } });
+    S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => e.width, set: (v) => { e.width = v; D.road.width = v; } });
     if (e.points.length >= 3) S.push({ t: 'toggle', icon: 'infinity', label: 'حلقة مغلقة', get: () => !!e.closed, set: (v) => { e.closed = v; } });
     S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
@@ -82,6 +100,7 @@ function selSpecs() {
       S.push({ t: 'sep' }, { t: 'step', label: 'ارتفاع النقطة', unit: ' م', step: 0.5, min: 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
+    S.push(...layerBtns(e));
     tail();
     if (showNums && p) S.push({ t: 'nums', fields: [{ label: 'x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'z', get: () => p[2], set: (v) => { p[2] = v; } }, { label: 'الارتفاع y', get: () => p[1], set: (v) => { p[1] = Math.max(0, v); } }] });
   } else if (k === 'buildings') {
@@ -111,11 +130,7 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
     S.push(...areaExtra(e, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
-    S.push({ t: 'label', icon: 'stack', text: 'ترتيب الطبقة' },
-      { t: 'btn', icon: 'arrow-line-up', label: 'فوق الكل', title: 'اجعلها فوق كل المساحات', fn: () => moveLayer(e, 'top') },
-      { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'اجعلها فوق المساحة المتداخلة التي فوقها', fn: () => moveLayer(e, 'up') },
-      { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'اجعلها تحت المساحة المتداخلة التي تحتها', fn: () => moveLayer(e, 'down') },
-      { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'اجعلها تحت كل المساحات', fn: () => moveLayer(e, 'bottom') });
+    S.push(...layerBtns(e));
     tail();
     if (showNums) S.push({ t: 'nums', fields: [
       { label: 'x', get: () => e.pos[0], set: (v) => { e.pos[0] = v; } }, { label: 'z', get: () => e.pos[1], set: (v) => { e.pos[1] = v; } },
@@ -154,9 +169,9 @@ function toolSpecs() {
   const D = ed.defaults, t = ed.tool;
   if (t === 'road') {
     const S = [{ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(D.road), set: (v) => styToRoad(v, D.road, true) }];
-    if (D.road.type === 'asphalt') S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => D.road.lanes || 1, set: (v) => { D.road.lanes = v; D.road.width = Math.max(D.road.width, laneWidth(v)); } },
+    if (marked(D.road)) S.push({ t: 'chips', label: 'عدد المسارات في كل جهة', options: C.ln, get: () => D.road.lanes || 1, set: (v) => { D.road.lanes = v; D.road.width = Math.max(D.road.width, laneWidth(v)); } },
       { t: 'chips', label: 'خط الوسط', options: C.ce, get: () => D.road.center || 'dash', set: (v) => { D.road.center = v; } });
-    S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => D.road.edge || 'sharp', set: (v) => { D.road.edge = v; } });
+    S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => D.road.edge || 'auto', set: (v) => { D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => D.road.width, set: (v) => { D.road.width = v; } });
     if (ed.tools.road.click) S.push({ t: 'btn', icon: 'check', label: 'تم', cls: 'go', fn: () => ed.tools.road.finishClick() });
     return S;

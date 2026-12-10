@@ -3,7 +3,7 @@
 // الأرض المجاورة من تحته (تداخل طبيعي) وزبد خفيف. ومع «أمواج الشاطئ» يتقدّم الماء على اليابسة ثم ينحسر ويترك الرمل مبتلّاً.
 import * as THREE from 'three';
 import { SKY_GLSL } from './skyglsl.js';
-import { INV_GLSL, areaUnits, ROAD_UNITS } from './materials.js';
+import { INV_GLSL, layerUnits } from './materials.js';
 import { WATER_OUT, WAVE_AMP } from './terrain.js';
 
 const V3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
@@ -46,11 +46,13 @@ uniform sampler2D uWaterTex; uniform float uTime; uniform float uExpo; uniform v
 uniform vec4 uArea;   // نصف العرض، نصف العمق (الطول)، العمق الأقصى، عرض الشاطئ
 uniform vec3 uMode;   // الشكل (0 مستطيل · 1 دائرة · 2 شريط طريق) · ارتفاع موجة الشاطئ (0 = بلا أمواج) · مقاس بلاطة الطريق
 uniform vec3 uTint;   // لون الماء العميق
+uniform float uWob;   // تعرّج الشاطئ (طريق الماء الناعم الأطراف)
 varying vec3 vW; varying vec2 vL; varying vec2 vUv2;
 vec3 kLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 void main() {
   float e;
-  if (uMode.x > 1.5) { float ac = vUv2.x * uMode.z; e = min(ac, 2.0 * uArea.x - ac); }
+  if (uMode.x > 1.5) { float ac = vUv2.x * uMode.z, sv = vUv2.y * uMode.z; e = min(ac, 2.0 * uArea.x - ac);
+    if (uWob > 0.0) e += ((texture2D(uWaterTex, vec2(sv * 0.011, ac > uArea.x ? 0.31 : 0.77)).b - 0.5) * 1.6 + (texture2D(uWaterTex, vec2(sv * 0.05, ac > uArea.x ? 0.53 : 0.19)).b - 0.5) * 0.7) * uWob; }
   else if (uMode.x > 0.5) e = (1.0 - length(vL / uArea.xy)) * min(uArea.x, uArea.y);
   else e = min(uArea.x - abs(vL.x), uArea.y - abs(vL.y));
   float tt = clamp(e / uArea.w, 0.0, 1.0), bed = e > 0.0 ? uArea.z * tt * tt * (3.0 - 2.0 * tt) : e * ${WATER_OUT.toFixed(5)};
@@ -120,9 +122,9 @@ export function waterMaterial(o) {
   const tint = new THREE.Vector3(0.01, 0.085, 0.17);
   if (o.color) { const k = new THREE.Color(o.color); tint.set(k.r * 0.3, k.g * 0.3, k.b * 0.3); }      // لون خاص: يصبغ الماء العميق
   return new THREE.ShaderMaterial({
-    uniforms: { ...WATER_U, uArea: { value: new THREE.Vector4(o.hw, o.hd || 1, o.depth, o.beach) }, uMode: { value: new THREE.Vector3(o.shape || 0, o.waves ? WAVE_AMP : 0, o.tile || 1) }, uTint: { value: tint } },
+    uniforms: { ...WATER_U, uWob: { value: o.wob || 0 }, uArea: { value: new THREE.Vector4(o.hw, o.hd || 1, o.depth, o.beach) }, uMode: { value: new THREE.Vector3(o.shape || 0, o.waves ? WAVE_AMP : 0, o.tile || 1) }, uTint: { value: tint } },
     vertexShader: W_VERT, fragmentShader: W_FRAG, transparent: true, depthWrite: false, fog: false,
-    polygonOffset: true, polygonOffsetFactor: o.shape === 2 ? -2 : -1, polygonOffsetUnits: o.shape === 2 ? ROAD_UNITS : areaUnits(o.layer),   // في طبقته كأي مساحة أو طريق
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: layerUnits(o.layer),   // في طبقته كأي مساحة أو طريق
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
 }

@@ -32,7 +32,7 @@ export const GROUNDS = {
 };
 /** خطوط الوسط: متقطع، مزدوج أبيض، مزدوج أصفر، بلا */
 /** أطراف الطريق */
-export const ROAD_EDGES = { sharp: { name: 'حادّة' }, soft: { name: 'ناعمة' } };
+export const ROAD_EDGES = { auto: { name: 'تلقائية' }, sharp: { name: 'حادّة' }, soft: { name: 'ناعمة' } };
 /** هل هذه الأرض تجعل الطريق المصنوع منها ناعم الأطراف افتراضياً؟ (رمل، عشب، تراب...) */
 export const softGround = (g) => !!g && !/^(asphalt|concrete|white|water)/.test(g);
 export const ROAD_CENTERS = {
@@ -140,7 +140,8 @@ export function normalizeMap(raw) {
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
     if (rd.center !== undefined && (!ROAD_CENTERS[rd.center] || rd.center === 'dash')) delete rd.center;
     if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;
-    if (rd.edge !== 'soft') delete rd.edge;                                // أطراف ناعمة تذوب في الأرض   // طريق بخامة مساحة (رمل، عشب...)
+    if (rd.edge !== 'soft' && rd.edge !== 'sharp') delete rd.edge;          // الأطراف: ناعمة تذوب في الأرض، أو حادّة، أو (بلا قيمة) تلقائية: تذوب حيث يلاقي الطريق رملاً
+    if (Number.isFinite(+r.z) && r.z !== null && r.z !== '') rd.z = +r.z; else delete rd.z;   // رتبة الطبقة بين الطرق والمساحات
     m.roads.push(rd);
   }
   for (const b of raw.buildings || []) {
@@ -158,6 +159,7 @@ export function normalizeMap(raw) {
     if (num(a.height, 0) > 0) A.height = Math.min(400, a.height); else delete A.height;      // تلّ: ارتفاع قمته بالمتر (يُقصّ عند الرسم إلى ربع الضلع الأصغر)
     if (A.type === 'water' && num(a.depth, 0) > 0) A.depth = Math.min(50, Math.max(0.2, a.depth)); else delete A.depth;   // ماء: عمقه الأقصى بالمتر
     if (A.type === 'water' && a.waves === true) A.waves = true; else delete A.waves;           // ماء: أمواج الشاطئ تتقدّم على اليابسة وتنحسر
+    if (Number.isFinite(+a.z) && a.z !== null && a.z !== '') A.z = +a.z; else delete A.z;     // رتبة الطبقة بين الطرق والمساحات
     m.areas.push(A);
   }
   for (const o of raw.objects || []) {
@@ -188,10 +190,10 @@ function js(v) {
   return 'null';
 }
 const ORDER = {
-  roads: ['type', 'width', 'closed', 'rails', 'points'],
+  roads: ['type', 'width', 'closed', 'rails', 'z', 'points'],
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
   walls: ['from', 'to', 'height', 'thick', 'y', 'color', 'style'],
-  areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color'],
+  areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color', 'z'],
   objects: ['type', 'pos', 'rot', 'scale', 'color', 'text'],
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
@@ -258,8 +260,10 @@ export function serializeMap(map, opts = {}) {
 /** لقطة داخلية للتراجع والحفظ التلقائي (تحتفظ بالمعرّفات) */
 export function snapshot(map) { return JSON.stringify(map); }
 export function restore(str) {
-  const m = JSON.parse(str);
-  for (const kind of KINDS) for (const e of m[kind] || []) if (!e._id) e._id = newId();
+  const m = JSON.parse(str), seen = new Set();
+  // المعرّفات المحفوظة من جلسة سابقة: يتقدّم العدّاد بعدها، وإلا أخذ العنصر الجديد معرّف عنصر قديم فاختلطا
+  for (const kind of KINDS) for (const e of m[kind] || []) { const k = /^e([0-9a-z]+)$/.exec(e._id || ''); if (k) _idc = Math.max(_idc, parseInt(k[1], 36) + 1); }
+  for (const kind of KINDS) for (const e of m[kind] || []) { if (!e._id || seen.has(e._id)) e._id = newId(); seen.add(e._id); }   // ويُصلَح ما تكرّر من قبل
   return m;
 }
 

@@ -12,7 +12,7 @@ export function roadProps(D) {
   const r = { type: D.type, width: D.width };
   if (D.type === 'asphalt') { if (D.lanes > 1) r.lanes = D.lanes; if (D.center && D.center !== 'dash') r.center = D.center; }
   if (D.ground) r.ground = D.ground;
-  if (D.edge === 'soft') r.edge = 'soft';
+  if (D.edge === 'soft' || D.edge === 'sharp') r.edge = D.edge;            // بلا قيمة: تلقائية
   return r;
 }
 import { wallSnap, roadTip } from './handles.js';
