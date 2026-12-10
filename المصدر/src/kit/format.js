@@ -8,23 +8,24 @@ export const ABOUT = 'الوحدة متر · y للأعلى · الزوايا ب
 
 export const GROUNDS = {
   // صور حقيقية: اللون أبيض حتى تظهر الصورة بألوانها كما هي، و dot لون النقطة في الأزرار
-  asphalt: { name: 'أسفلت', color: '#ffffff', dot: '#535150', tex: 'asphalt', tile: 3.5, photo: true },
-  asphalt_gray: { name: 'أسفلت رمادي', color: '#ffffff', dot: '#5b5956', tex: 'asphalt_gray', tile: 3.5, photo: true },
-  asphalt_light: { name: 'أسفلت فاتح', color: '#ffffff', dot: '#6a6663', tex: 'asphalt_light', tile: 3.5, photo: true },
-  asphalt_dark: { name: 'أسفلت داكن', color: '#ffffff', dot: '#464340', tex: 'asphalt_dark', tile: 3.5, photo: true },
-  asphalt_old: { name: 'أسفلت قديم', color: '#ffffff', dot: '#686660', tex: 'asphalt_old', tile: 3.5, photo: true },
-  asphalt_coarse: { name: 'أسفلت خشن', color: '#ffffff', dot: '#554f4c', tex: 'asphalt_coarse', tile: 2.5, photo: true },
-  asphalt_dusty: { name: 'أسفلت مغبّر', color: '#ffffff', dot: '#5c5a57', tex: 'asphalt_dusty', tile: 3.5, photo: true },
-  asphalt_brown: { name: 'أسفلت بنّي', color: '#ffffff', dot: '#534f4b', tex: 'asphalt_brown', tile: 3.5, photo: true },
-  asphalt_cracked: { name: 'أسفلت متشقّق', color: '#ffffff', dot: '#5e5a57', tex: 'asphalt_cracked', tile: 3.5, photo: true },
-  asphalt_pale: { name: 'أسفلت باهت', color: '#ffffff', dot: '#68635d', tex: 'asphalt_pale', tile: 4, photo: true },
-  grass: { name: 'عشب', color: '#ffffff', dot: '#395c21', tex: 'grass', tile: 2.5, photo: true },
-  grass_field: { name: 'عشب ملعب', color: '#ffffff', dot: '#4b652f', tex: 'grass_field', tile: 3, photo: true },
+  asphalt: { name: 'أسفلت', color: '#ffffff', dot: '#535150', tex: 'asphalt', tile: 2.5, photo: true },
+  asphalt_gray: { name: 'أسفلت رمادي', color: '#ffffff', dot: '#5b5956', tex: 'asphalt_gray', tile: 2.6, photo: true },
+  asphalt_light: { name: 'أسفلت فاتح', color: '#ffffff', dot: '#6a6663', tex: 'asphalt_light', tile: 2.9, photo: true },
+  asphalt_dark: { name: 'أسفلت داكن', color: '#ffffff', dot: '#464340', tex: 'asphalt_dark', tile: 2.4, photo: true },
+  asphalt_old: { name: 'أسفلت قديم', color: '#ffffff', dot: '#686660', tex: 'asphalt_old', tile: 3.0, photo: true },
+  asphalt_coarse: { name: 'أسفلت خشن', color: '#ffffff', dot: '#554f4c', tex: 'asphalt_coarse', tile: 1.3, photo: true, st: [0.35, 0.6, 2.5, 0.3, 0.14] },
+  asphalt_dusty: { name: 'أسفلت مغبّر', color: '#ffffff', dot: '#5c5a57', tex: 'asphalt_dusty', tile: 3.0, photo: true },
+  asphalt_brown: { name: 'أسفلت بنّي', color: '#ffffff', dot: '#534f4b', tex: 'asphalt_brown', tile: 2.5, photo: true },
+  asphalt_cracked: { name: 'أسفلت متشقّق', color: '#ffffff', dot: '#5e5a57', tex: 'asphalt_cracked', tile: 2.4, photo: true },
+  asphalt_pale: { name: 'أسفلت باهت', color: '#ffffff', dot: '#68635d', tex: 'asphalt_pale', tile: 3.0, photo: true },
+  grass: { name: 'عشب', color: '#ffffff', dot: '#395c21', tex: 'grass', tile: 1.8, photo: true },
+  grass_field: { name: 'عشب ملعب', color: '#ffffff', dot: '#4b652f', tex: 'grass_field', tile: 2.4, photo: true, st: [0.5, 0.7, 3, 0.4, 0.14] },
   white: { name: 'أبيض', color: '#ffffff', tex: null, tile: 10, bright: 1.45 },
   // exact: تُعرض الصورة بألوانها وتباينها كما هي تماماً (انظر materials.js) · dot: متوسط لون الصورة
+  // st: ضبط الترقيع العشوائي الذي يمنع تكرار الصورة (انظر photoLook): الرمل دورانه قليل ليبقى اتجاه تموّجاته واحداً
   // loose: سطح رخو تتطاير حبيباته خلف عجلات السيارة وتبقى عليه آثارها (انظر fx.js)
-  sand: { name: 'رمل', color: '#feffff', dot: '#c0a585', tex: 'sand', tile: 2.6, photo: true, exact: true, loose: true },
-  sand_gold: { name: 'رمل ذهبي', color: '#fffdfb', dot: '#d9934a', tex: 'sand_gold', tile: 3, photo: true, exact: true, loose: true },
+  sand: { name: 'رمل', color: '#feffff', dot: '#c0a585', tex: 'sand', tile: 2.6, photo: true, exact: true, loose: true, st: [0.3, 0.9, 5, 0.6, 0.12, 0.18] },
+  sand_gold: { name: 'رمل ذهبي', color: '#fffdfb', dot: '#d9934a', tex: 'sand_gold', tile: 3, photo: true, exact: true, loose: true, st: [0.3, 0.9, 3, 0.6, 0.12, 0.18] },
   dirt: { name: 'تراب', color: '#9b7a52', tex: 'dirt', tile: 8 },
   concrete: { name: 'خرسانة', color: '#b9b9b3', tex: 'concrete', tile: 8 },
   water: { name: 'ماء', color: '#2f8fd0', tex: 'water', tile: 22 },
@@ -60,7 +61,7 @@ export function roadPreset(r) {
   return null;
 }
 export const ROAD_TYPES = {
-  asphalt: { name: 'أسفلت', width: 12, lift: 0.03, tex: 'asphalt', tile: 3.5, color: '#ffffff', marks: true },
+  asphalt: { name: 'أسفلت', width: 12, lift: 0.03, tex: 'asphalt', tile: 2.5, color: '#ffffff', marks: true },
   dirt: { name: 'ترابي', width: 8, lift: 0.03, tex: 'dirt', tile: 8, color: '#a17e54', marks: false },
   sidewalk: { name: 'رصيف', width: 3, lift: 0.16, tex: 'pavers', tile: 2.5, color: '#cfcabd', marks: false },
 };
