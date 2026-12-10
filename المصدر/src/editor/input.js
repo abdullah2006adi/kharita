@@ -60,7 +60,7 @@ export function initInput() {
     else if (g.kind === 'orbit') { rig.set({ yaw: rig.g.yaw - (e.clientX - g.lx) * 0.006, pitch: rig.g.pitch + (e.clientY - g.ly) * 0.005 }, true); g.lx = e.clientX; g.ly = e.clientY; }
     else if (g.kind === 'pinch' && P.size >= 2) {
       const pi = pinchInfo(); let da = pi.ang - g.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
-      rig.set({ dist: g.dist0 * g.d0 / pi.d, yaw: g.yaw0 - da }, true);
+      rig.set({ dist: g.dist0 * g.d0 / pi.d, yaw: g.yaw0 + da }, true);   // الأرض تدور مع الإصبعين
       grabMove(g.g0, pi.cx, pi.cy);
     }
   });
