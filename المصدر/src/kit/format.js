@@ -21,7 +21,10 @@ export const GROUNDS = {
   grass: { name: 'عشب', color: '#ffffff', dot: '#395c21', tex: 'grass', tile: 2.5, photo: true },
   grass_field: { name: 'عشب ملعب', color: '#ffffff', dot: '#4b652f', tex: 'grass_field', tile: 3, photo: true },
   white: { name: 'أبيض', color: '#ffffff', tex: null, tile: 10, bright: 1.45 },
-  sand: { name: 'رمل', color: '#e2c48d', tex: 'sand', tile: 10 },
+  // exact: تُعرض الصورة بألوانها وتباينها كما هي تماماً (انظر materials.js) · dot: متوسط لون الصورة
+  // loose: سطح رخو تتطاير حبيباته خلف عجلات السيارة وتبقى عليه آثارها (انظر fx.js)
+  sand: { name: 'رمل', color: '#feffff', dot: '#c0a585', tex: 'sand', tile: 2.6, photo: true, exact: true, loose: true },
+  sand_gold: { name: 'رمل ذهبي', color: '#fffdfb', dot: '#d9934a', tex: 'sand_gold', tile: 3, photo: true, exact: true, loose: true },
   dirt: { name: 'تراب', color: '#9b7a52', tex: 'dirt', tile: 8 },
   concrete: { name: 'خرسانة', color: '#b9b9b3', tex: 'concrete', tile: 8 },
   water: { name: 'ماء', color: '#2f8fd0', tex: 'water', tile: 22 },

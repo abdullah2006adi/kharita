@@ -19,7 +19,7 @@
 }
 
 world — الأرض والجو
-- size: [عرض على x، طول على z] · ground: asphalt | asphalt_gray | asphalt_light | asphalt_dark | asphalt_old | asphalt_coarse | asphalt_dusty | asphalt_brown | asphalt_cracked | asphalt_pale | grass | grass_field | white | sand | dirt | concrete | water · groundColor: لون اختياري · outside: نوع ما خلف الحدود
+- size: [عرض على x، طول على z] · ground: asphalt | asphalt_gray | asphalt_light | asphalt_dark | asphalt_old | asphalt_coarse | asphalt_dusty | asphalt_brown | asphalt_cracked | asphalt_pale | grass | grass_field | white | sand | sand_gold | dirt | concrete | water · groundColor: لون اختياري · outside: نوع ما خلف الحدود
 - border: wall | fence | none · sky: day | sunset | night | cloudy · skyColor: لون اختياري · light: من 0.4 إلى 1.6
 
 roads — طريق منحنٍ ناعم يمرّ بالنقاط كلها
@@ -42,6 +42,7 @@ walls — جدار مستقيم (غرف، ممرات، سواتر)
 
 areas — مساحة أرضية مسطّحة للزينة
 {"type":"water","shape":"circle","pos":[x,z],"size":[عرض,عمق],"rot":0}   (type كأنواع ground · shape: rect | circle)
+- sand و sand_gold رمل رخو: حين تسير عليه السيارة يتطاير خلف عجلاتها ويثور غباره وتبقى آثار الإطارات عليه
 
 objects — أجسام جاهزة أو مجسّمات مستوردة
 {"type":"palm","pos":[x,z],"rot":0,"scale":1,"color":"#e23b3b","text":"نص"}

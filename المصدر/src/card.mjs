@@ -55,6 +55,7 @@ walls — جدار مستقيم (غرف، ممرات، سواتر)
 
 areas — مساحة أرضية مسطّحة للزينة
 {"type":"water","shape":"circle","pos":[x,z],"size":[عرض,عمق],"rot":0}   (type كأنواع ground · shape: rect | circle)
+- sand و sand_gold رمل رخو: حين تسير عليه السيارة يتطاير خلف عجلاتها ويثور غباره وتبقى آثار الإطارات عليه
 
 objects — أجسام جاهزة أو مجسّمات مستوردة
 {"type":"palm","pos":[x,z],"rot":0,"scale":1,"color":"#e23b3b","text":"نص"}

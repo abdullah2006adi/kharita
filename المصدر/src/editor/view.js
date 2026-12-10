@@ -88,7 +88,7 @@ export function initView(host) {
     renderer.toneMappingExposure = ed.world.env.exposure;
     renderer.render(scene, ed.camera);
     // حارس الأداء: إن بطؤ الرسم نخفّف الظلال ثم الدقة
-    if (raw < 200) { if (raw > 36) slow++; else fast++; }
+    if (raw < 200 && !ed.noGuard) { if (raw > 36) slow++; else fast++; }
     if (slow + fast >= 50) {
       if (slow > 30 && level < 3) {
         level++;

@@ -11,3 +11,4 @@ export { buildMarker, buildBoard, buildPlane, pathCurve } from './markers.js';
 export { getTexture, textTexture, glowTexture, onPhotoLoad } from './textures.js';
 export { SKY } from './env.js';
 export { wallFrame } from './solids.js';
+export { GroundFx } from './fx.js';

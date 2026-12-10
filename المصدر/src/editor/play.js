@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { ed } from './core.js';
 import { rig } from './view.js';
 import { $, el, icon, clear, toast } from './dom.js';
-import { Physics, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject } from '../kit/index.js';
+import { Physics, GroundFx, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject } from '../kit/index.js';
 
 const G = 20;                                            // الجاذبية (كما تحسّها الألعاب)
 const CAR = { acc: 20, top: 60, grip: 6.8, hb: 0.9, fall: 0.09, turn: 7, yawMax: 2.4 }; // ضبط «كامارو» من لعبة التفحيط
@@ -47,6 +47,7 @@ export function startPlay(mode) {
     else if (m.type === 'car' || m.type === 'enemy') { const o = addX(buildPrefab(m.type === 'car' ? 'car' : '_person', { color: m.type === 'car' ? '#2f6fd0' : '#ef4444' })); o.position.set(x, y, z); o.rotation.y = (m.dir || 0) * DEG; }
   }
   P.car = addX(buildPrefab('car', { color: '#ff6a13' })); P.car.rotation.order = 'YXZ'; P.car.visible = mode === 'drive';
+  P.fx = new GroundFx(ed.scene, { quality: () => [1, 0.85, 0.65, 0.5][ed.quality | 0] || 0.5 }); P.fx.setLight(ed.world.env);   // تطاير الرمل وآثار الإطارات
   spawn(); buildHud();
   ed.camera.near = 0.15; ed.camera.updateProjectionMatrix();
   if (mode === 'walk' && !ed.touch) lock();
@@ -58,6 +59,7 @@ export function stopPlay() {
   if (document.pointerLockElement) document.exitPointerLock();
   for (const o of P.extras) { disposeObject(o); ed.scene.remove(o); } P.extras = []; P.boards = []; P.planes = []; P.flying = [];
   for (const e of P.pushed) ed.world.refresh('objects', e); P.pushed.clear();
+  if (P.fx) { P.fx.dispose(); P.fx = null; }
   ed.world.layers.markers.visible = true; ed.helpers.visible = true;
   ed.camera.fov = P.saved.fov; ed.camera.near = P.saved.near; ed.camera.rotation.order = 'XYZ'; ed.camera.updateProjectionMatrix();
   clear($('play')); rig.apply(); ed.emit('play'); ed.invalidate();
@@ -107,8 +109,30 @@ function onPush(it) {
   P.pushed.add(e); const S = P.S;
   P.flying.push({ obj: v.obj, vel: new THREE.Vector3(S.vx * 0.8 + (Math.random() - 0.5) * 4, 4 + Math.hypot(S.vx, S.vz) * 0.12, S.vz * 0.8 + (Math.random() - 0.5) * 4), spin: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 4 - 2, Math.random() * 8 - 4), rest: false });
 }
+const _si = { color: null };
+/** الرمل تحت العجلات: يتطاير خلفها بقدر الدفع والانزلاق، وتبقى آثارها عليه */
+function sandFx(dt, wasGround, vyIn) {
+  const S = P.S, K = P.K, fx = P.fx; if (!fx) return;
+  const f0 = Math.sin(S.h), f1 = Math.cos(S.h), l0 = Math.cos(S.h), l1 = -Math.sin(S.h);
+  const vf = S.vx * f0 + S.vz * f1, vl = S.vx * l0 + S.vz * l1, v = Math.hypot(S.vx, S.vz), hb = K.brake && Math.abs(vf) > 3;
+  const back = K.back && vf < 1;
+  // شدة القذف: السير العادي قليل · الانطلاق من الوقوف والتفحيط كثير
+  const roll = clamp(v / 16, 0, 1) * 0.42;
+  const push = K.fwd && vf > -1 ? 0.2 + 0.75 * (1 - clamp(vf / 42, 0, 1)) : (back ? 0.5 : 0);
+  const slide = clamp(Math.abs(vl) / 6.5, 0, 1) * 0.85 + (hb ? 0.45 : 0);
+  const rear = Math.min(1.6, roll + push + slide), front = Math.min(1, roll * 0.5 + slide * 0.55);
+  let bx = back ? f0 : -f0, bz = back ? f1 : -f1;       // الرمل يُقذف عكس دوران العجلة
+  if (v > 2) { const k = clamp(Math.abs(vl) / 8, 0, 0.6); bx = bx * (1 - k) - (S.vx / v) * k; bz = bz * (1 - k) - (S.vz / v) * k; const n = Math.hypot(bx, bz) || 1; bx /= n; bz /= n; }
+  for (let i = 0; i < 4; i++) {                           // 0 و1 خلفيتان · 2 و3 أماميتان
+    const wz = i < 2 ? -1.35 : 1.35, wx = i % 2 ? 0.92 : -0.92, x = S.x + f0 * wz + l0 * wx, z = S.z + f1 * wz + l1 * wx;
+    const key = S.ground ? ed.world.surfaceAt(x, z, S.y, _si) : 'none', on = S.ground && fx.loose(key);
+    fx.track(i, on, x, S.y, z, f0, f1);
+    if (on && (v > 0.6 || (i < 2 && push > 0))) fx.wheel(i, key, x, S.y, z, bx, bz, i < 2 ? rear : front, S.vx, S.vz, dt, wx > 0 ? l0 : -l0, wx > 0 ? l1 : -l1, _si.color);
+  }
+  if (!wasGround && S.ground && vyIn < -3) fx.burst(ed.world.surfaceAt(S.x, S.z, S.y, _si), S.x, S.y, S.z, clamp(-vyIn / 9, 0.5, 1.6), _si.color);   // هبوط من قفزة
+}
 function drive(dt) {
-  const S = P.S, K = P.K, H = CAR, ph = P.phys;
+  const S = P.S, K = P.K, H = CAR, ph = P.phys, wasGround = S.ground, vyIn = S.vy;
   const fx = Math.sin(S.h), fz = Math.cos(S.h), lx = Math.cos(S.h), lz = -Math.sin(S.h);
   let vf = S.vx * fx + S.vz * fz, vl = S.vx * lx + S.vz * lz; const sp = Math.abs(vf);
   if (S.ground) {
@@ -158,6 +182,7 @@ function drive(dt) {
   const tp = S.ground ? -Math.atan(S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
   S.pitch += (tp - S.pitch) * Math.min(1, dt * (S.ground ? 12 : 3));
   const c = P.car; c.position.set(S.x, S.y, S.z); c.rotation.set(S.pitch, S.h, clamp(-vl * 0.012, -0.08, 0.08));
+  sandFx(dt, wasGround, vyIn);
   // لوحات الإجابة تطير عند صدمها كما في اللعبة
   for (const b of P.boards) if (b.state === 'up' && Math.hypot(b.x - S.x, b.z - S.z) < 2.9 && Math.abs(b.y - S.y) < 2.5) {
     b.state = 'fly'; b.t = 0; const v = Math.hypot(S.vx, S.vz); b.vel.set(S.vx * 0.7, 6 + v * 0.15, S.vz * 0.7); b.spin.set(Math.random() * 6 - 3, Math.random() * 4 - 2, Math.random() * 6 - 3);
@@ -169,7 +194,12 @@ function drive(dt) {
   cam.position.lerp(_t, 1 - Math.pow(0.0008, dt));
   const fl = ed.world.groundY(cam.position.x, cam.position.z, cam.position.y + 2) + 0.7; if (cam.position.y < fl) cam.position.y = fl;
   cam.lookAt(_v.set(S.x + fx * 3.5 + S.vx * 0.05, S.y + 1.1, S.z + fz * 3.5 + S.vz * 0.05));
-  cam.fov += (56 + Math.min(v, 60) * 0.3 - cam.fov) * (1 - Math.pow(0.05, dt)); cam.updateProjectionMatrix();
+  cam.fov += (56 + Math.min(v, 60) * 0.3 - cam.fov) * (1 - Math.pow(0.05, dt));
+  if (_debug.cam) {                                       // للفحص الآلي فقط: [يمين، أعلى، خلف] للموضع ثم لنقطة النظر، منسوبةً للسيارة
+    const o = _debug.cam, q = (r, u, b) => _v.set(S.x - lx * r - fx * b, S.y + u, S.z - lz * r - fz * b);
+    cam.position.copy(q(o[0], o[1], o[2])); cam.lookAt(q(o[3] || 0, o[4] === undefined ? 1 : o[4], o[5] || 0)); cam.fov = 58;
+  }
+  cam.updateProjectionMatrix();
   const sp2 = $('pspeed'); if (sp2) sp2.textContent = Math.round(v * 3.6) + ' كم/س';
   return _v.set(S.x, S.y, S.z);
 }
@@ -194,8 +224,8 @@ function walk(dt) {
   return _v.set(W.x, W.y, W.z);
 }
 
-function update(dt) {
-  if (!ed.playing) return;
+function update(dt, manual) {
+  if (!ed.playing || (_debug.hold && manual !== true)) return;   // hold: الفحص الآلي يحرّك الزمن بنفسه
   const focus = (P.mode === 'drive' ? drive(dt) : walk(dt)).clone();
   for (const b of P.boards) {
     b.t += dt;
@@ -212,6 +242,7 @@ function update(dt) {
     o.position.addScaledVector(q.vel, dt); q.vel.y -= G * dt; o.rotation.x += q.spin.x * dt; o.rotation.z += q.spin.z * dt;
     const gy = ed.world.groundY(o.position.x, o.position.z); if (o.position.y <= gy && q.vel.y < 0) { o.position.y = gy; q.rest = true; }
   }
+  if (P.fx) P.fx.update(dt, ed.camera, P.mode === 'drive' ? focus : null);
   ed.world.env.update(dt, ed.camera, focus, 70);
 }
 

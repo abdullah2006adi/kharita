@@ -1,7 +1,7 @@
 // العالم: يحوّل ملف الخريطة إلى مشهد ثلاثي الأبعاد، ويجيب عن «ما ارتفاع السطح هنا؟»
 // يستعمله المحرّر واللعبتان معاً، فما تراه في المحرّر هو ما يظهر في اللعبة.
 import * as THREE from 'three';
-import { KINDS } from './format.js';
+import { KINDS, GROUNDS } from './format.js';
 import { RoadShape, buildRoad } from './road.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
@@ -63,6 +63,27 @@ export class World {
       const h = v.shape.heightAt(x, z, yMax); if (h !== null && h > best) best = h;
     }
     return best;
+  }
+  /**
+   * نوع السطح تحت النقطة: 'road:<النوع>' إن كانت على طريق، أو مفتاح من GROUNDS (رمل، عشب...)، أو 'none' فوق مبنى أو منحدر.
+   * y: ارتفاع الجسم الواقف هناك (حتى لا يُحسب الجسر الذي فوقه ولا الأرض التي تحت الجسر)
+   */
+  surfaceAt(x, z, y = 0, info) {                          // info (اختياري): يُملأ info.color بلون التلوين الخاص لذلك السطح إن وُجد
+    const m = this.map; if (info) info.color = null; if (!m) return 'none';
+    for (let i = 0; i < m.roads.length; i++) {
+      const v = this.views.get(m.roads[i]._id); if (!v || !v.shape) continue;
+      const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && h > y - 0.6) return 'road:' + m.roads[i].type;
+    }
+    if (y > 0.5) return 'none';
+    for (let i = m.areas.length - 1; i >= 0; i--) {         // الأحدث فوق الأقدم
+      const a = m.areas[i], dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
+      if (a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd) { if (info) info.color = a.color || null; return GROUNDS[a.type] ? a.type : 'grass'; }
+    }
+    const w = m.world, out = Math.abs(x) > w.size[0] / 2 || Math.abs(z) > w.size[1] / 2;
+    const key = out && GROUNDS[w.outside] ? w.outside : (GROUNDS[w.ground] ? w.ground : 'grass');
+    if (info && key === w.ground) info.color = w.groundColor || null;
+    return key;
   }
   shapeOf(road) { const v = this.views.get(road._id); return v ? v.shape : null; }
   viewOf(e) { return this.views.get(e._id); }

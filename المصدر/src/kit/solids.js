@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MeshBuilder, DEG, color, shade } from './util.js';
 import { GROUNDS } from './format.js';
-import { surfaceMat } from './materials.js';
+import { surfaceMat, groundOpts } from './materials.js';
 
 const FLOOR = 3.2; // ارتفاع الطابق وعرض الفتحة (متر)
 const TILE = { plain: 4, brick: 1.6, wood: 2, metal: 1.2 };
@@ -118,7 +118,7 @@ export function buildArea(a, index = 0) {
   } else {
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
   }
-  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, a.color || G.color, 1, G.bright && !a.color ? { bright: G.bright } : undefined));
+  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, a.color || G.color, 1, groundOpts(G, !!a.color)));
   mesh.receiveShadow = true;
   mesh.position.set(a.pos[0], 0.012 + Math.min(index, 20) * 0.0012, a.pos[1]);
   mesh.rotation.y = (a.rot || 0) * DEG;

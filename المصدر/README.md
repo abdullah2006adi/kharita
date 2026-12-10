@@ -18,6 +18,8 @@ node build.mjs --dev # بلا ضغط (أسهل للتتبّع)
   - `road.js` الطريق: منحنى Catmull-Rom مركزي أفقياً + ارتفاع PCHIP، السطح والخطوط والردم والجسر والحواجز، واستعلام الارتفاع.
   - `solids.js` المباني والجدران والمساحات · `prefabs.js` + `library.js` الأجسام الجاهزة من «وصفات» · `models.js` مجسّمات GLB.
   - `env.js` الأرض والسور والسماء والضوء · `markers.js` علامات اللعب ومعاينتها · `world.js` يجمع كل ذلك في مشهد · `collide.js` الأرضية والاصطدام.
+  - `fx.js` أثر الأرض الرخوة (الرمل): رذاذ الرمل خلف العجلات وسحابة الغبار وآثار الإطارات (`GroundFx`)، و`world.surfaceAt` يعرّف السطح تحت كل عجلة؛ يعمل في «جرّب الخريطة» وجاهز للّعبتين.
+  - `materials.js` خامات السطوح؛ أنواع الأرض الموسومة `exact` (الرملان) تُعرض بألوان صورتها وتباينها كما هي (معكوس منحنى ACES قبل الإضاءة).
   - لتضمينها في لعبة: `npx esbuild src/kit/index.js --bundle --format=esm --external:three --external:three/addons/* --minify`
 - `src/editor/` — المحرّر: `view.js` (المشهد والكاميرا والالتقاط)، `input.js`، `tools.js` (الأدوات)، `handles.js` (المقابض)،
   `ui.js` + `controls.js` + `panels.js` + `dialogs.js` (الواجهة)، `play.js` («جرّب الخريطة»)، `io.js` + `store.js` (الملفات والحفظ)، `history.js`.
