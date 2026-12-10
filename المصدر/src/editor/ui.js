@@ -7,7 +7,7 @@ import { select, deselect, touch, add, deleteSelection, duplicateSelection, copy
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
-import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG, hillH, hillMax } from '../kit/index.js';
+import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG, hillH, hillMax, waterMax, WATER_DEPTH } from '../kit/index.js';
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
@@ -41,7 +41,15 @@ function styToRoad(v, r, isDefaults) {
   r.type = P.type; r.width = P.width; if (P.lanes > 1) r.lanes = P.lanes; else delete r.lanes; if (P.center && P.center !== 'dash') r.center = P.center; else delete r.center;
 }
 /** يطبّق ستايلاً على مساحة (أو على إعدادات أداة المساحة) */
-function styToArea(v, a) { const k = v.slice(2); if (v[0] === 'r') { presetToArea(k, a); a.shape = 'rect'; } else { a.type = k; delete a.road; delete a.color; } }
+function styToArea(v, a) { const k = v.slice(2); if (v[0] === 'r') { presetToArea(k, a); a.shape = 'rect'; } else { a.type = k; delete a.road; delete a.color; } if (!isWater(a)) { delete a.depth; delete a.waves; } }
+const isWater = (a) => a.type === 'water' && !a.road;
+const DEP = (v) => r2(v) + ' م';
+/** عمق الماء وأمواج الشاطئ (لمساحة الماء)، أو ارتفاع التلّ (لغيرها) */
+function areaExtra(a, hill) {
+  if (!isWater(a)) return [hill];
+  return [{ t: 'step', label: 'العمق', step: 0.5, min: 0.5, max: 30, fmt: DEP, get: () => (a.depth > 0 ? a.depth : WATER_DEPTH), set: (v) => { a.depth = v; } },
+    { t: 'toggle', icon: 'wave-sine', label: 'أمواج الشاطئ', title: 'الماء يتقدّم على اليابسة ثم ينحسر كأمواج الشاطئ', get: () => !!a.waves, set: (v) => { if (v) a.waves = true; else delete a.waves; } }];
+}
 
 /** خصائص العنصر المحدّد */
 function selSpecs() {
@@ -89,7 +97,7 @@ function selSpecs() {
   } else if (k === 'areas') {
     S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(e), set: (v) => { styToArea(v, e); styToArea(v, D.area); } });
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
-    S.push({ t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } });
+    S.push(...areaExtra(e, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
     tail();
     if (showNums) S.push({ t: 'nums', fields: [
@@ -147,7 +155,7 @@ function toolSpecs() {
   if (t === 'area') return [
     { t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(D.area), set: (v) => styToArea(v, D.area) },
     { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } },
-    { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: 100, fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } }];
+    ...areaExtra(D.area, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: 100, fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } })];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
   return [];

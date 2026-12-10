@@ -126,8 +126,8 @@ function buildingHandles(e) {
 function areaHandles(e) {
   const fr = () => ed.world.frame(e);
   sideHandles(fr, e, 1);
-  // رفع السهل تلّاً: مقبض في وسط المساحة يُسحب للأعلى (وللأسفل ليعود سهلاً)
-  heightHandle(() => { const f = fr(); return [f.x, hillH(e), f.z]; }, () => hillH(e), (v) => { if (v > 0) e.height = v; else delete e.height; }, 0, {
+  // رفع السهل تلّاً: مقبض في وسط المساحة يُسحب للأعلى (وللأسفل ليعود سهلاً). الماء لا يكون تلّاً فلا مقبض له
+  if (!(e.type === 'water' && !e.road)) heightHandle(() => { const f = fr(); return [f.x, hillH(e), f.z]; }, () => hillH(e), (v) => { if (v > 0) e.height = v; else delete e.height; }, 0, {
     title: 'اسحب للأعلى لترفع الأرض فتصير تلّاً، وللأسفل لتعيدها سهلاً', max: () => hillMax(e),
     tip: () => { const h = hillH(e); return h > 0 ? 'ارتفاع التلّ ' + r2(h) + ' م' + (h >= hillMax(e) ? ' — الأقصى لهذا المقاس، كبّر المساحة لتلّ أعلى' : '') : 'سهل مسطّح — اسحب للأعلى'; } });
   rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; });

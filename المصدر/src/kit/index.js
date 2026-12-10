@@ -12,4 +12,5 @@ export { getTexture, textTexture, glowTexture, onPhotoLoad } from './textures.js
 export { SKY } from './env.js';
 export { wallFrame } from './solids.js';
 export { GroundFx } from './fx.js';
-export { hillMax, hillH, hillAt } from './terrain.js';
+export { hillMax, hillH, hillAt, waterDepthAt, waterMax, WATER_DEPTH } from './terrain.js';
+export { waterMaterial } from './water.js';

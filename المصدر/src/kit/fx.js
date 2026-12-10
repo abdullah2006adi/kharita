@@ -13,6 +13,7 @@ const COVER = 22;                                        // ميزانية مس�
 const DUST_CAP = 240;                                    // أقصى عدد لنفثات السحابة الحيّة (هي الأكبر مساحةً على الشاشة)
 const MAXT = 3600;                                       // أقصى عدد لقطع آثار الإطارات
 const CS = THREE.ShaderChunk.colorspace_fragment ? 'colorspace_fragment' : 'encodings_fragment';
+const WATER_C = [0.56, 0.62, 0.66];                     // لون رذاذ الماء (يُضاء كما تُضاء الأرض فيظهر أبيض مزرقّاً)
 
 // الأنواع: 0 حبيبات تُقذف وتسقط · 1 رذاذ تراب كثيف منخفض خلف العجلة · 2 سحابة غبار تتمدد وتتقلّب ثم تتلاشى
 // الرذاذ والسحابة «فيلم» نفثة حجمية مخبوزة (الأطلس uAtlas: 8×8 خانات = تسلسلان × 32 إطاراً، انظر assets/fx):
@@ -275,6 +276,43 @@ export class GroundFx {
       A[2]--; const big = 0.5 + 0.95 * Math.pow(pp, 0.7) + 0.6 * drift, f = drift > 0.2 ? U(0.4, 0.5 + 0.4 * drift) : U(0.25, 0.5), an = Math.random() * 6.283, sp = drift * U(0.4, 3.4), ko = U(0, 2) * (0.3 + 0.7 * pp);
       this._emit(2, x + bx * 0.35 + sx * U(-0.3, 0.3), y + 0.25, z + bz * 0.35 + sz * U(-0.3, 0.3), bx * U(0.3, 1.8) * slip + sx * U(-0.8, 0.8) + ox * ko + Math.cos(an) * sp + cvx * f, (U(0.35, 1.5) + 0.9 * drift) * (0.4 + 0.6 * pp) + v * 0.02, bz * U(0.3, 1.8) * slip + sz * U(-0.8, 0.8) + oz * ko + Math.sin(an) * sp + cvz * f,
         U(2.6, 4.4) * (0.7 + 0.35 * pp + 0.3 * drift), U(0.5, 0.85) * (0.55 + 0.45 * big), U(1.25, 2.2) * big, c, U(0.94, 1.06), Math.min(0.97, (0.42 + 0.55 * pp + 0.2 * drift) * U(0.85, 1.1)), 2.0, -0.3, y, Math.random() * dt);
+    }
+  }
+
+  /**
+   * عجلة (أو قدم) تخوض في الماء: يطشّ الماء قطراتٍ وصفائحَ رذاذ وضباباً أبيض خفيفاً. power من 0 إلى 2 (يتبع السرعة وعمق الماء)
+   * (bx,bz): اتجاه القذف · (cvx,cvz): سرعة الجسم · (ox,oz) اختياري: اتجاه خارج السيارة عند هذه العجلة
+   */
+  splash(slot, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0) {
+    if (power <= 0.02) return;
+    const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), v = Math.min(45, Math.hypot(cvx, cvz)), c = WATER_C;
+    const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]), sx = bz, sz = -bx;
+    this._cx = cvx; this._cz = cvz;
+    A[0] += dt * (55 + 5 * v) * p * q;                               // قطرات
+    while (A[0] >= 1) {
+      A[0]--; const f = U(0.2, 0.75), kb = U(0.8, 5.5) * (0.4 + 0.6 * pp), ku = U(1.8, 6.5) * (0.5 + 0.5 * pp) + v * U(0.02, 0.09), ks = U(-2.6, 2.6) * (1 + v * 0.03), ko = U(0, 3) * (0.4 + 0.6 * pp);
+      this._emit(0, x + sx * U(-0.25, 0.25), y + 0.04, z + sz * U(-0.25, 0.25), bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, 1.8, U(0.018, 0.055), 0, c, U(0.95, 1.25), 0.95, 0.2, 9.8, y, Math.random() * dt);
+    }
+    A[1] += dt * (14 + 1.2 * v) * p * q;                             // صفائح الرذاذ تندفع من حول العجلة ثم تسقط
+    while (A[1] >= 1) {
+      A[1]--; const f = U(0.3, 0.7), kb = U(0.6, 3.5) * (0.4 + 0.6 * pp), ku = U(1.6, 4.5) * (0.5 + 0.5 * pp) + v * U(0.02, 0.06), ks = U(-1.6, 1.6), ko = U(0.4, 2.6) * (0.4 + 0.6 * pp);
+      this._emit(1, x + sx * U(-0.2, 0.2), y + 0.12, z + sz * U(-0.2, 0.2), bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, U(0.45, 0.85), U(0.18, 0.3), U(0.7, 1.25) * (0.7 + 0.4 * pp), c, U(0.95, 1.08), U(0.35, 0.62) * Math.min(1, 0.4 + 0.6 * pp), 1.2, 7.5, y, Math.random() * dt);
+    }
+    A[2] += dt * (0.6 + 0.3 * v) * Math.min(1.6, p) * q * (1 - this._over);   // ضباب الرذاذ
+    while (A[2] >= 1) {
+      A[2]--; const f = U(0.4, 0.8);
+      this._emit(2, x + sx * U(-0.3, 0.3), y + 0.3, z + sz * U(-0.3, 0.3), bx * U(0.3, 1.5) + ox * U(0, 1.2) + cvx * f, U(0.3, 1.2), bz * U(0.3, 1.5) + oz * U(0, 1.2) + cvz * f, U(0.9, 1.6), U(0.4, 0.7), U(1.1, 2.0) * (0.6 + 0.4 * pp), c, U(0.98, 1.06), U(0.1, 0.2) * Math.min(1, 0.4 + 0.6 * pp), 1.8, 0.8, y, Math.random() * dt);
+    }
+  }
+
+  /** دفعة رذاذ عند اقتحام الماء (strength من 0.3 إلى 2)، وتندفع مع سرعة الجسم */
+  splashBurst(x, y, z, strength = 1, cvx = 0, cvz = 0) {
+    const q = this._q(), c = WATER_C, n = Math.round(34 * strength * q);
+    for (let i = 0; i < n; i++) {                                     // تاج من الماء يرتفع حول نقطة الاقتحام ثم يسقط قطراتٍ
+      const a = Math.random() * 6.283, cx = Math.cos(a), cz = Math.sin(a), k = U(1.5, 5.5) * strength, up = U(3, 8) * Math.sqrt(strength);
+      this._emit(1, x + cx * 0.7, y + 0.1, z + cz * 0.7, cx * k + cvx * 0.5, up, cz * k + cvz * 0.5, U(0.55, 1.0), U(0.12, 0.22), U(0.55, 1.0) * (0.7 + 0.3 * strength), c, U(1.0, 1.12), U(0.55, 0.8), 0.9, 9.8, y);
+      for (let g = 0; g < 6; g++) this._emit(0, x + cx * U(0.3, 1), y + 0.05, z + cz * U(0.3, 1), cx * k * U(0.6, 1.8) + cvx * U(0.3, 0.75), up * U(0.6, 1.4), cz * k * U(0.6, 1.8) + cvz * U(0.3, 0.75), 2.2, U(0.02, 0.07), 0, c, U(0.95, 1.25), 0.95, 0.15, 9.8, y);
+      if (i % 4 === 0) this._emit(2, x + cx * 0.8, y + 0.3, z + cz * 0.8, cx * k * 0.3 + cvx * 0.45, U(0.4, 1.2), cz * k * 0.3 + cvz * 0.45, U(0.9, 1.6), U(0.5, 0.8), U(1.4, 2.4) * (0.7 + 0.3 * strength), c, U(0.98, 1.06), U(0.14, 0.26), 1.8, 0.8, y);
     }
   }
 

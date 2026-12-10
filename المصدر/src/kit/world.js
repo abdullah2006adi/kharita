@@ -10,7 +10,8 @@ import { buildModel } from './models.js';
 import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
-import { hillAt, hillH } from './terrain.js';
+import { hillAt, hillH, waterDepthAt, WATER_DEPTH } from './terrain.js';
+import { ROAD_PRESETS } from './format.js';
 
 registerPrefabs(LIBRARY, true);
 
@@ -111,6 +112,27 @@ export class World {
     const key = out && GROUNDS[w.outside] ? w.outside : (GROUNDS[w.ground] ? w.ground : 'grass');
     if (info && key === w.ground) info.color = w.groundColor || null;
     return key;
+  }
+  /** عمق الماء عند (x,z) بالمتر، أو 0 إن لم يكن هناك ماء (الطريق فوق المساحة، والأحدث من المساحات فوق الأقدم) */
+  waterAt(x, z, y = 0) {
+    const m = this.map; if (!m) return 0;
+    for (let i = 0; i < m.roads.length; i++) {
+      const v = this.views.get(m.roads[i]._id); if (!v || !v.shape) continue;
+      const h = v.shape.heightAt(x, z, y + 0.6); if (h === null || h < y - 0.6) continue;
+      if (m.roads[i].ground !== 'water') return 0;
+      const L = v.shape.locate(x, z); if (!L) return 0;
+      const hw = v.shape.hw, e = hw - Math.abs(L.d), t = Math.min(1, Math.max(0, e / Math.min(hw * 0.9, Math.max(1.5, WATER_DEPTH * 4.5))));
+      return WATER_DEPTH * t * t * (3 - 2 * t);
+    }
+    if (y > this.terrainY(x, z) + 0.5) return 0;
+    for (let i = m.areas.length - 1; i >= 0; i--) {
+      const a = m.areas[i], dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
+      if (!(a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd)) continue;
+      if (a.type !== 'water' || (a.road && ROAD_PRESETS[a.road])) return 0;
+      return Math.max(0, waterDepthAt(a, x, z));
+    }
+    return 0;
   }
   shapeOf(road) { const v = this.views.get(road._id); return v ? v.shape : null; }
   viewOf(e) { return this.views.get(e._id); }

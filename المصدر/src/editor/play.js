@@ -135,6 +135,11 @@ function sandFx(dt, wasGround, vyIn) {
     if (on) fx.track(i, true, x, wy, z, f0, f1, 0, 1, key, _si.color);
     else fx.track(i, hard && skid > 0.05, x, wy, z, f0, f1, 1, skid);
     const pw = i < 2 ? rear : front, ox = wx > 0 ? l0 : -l0, oz = wx > 0 ? l1 : -l1;
+    if (key === 'water' && S.ground) {                    // الماء يطشّ من حول العجلة بقدر السرعة والعمق
+      const wdw = ed.world.waterAt(x, z, S.y), pw2 = (clamp((kmh - 3) / 35, 0, 1.7) * (i < 2 ? 1 : 0.8) + drift * 0.6) * (0.35 + 0.65 * Math.min(1, wdw / 0.5));
+      if (wdw > 0.02) fx.splash(i, x, wy, z, bx, bz, pw2, S.vx, S.vz, dt, ox, oz);
+      continue;
+    }
     if (on && pw > 0.02) {
       fx.wheel(i, key, x, wy, z, bx, bz, pw, S.vx, S.vz, dt, ox, oz, _si.color, drift);
       // التراب الذي تقذفه العجلة يقع بعضه على الإسفلت المجاور فيبقى منثوراً على طرفه
@@ -152,11 +157,13 @@ function drive(dt) {
   const S = P.S, K = P.K, H = CAR, ph = P.phys, wasGround = S.ground, vyIn = S.vy;
   const fx = Math.sin(S.h), fz = Math.cos(S.h), lx = Math.cos(S.h), lz = -Math.sin(S.h);
   let vf = S.vx * fx + S.vz * fz, vl = S.vx * lx + S.vz * lz; const sp = Math.abs(vf);
+  const wd = S.ground ? ed.world.waterAt(S.x, S.z, S.y) : 0, wf = clamp(wd / 0.8, 0, 1);   // الماء يثقل الحركة بقدر عمقه
   if (S.ground) {
-    if (K.fwd) { if (vf < -0.5) vf += 30 * dt; else vf += H.acc * Math.max(0.08, 1 - (vf / H.top) ** 2) * dt; }
+    if (K.fwd) { if (vf < -0.5) vf += 30 * dt; else vf += H.acc * (1 - 0.45 * wf) * Math.max(0.08, 1 - (vf / H.top) ** 2) * dt; }
     if (K.back) { if (vf > 0.5) vf -= 32 * dt; else vf = Math.max(vf - 9 * dt, -13); }
     if (!K.fwd && !K.back) { vf *= Math.pow(0.78, dt); if (Math.abs(vf) < 0.3 && Math.abs(S.slope) < 0.04) vf = 0; }
     vf -= vf * Math.abs(vf) * 0.00025 * dt * 60;
+    if (wf > 0) { const k = Math.exp(-(0.4 + wf) * wf * (1 + Math.abs(vf) * 0.02) * dt); vf *= k; vl *= k; }   // مقاومة الماء
     vf -= 9.8 * S.slope * 0.55 * dt;                     // الطلعة تبطّئ والنزلة تسرّع
     const hb = K.brake && sp > 3; if (hb) vf *= Math.pow(0.62, dt);
     const want = ((K.left ? 1 : 0) - (K.right ? 1 : 0)) / (1 + sp * 0.045);
@@ -202,7 +209,12 @@ function drive(dt) {
   const yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true);
   const tr = S.ground && Math.abs(yL - yR) > 0.06 && yL > S.y - 0.7 && yR > S.y - 0.7 ? clamp(Math.atan((yL - yR) / 1.84), -0.6, 0.6) : 0;
   S.roll = (S.roll || 0) + (tr - (S.roll || 0)) * Math.min(1, dt * 10);
-  const c = P.car; c.position.set(S.x, S.y, S.z); c.rotation.set(S.pitch, S.h, S.roll + clamp(-vl * 0.012, -0.08, 0.08));
+  // في الماء تغوص السيارة بقدر عمقه، ويطشّ الماء عند اقتحامه
+  S.sink = (S.sink || 0) + (Math.min(wd * 0.35, 0.42) - (S.sink || 0)) * Math.min(1, dt * 3);
+  const v0 = Math.hypot(S.vx, S.vz);
+  if (P.fx && wd > 0.12 && !P.wIn && (v0 > 4 || (!wasGround && vyIn < -3))) P.fx.splashBurst(S.x + fx * 1.2, S.y, S.z + fz * 1.2, clamp(Math.max(v0 / 14, -vyIn / 8), 0.4, 2), S.vx, S.vz);
+  if (wd > 0.12) P.wIn = true; else if (wd < 0.05) P.wIn = false;
+  const c = P.car; c.position.set(S.x, S.y - S.sink, S.z); c.rotation.set(S.pitch, S.h, S.roll + clamp(-vl * 0.012, -0.08, 0.08));
   sandFx(dt, wasGround, vyIn);
   // لوحات الإجابة تطير عند صدمها كما في اللعبة
   for (const b of P.boards) if (b.state === 'up' && Math.hypot(b.x - S.x, b.z - S.z) < 2.9 && Math.abs(b.y - S.y) < 2.5) {
@@ -230,7 +242,8 @@ function walk(dt) {
   const W = P.W, K = P.K, ph = P.phys;
   let f = (K.fwd ? 1 : 0) - (K.back ? 1 : 0) + P.joy.y, s = (K.right ? 1 : 0) - (K.left ? 1 : 0) + P.joy.x;
   const l = Math.hypot(f, s); if (l > 1) { f /= l; s /= l; }
-  const sp = K.run ? 5.9 : 4.7, fx = Math.sin(W.yaw), fz = Math.cos(W.yaw), k = Math.min(1, dt * (W.ground ? 12 : 2.5));
+  const wd = W.ground ? ed.world.waterAt(W.x, W.z, W.y) : 0, wk = clamp(wd / 0.9, 0, 1), wg = W.ground;     // الماء يبطئ المشي بقدر عمقه
+  const sp = (K.run ? 5.9 : 4.7) * (1 - 0.55 * wk), fx = Math.sin(W.yaw), fz = Math.cos(W.yaw), k = Math.min(1, dt * (W.ground ? 12 : 2.5));
   W.vx += ((fx * f - fz * s) * sp - W.vx) * k; W.vz += ((fz * f + fx * s) * sp - W.vz) * k;
   W.x += W.vx * dt; W.z += W.vz * dt;
   const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5 }; ph.collide(a); W.x = a.x; W.z = a.z;
@@ -238,7 +251,11 @@ function walk(dt) {
   const gy = ph.floorY(W.x, W.z, W.y + 0.5), free = W.y + W.vy * dt - 0.5 * G * dt * dt;
   if (W.vy <= 0 && gy >= free - (W.ground ? 0.3 : 0.002)) { W.y = gy; W.vy = 0; W.ground = true; } else { W.y = free; W.vy -= G * dt; W.ground = false; }
   if (W.y < -30) spawn();
-  W.eye += (W.y + 1.62 - W.eye) * Math.min(1, dt * 16);
+  W.sink = (W.sink || 0) + (Math.min(wd * 0.75, 0.85) - (W.sink || 0)) * Math.min(1, dt * 4);      // يخوض في الماء: تنخفض العين بقدر العمق
+  const ws = Math.hypot(W.vx, W.vz);
+  if (P.fx && wd > 0.03 && W.ground && ws > 0.6) P.fx.splash(6, W.x + fx * 0.35, W.y, W.z + fz * 0.35, W.vx / ws, W.vz / ws, clamp(ws / 6, 0, 1) * 0.55 * (0.4 + 0.6 * Math.min(1, wd / 0.5)), W.vx, W.vz, dt);
+  if (P.fx && !wg && W.ground && ed.world.waterAt(W.x, W.z, W.y) > 0.1) P.fx.splashBurst(W.x, W.y, W.z, 0.7, W.vx, W.vz);
+  W.eye += (W.y + 1.62 - W.sink - W.eye) * Math.min(1, dt * 16);
   const cam = ed.camera; cam.rotation.order = 'YXZ'; cam.position.set(W.x, W.eye, W.z); cam.rotation.set(W.pitch, W.yaw + Math.PI, 0);
   if (Math.abs(cam.fov - 74) > 0.01) { cam.fov = 74; cam.updateProjectionMatrix(); }
   const sp2 = $('pspeed'); if (sp2) sp2.textContent = '';

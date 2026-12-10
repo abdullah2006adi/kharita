@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
 import { surfaceMat, vertexMat, lineMat, groundOpts } from './materials.js';
+import { waterMaterial } from './water.js';
+import { WATER_DEPTH } from './terrain.js';
 
 const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
 export const DECK_H = 3.2;    // من هذا الارتفاع يصير الطريق جسراً على أعمدة
@@ -213,7 +215,8 @@ export function buildRoad(shape, ctx = {}) {
   sg.setIndex(idx); sg.computeVertexNormals();
   const gkey = shape.road.ground || '', paved = G ? /^(asphalt|concrete|white|water)/.test(gkey) : shape.road.type !== 'dirt';
   const sx = soft ? { soft: true, ruts: !paved } : null;
-  const surf = new THREE.Mesh(sg, G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx }) : surfaceMat(T.tex, shape.road.color || T.color, 2, sx || undefined));
+  const wet = gkey === 'water', wb = Math.min(hw * 0.9, Math.max(1.5, WATER_DEPTH * 4.5));      // طريق بستايل الماء: سطح الماء نفسه (نهر أو قناة)
+  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: wb, shape: 2, tile, color: shape.road.color }) : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx }) : surfaceMat(T.tex, shape.road.color || T.color, 2, sx || undefined));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----

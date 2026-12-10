@@ -4,7 +4,8 @@ import { MeshBuilder, DEG, color, shade } from './util.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
 import { straightMarks } from './road.js';
 import { surfaceMat, groundOpts } from './materials.js';
-import { hillH, hillGeometry } from './terrain.js';
+import { hillH, hillGeometry, waterMax, waterBeach, WATER_OUT, WAVE_AMP } from './terrain.js';
+import { waterMaterial } from './water.js';
 
 const FLOOR = 3.2; // ارتفاع الطابق وعرض الفتحة (متر)
 const TILE = { plain: 4, brick: 1.6, wood: 2, metal: 1.2 };
@@ -106,8 +107,25 @@ export function wallFrame(wl) {
   return { cx: (wl.from[0] + wl.to[0]) / 2, cz: (wl.from[1] + wl.to[1]) / 2, len: Math.max(0.05, Math.hypot(dx, dz)), ang: Math.atan2(-dz, dx) };
 }
 
+/** مساحة ماء: سطح شفاف يمتد قليلاً خارج حدودها (لتداخل الشاطئ، ولتصعد عليه أمواج الشاطئ إن فُعّلت) */
+function buildWater(a, index) {
+  const [w, d] = a.size, hw = w / 2, hd = d / 2, waves = !!a.waves, m = waves ? WAVE_AMP / WATER_OUT + 1.5 : 0.6, mb = new MeshBuilder();
+  if (a.shape === 'circle') {
+    const n = 72, rx = hw + m, rz = hd + m;
+    for (let k = 0; k < n; k++) {
+      const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2, p0 = [Math.sin(a0) * rx, 0, Math.cos(a0) * rz], p1 = [Math.sin(a1) * rx, 0, Math.cos(a1) * rz];
+      mb.tri(p0, p1, [0, 0, 0], null, [[0, 0], [0, 0], [0, 0]]);
+    }
+  } else mb.quad([-hw - m, 0, hd + m], [hw + m, 0, hd + m], [hw + m, 0, -hd - m], [-hw - m, 0, -hd - m], null, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  const mesh = new THREE.Mesh(mb.geometry(), waterMaterial({ hw, hd, depth: waterMax(a), beach: waterBeach(a), shape: a.shape === 'circle' ? 1 : 0, waves, color: a.color }));
+  mesh.position.set(a.pos[0], 0.012 + Math.min(index, 20) * 0.0012, a.pos[1]);
+  mesh.rotation.y = (a.rot || 0) * DEG; mesh.renderOrder = 1; mesh.userData.water = true;
+  return mesh;
+}
+
 /** مساحة أرضية (عشب، ماء، رمل...): مسطّحة، أو تلّ إن كان لها ارتفاع "height" */
 export function buildArea(a, index = 0) {
+  if (a.type === 'water' && !(a.road && ROAD_PRESETS[a.road])) return buildWater(a, index);
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
   const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
   const hill = hillH(a) > 0, mb = new MeshBuilder();

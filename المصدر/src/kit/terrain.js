@@ -6,7 +6,7 @@ import { DEG } from './util.js';
 /** أقصى ارتفاع يسمح به مقاس المساحة: ربع ضلعها الأصغر، فيبقى أشدّ ميل في التلّ نحو 38° (تصعده السيارة) */
 export function hillMax(a) { return Math.max(0, Math.floor(Math.min(a.size[0], a.size[1]) * 0.5) / 2); }
 /** الارتفاع الفعلي للتلّ (0 للمساحة المسطّحة). الرقم المخزَّن قد يزيد على ما يسمح به المقاس فيُقصّ هنا */
-export function hillH(a) { const h = a.height; return h > 0 ? Math.min(h, hillMax(a)) : 0; }
+export function hillH(a) { const h = a.height; return h > 0 && a.type !== 'water' ? Math.min(h, hillMax(a)) : 0; }      // الماء لا يكون تلّاً
 
 const prof = (t) => { const q = 1 - t * t; return q > 0 ? q * q : 0; };          // 1 في الوسط ← 0 عند الطرف، وميله صفر في الموضعين
 /** ارتفاع السطح عند النقطة المحلية (lx, lz) من مركز المساحة */
@@ -54,4 +54,21 @@ export function hillGeometry(a, t) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
   g.setIndex(I);
   return g;
+}
+
+// ---------------- الماء: قاع يميل من الشاطئ إلى العمق ----------------
+export const WATER_DEPTH = 1.5;           // العمق الافتراضي (م)
+export const WATER_OUT = 1 / 14;          // ميل اليابسة خارج حدّ الماء (تصعد عليه أمواج الشاطئ)
+export const WAVE_AMP = 0.3;              // ارتفاع مدّ موجة الشاطئ (م) ⇒ تتقدّم على اليابسة نحو 4 أمتار
+/** أقصى عمق لمساحة الماء */
+export function waterMax(a) { return a.depth > 0 ? a.depth : WATER_DEPTH; }
+/** عرض «الشاطئ»: المسافة من الحافة حتى يبلغ القاع عمقه الأقصى */
+export function waterBeach(a) { const m = Math.min(a.size[0], a.size[1]) / 2; return Math.max(0.5, Math.min(Math.max(1.5, waterMax(a) * 4.5), m * 0.9)); }
+/** عمق القاع عند نقطة: صفر عند الحافة، ويزداد بنعومة نحو الداخل حتى العمق الأقصى؛ خارج المساحة سالب (يابسة ترتفع بميل لطيف) */
+export function waterDepthAt(a, x, z) {
+  const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
+  const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
+  const e = a.shape === 'circle' ? (1 - Math.hypot(lx / (hw || 1), lz / (hd || 1))) * Math.min(hw, hd) : Math.min(hw - Math.abs(lx), hd - Math.abs(lz));
+  if (e <= 0) return e * WATER_OUT;
+  const t = Math.min(1, e / waterBeach(a)); return waterMax(a) * t * t * (3 - 2 * t);
 }

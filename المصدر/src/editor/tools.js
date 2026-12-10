@@ -227,7 +227,7 @@ const buildingTool = {
 };
 const areaTool = {
   id: 'area', name: 'مساحة', icon: 'park',
-  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, ...(D.road ? { road: D.road } : {}), shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], ...(D.height > 0 ? { height: D.height } : {}), rot: 0 }; }, 1),
+  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, ...(D.road ? { road: D.road } : {}), shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], ...(D.height > 0 && D.type !== 'water' ? { height: D.height } : {}), ...(D.type === 'water' && !D.road ? { ...(D.depth > 0 ? { depth: D.depth } : {}), ...(D.waves ? { waves: true } : {}) } : {}), rot: 0 }; }, 1),
   hint() { return 'اسحب على الأرض لترسم مساحة: عشب أو ماء أو رمل… ولتصنع تلّاً: اسحب السهم ↕ الذي في وسطها للأعلى'; },
 };
 

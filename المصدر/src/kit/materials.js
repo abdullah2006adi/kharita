@@ -16,7 +16,7 @@ const INV_OUT = [[0.643038, 0.311187, 0.045775], [0.059269, 0.931436, 0.009295],
 /** معايرة: (0.6 ÷ تعريض النهار) ÷ (إضاءة النهار على أرض مستوية × 1.1) لكل قناة */
 export const EXACT_REF = [0.623, 0.618, 0.627];
 const col3 = (M) => [0, 1, 2].map((j) => `vec3(${M[0][j]}, ${M[1][j]}, ${M[2][j]})`).join(', ');
-const INV_GLSL = `
+export const INV_GLSL = `
 vec3 kInvFit(vec3 y) { y = clamp(y, 0.0, 0.999); vec3 A = 0.983729 * y - 1.0, B = 0.4329510 * y - 0.0245786, C = 0.238081 * y + 0.000090537;
   return (-B - sqrt(max(B * B - 4.0 * A * C, vec3(0.0)))) / (2.0 * A); }
 vec3 kInvTone(vec3 c) { return max(mat3(${col3(INV_IN)}) * kInvFit(mat3(${col3(INV_OUT)}) * c), vec3(0.0)); }`;

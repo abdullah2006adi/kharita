@@ -5,6 +5,8 @@ import { GROUNDS } from './format.js';
 import { surfaceMat, groundOpts } from './materials.js';
 import { getTexture, photoReady } from './textures.js';
 import { SKY_PANO, SKY_CLOUD, SKY_INFO } from './sky.gen.js';
+import { SKY_GLSL } from './skyglsl.js';
+import { WATER_U } from './water.js';
 
 // السماء صورة حقيقية: بانوراما 360° مركّبة من صور المستخدم الأربع (تغطي القبّة كلها)، تُعرض في «نهار» كما هي تماماً.
 // وفي الغروب والليل والغائم، وعند اختيار لون للسماء: تُلوَّن السماء بتدرّج النمط، وتبقى الغيوم نفسها (من قناة الغيم) بألوان تناسبه.
@@ -40,26 +42,7 @@ function skyTextures() {
   });
   return _sky;
 }
-const SKY_FRAG = `
-uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uLit; uniform vec3 uShade; uniform sampler2D uPano; uniform sampler2D uCloud;
-uniform float uRot; uniform float uPhoto; uniform float uReady; uniform float uCop; uniform float uVeil;
-varying vec3 vP;
-void main() {
-  vec3 d = normalize(vP); float h = clamp(d.y, 0.0, 1.0);
-  vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.18, h)); c = mix(c, uTop, smoothstep(0.18, 0.7, h));
-  if (uReady > 0.5) {
-    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + uRot, asin(h) * 0.63661977);
-    vec3 p = texture2D(uPano, uv).rgb;
-    if (uPhoto > 0.5) c = p;
-    else {
-      float a = texture2D(uCloud, uv).r, lum = dot(p, vec3(0.299, 0.587, 0.114));
-      float t = smoothstep(0.42, 0.95, (lum - (1.0 - a) * 0.36) / max(a, 0.12));   // لمعان الغيمة نفسها (بعد طرح نصيب السماء عند الأطراف الرقيقة)
-      a = clamp(a * uCop + uVeil * smoothstep(0.0, 0.2, h) * (1.0 - a), 0.0, 1.0);
-      c = mix(c, mix(uShade, uLit, t), a);
-    }
-  }
-  gl_FragColor = vec4(c, 1.0);
-}`;
+const SKY_FRAG = SKY_GLSL + '\nvarying vec3 vP;\nvoid main() { gl_FragColor = vec4(kSky(normalize(vP)), 1.0); }';
 
 export class Env {
   constructor(scene) {
@@ -72,6 +55,7 @@ export class Env {
       fragmentShader: SKY_FRAG,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), this.skyMat); this.sky.renderOrder = -10; this.sky.frustumCulled = false; scene.add(this.sky);
+    for (const k of ['uTop', 'uMid', 'uHor', 'uLit', 'uShade', 'uPano', 'uCloud', 'uRot', 'uPhoto', 'uReady', 'uCop', 'uVeil']) WATER_U[k] = this.skyMat.uniforms[k];   // الماء يعكس السماء نفسها
     let s = 5; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
     const n = 1200, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const u = R() * Math.PI * 2, v = Math.acos(R() * 0.95); pos[i * 3] = Math.cos(u) * Math.sin(v) * 2600; pos[i * 3 + 1] = Math.cos(v) * 2600 + 60; pos[i * 3 + 2] = Math.sin(u) * Math.sin(v) * 2600; }
@@ -154,6 +138,10 @@ export class Env {
     this.amb.intensity = (S.amb === undefined ? 0.3 : S.amb) * L; this.amb.color.set(S.hs);
     this.sun.color.set(S.sun); this.sun.intensity = S.sunI * L;
     this.stars.visible = !!S.stars; this.exposure = S.exposure; this.night = world.sky === 'night'; this._starKey = '';
+    // إضاءة الماء: ضوء الأرض المستوية (شمس × ارتفاعها + سماء)، ولون الشمس وجهتها، والضباب
+    const sc = new THREE.Color().copy(this.sun.color).multiplyScalar(this.sun.intensity / Math.PI), ac = new THREE.Color().copy(this.hemi.color).multiplyScalar(this.hemi.intensity / Math.PI).add(new THREE.Color().copy(this.amb.color).multiplyScalar(this.amb.intensity / Math.PI)), up = Math.max(0, this.sunDir.y);   // ÷π: الإضاءة الفيزيائية كما تُضاء الأرض
+    WATER_U.uSun.value.copy(this.sunDir); WATER_U.uSunCol.value.set(sc.r, sc.g, sc.b); WATER_U.uAmb.value.set(ac.r, ac.g, ac.b); WATER_U.uLight.value.set(sc.r * up + ac.r, sc.g * up + ac.g, sc.b * up + ac.b);
+    const fo = new THREE.Color(); this.scene.fog.color.getRGB(fo, THREE.SRGBColorSpace); WATER_U.uFogC.value.set(fo.r, fo.g, fo.b); WATER_U.uFog.value.set(S.near, S.far); WATER_U.uExpo.value = S.exposure;
   }
 
   /** النجوم التي خلف الغيوم تُخفى (بحسب قناة الغيم ودوران الصورة الحالي) */
@@ -177,6 +165,7 @@ export class Env {
     const f = focus || camera.position, sc = this.sun.shadow.camera;
     this.sun.position.copy(f).addScaledVector(this.sunDir, Math.max(120, radius * 2)); this.sun.target.position.copy(f);
     if (sc.right !== radius) { sc.left = sc.bottom = -radius; sc.right = sc.top = radius; sc.near = 1; sc.far = Math.max(400, radius * 5); sc.updateProjectionMatrix(); }
-    const wt = getTexture('water'); wt.offset.x = (wt.offset.x + dt * 0.012) % 1; wt.offset.y = (wt.offset.y + dt * 0.007) % 1;
+    WATER_U.uTime.value = (WATER_U.uTime.value + Math.min(dt, 0.1)) % 3600;
+    const wt = getTexture('water'); wt.offset.x = (wt.offset.x + dt * 0.012) % 1; wt.offset.y = (wt.offset.y + dt * 0.007) % 1;   // أرض العالم إن كانت «ماء»
   }
 }
