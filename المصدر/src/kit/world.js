@@ -72,7 +72,7 @@ export class World {
     const m = this.map; if (info) info.color = null; if (!m) return 'none';
     for (let i = 0; i < m.roads.length; i++) {
       const v = this.views.get(m.roads[i]._id); if (!v || !v.shape) continue;
-      const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && h > y - 0.6) return 'road:' + m.roads[i].type;
+      const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && h > y - 0.6) { const r = m.roads[i]; if (r.ground && GROUNDS[r.ground]) { if (info) info.color = r.color || null; return r.ground; } return 'road:' + r.type; }
     }
     if (y > 0.5) return 'none';
     for (let i = m.areas.length - 1; i >= 0; i--) {         // الأحدث فوق الأقدم

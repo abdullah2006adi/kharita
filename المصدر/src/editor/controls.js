@@ -3,6 +3,21 @@ import { el, icon, clear } from './dom.js';
 import { PALETTE } from './core.js';
 import { r2 } from '../kit/index.js';
 
+/** قائمة صغيرة فوق الشريحة: خياران أو أكثر (مثل: مساحة · طريق) */
+let menu = null;
+function closeMenu() { if (menu) { menu.remove(); menu = null; removeEventListener('pointerdown', outside, true); } }
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu) closeMenu(); }, true);
+// الضغط خارج القائمة يغلقها فقط، ولا يصل إلى العالم (فلا يرسم شيئاً)
+function outside(e) { if (menu && !menu.contains(e.target)) { e.stopPropagation(); e.preventDefault(); closeMenu(); } }
+function choose(anchor, items, done) {
+  closeMenu();
+  menu = el('div', { class: 'cmenu' }, ...items.map((it) => el('button', { class: 'cm', onclick: () => { closeMenu(); it.fn(); done(true); } }, el('span', { html: icon(it.icon) }), it.label)));
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect(), mr = menu.getBoundingClientRect();
+  menu.style.left = Math.max(6, Math.min(innerWidth - mr.width - 6, r.left + r.width / 2 - mr.width / 2)) + 'px';
+  menu.style.top = Math.max(6, r.top - mr.height - 8) + 'px';
+  addEventListener('pointerdown', outside, true);   // ضغطة الفتح انتهت قبل هذا، فلا تُغلقها
+}
 function group(label, node) { return el('div', { class: 'ctl' }, label ? el('span', { class: 'ctl-l', text: label }) : null, node); }
 
 /** يرسم قائمة عناصر التحكّم داخل الحاوية. done(): يُنادى بعد أي تغيير نهائي */
@@ -15,7 +30,7 @@ export function renderControls(host, specs, done) {
     if (s.t === 'chips') {
       const cur = s.get(), box = el('div', { class: 'chips' + (s.options.length > 8 ? ' many' : '') });
       for (const o of s.options) {
-        box.append(el('button', { class: 'chip' + (o.id === cur ? ' on' : ''), title: o.name, onclick: () => { s.set(o.id); done(true); } },
+        box.append(el('button', { class: 'chip' + (o.id === cur ? ' on' : ''), title: o.name, onclick: (ev) => { if (s.choices) { choose(ev.currentTarget, s.choices(o), done); return; } s.set(o.id); done(true); } },
           o.img ? el('img', { class: 'thumb', src: o.img, alt: '' }) : o.color ? el('i', { class: 'dot', style: 'background:' + o.color }) : null, o.icon ? el('span', { html: icon(o.icon) }) : null, o.name));
       }
       host.append(group(s.label, box)); continue;

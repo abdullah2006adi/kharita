@@ -11,6 +11,7 @@ import { toast, tip } from './dom.js';
 export function roadProps(D) {
   const r = { type: D.type, width: D.width };
   if (D.type === 'asphalt') { if (D.lanes > 1) r.lanes = D.lanes; if (D.center && D.center !== 'dash') r.center = D.center; }
+  if (D.ground) r.ground = D.ground;
   return r;
 }
 import { wallSnap, roadTip } from './handles.js';
@@ -208,7 +209,8 @@ function baseDrag(kind, make, sizeIdx) {
     hover(ev) {
       ed.lastGround = ev.ground;
       const st = this.st; if (!st || st.phase !== 'height') return;
-      const f = ed.world.frame(st.e), v = verticalHit(ev.ray, f.x, f.z); if (v === null) return;
+      const f = ed.world.frame(st.e); if (!f) { this.st = null; return; }   // حُذف المبنى (بتراجع مثلاً) أثناء رفعه
+      const v = verticalHit(ev.ray, f.x, f.z); if (v === null) return;
       st.e.size[1] = clamp(snap(v - f.y, 0.5), 0.5, 400); touch(st.e, kind); tip('الارتفاع ' + r2(st.e.size[1]) + ' م', ev);
     },
     finish() { tip(); const st = this.st; this.st = null; if (st && st.e) { if (kind === 'buildings') ed.defaults.building.height = st.e.size[1]; commit(); ed.emit('select'); } hint(); },
@@ -224,7 +226,7 @@ const buildingTool = {
 };
 const areaTool = {
   id: 'area', name: 'مساحة', icon: 'park',
-  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], rot: 0 }; }, 1),
+  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, ...(D.road ? { road: D.road } : {}), shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], rot: 0 }; }, 1),
   hint() { return 'اسحب على الأرض لترسم مساحة: عشب أو ماء أو رمل…'; },
 };
 

@@ -1,8 +1,8 @@
 // الطريق: منحنى ناعم يمرّ بنقاط التحكّم، مع ارتفاع منساب ودعامات تحته
 import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
-import { ROAD_TYPES } from './format.js';
-import { surfaceMat, vertexMat, lineMat } from './materials.js';
+import { ROAD_TYPES, GROUNDS } from './format.js';
+import { surfaceMat, vertexMat, lineMat, groundOpts } from './materials.js';
 
 const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
 export const DECK_H = 3.2;    // من هذا الارتفاع يصير الطريق جسراً على أعمدة
@@ -163,29 +163,49 @@ const C_SIDE = color('#a9a79f'), C_UNDER = color('#7c7a73'), C_PILLAR = color('#
  * يبني مجسّم الطريق: السطح + الخطوط + الدعامات والحواجز.
  * ctx.index: ترتيب الطريق (لتفادي تداخل الأسطح) · ctx.onOtherRoad(x,z,y,shape): هل النقطة داخل طريق آخر
  */
+/** خطوط طريق مستقيم في إحداثيات محلية: على طول x من -len/2 إلى len/2 وبعرض width (لمساحة بنمط طريق) */
+export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012) {
+  const hw = width / 2, mb = new MeshBuilder(), yb = new MeshBuilder(), out = [];
+  if (width < 5) return out;
+  lanes = Math.max(1, Math.min(6, lanes || 1));
+  const dbl = center === 'double' || center === 'yellow', ch = dbl ? 0.3 : 0, edge = hw - 0.53, laneW = (edge - ch) / lanes, cb = center === 'yellow' ? yb : mb;
+  const strip = (x0, x1, a, b, B = mb) => B.quad([x0, y, a], [x0, y, b], [x1, y, b], [x1, y, a]);   // الوجه إلى الأعلى
+  const L0 = -len / 2, L1 = len / 2;
+  strip(L0, L1, hw - 0.62, hw - 0.44); strip(L0, L1, -(hw - 0.44), -(hw - 0.62));
+  if (dbl) { strip(L0, L1, 0.12, 0.27, cb); strip(L0, L1, -0.27, -0.12, cb); }
+  for (let x = L0 + 0.8; x < L1; x += 9) {
+    const x1 = Math.min(L1, x + 3.4);
+    if (center === 'dash' && width >= 7) strip(x, x1, -0.1, 0.1);
+    for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(x, x1, o - 0.08, o + 0.08); strip(x, x1, -o - 0.08, -o + 0.08); }
+  }
+  if (!mb.empty) out.push(new THREE.Mesh(mb.geometry(), lineMat()));
+  if (!yb.empty) out.push(new THREE.Mesh(yb.geometry(), lineMat(true)));
+  return out;
+}
 export function buildRoad(shape, ctx = {}) {
   const { x, y, z, nx, nz, s, N, hw, width, closed, segs, type: T } = shape;
   const grp = new THREE.Group();
   const yo = T.lift + Math.min(ctx.index || 0, 14) * 0.004;
   const other = ctx.onOtherRoad || (() => false);
+  const G = shape.road.ground && GROUNDS[shape.road.ground], tile = G ? G.tile : T.tile;   // خامة مساحة على الطريق
 
   // ----- السطح -----
   const rows = closed ? N + 1 : N;
   const pos = new Float32Array(rows * 6), uv = new Float32Array(rows * 4), idx = [];
   for (let r = 0; r < rows; r++) {
-    const i = r % N, yy = y[i] + yo, v = (r === N ? shape.total : s[i]) / T.tile;
+    const i = r % N, yy = y[i] + yo, v = (r === N ? shape.total : s[i]) / tile;
     pos.set([x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw, x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw], r * 6);
-    uv.set([0, v, width / T.tile, v], r * 4);
+    uv.set([0, v, width / tile, v], r * 4);
     if (r < rows - 1) { const a = r * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   }
   const sg = new THREE.BufferGeometry();
   sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   sg.setIndex(idx); sg.computeVertexNormals();
-  const surf = new THREE.Mesh(sg, surfaceMat(T.tex, shape.road.color || T.color, 2));
+  const surf = new THREE.Mesh(sg, G ? surfaceMat(G.tex, shape.road.color || G.color, 2, groundOpts(G, !!shape.road.color)) : surfaceMat(T.tex, shape.road.color || T.color, 2));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
-  if (T.marks && width >= 5) {
+  if (T.marks && width >= 5 && (!G || /^asphalt/.test(shape.road.ground))) {   // الخطوط على الأسفلت فقط
     const mb = new MeshBuilder(), ym = yo + 0.012;
     const strip = (i, j, a, b, B = mb) => {
       const mx = (x[i] + x[j]) / 2, mz = (z[i] + z[j]) / 2, mid = (a + b) / 2;

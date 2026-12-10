@@ -197,3 +197,9 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 
 .chip img.thumb{width:26px;height:26px;border-radius:7px;object-fit:cover;flex:none;margin-inline-end:2px;box-shadow:0 0 0 1px rgba(0,0,0,.12)}
 .chips.many{flex-wrap:wrap;justify-content:center;max-width:min(1000px,calc(100vw - 300px))}
+
+/* قائمة الاختيار فوق الشريحة (مساحة · طريق) */
+.cmenu{position:fixed;z-index:60;display:flex;gap:6px;padding:6px;background:#fff;border-radius:14px;box-shadow:0 8px 28px rgba(20,30,50,.22)}
+.cmenu .cm{height:42px;padding:0 16px;border-radius:10px;background:#eef1f6;font-size:15px;font-weight:800;display:flex;align-items:center;gap:7px}
+.cmenu .cm:hover{background:var(--acc);color:#fff}
+.cmenu .cm span{display:flex;width:20px;height:20px}

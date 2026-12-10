@@ -7,7 +7,7 @@ import { select, deselect, touch, add, deleteSelection, duplicateSelection, copy
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
-import { ROAD_PRESETS, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG } from '../kit/index.js';
+import { ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG } from '../kit/index.js';
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
@@ -18,13 +18,20 @@ const opt = (o) => Object.keys(o).map((id) => ({ id, name: o[id].name }));
 const C = { pr: opt(ROAD_PRESETS), ce: opt(ROAD_CENTERS), ln: [1, 2, 3, 4, 5, 6].map((n) => ({ id: n, name: String(n) })), st: opt(STYLES), sh: opt(SHAPES), rf: opt(ROOFS), rd: opt(ROAD_TYPES), ash: opt(AREA_SHAPES) };
 const GR = Object.keys(GROUNDS).map((id) => ({ id, name: GROUNDS[id].name, color: GROUNDS[id].dot || GROUNDS[id].color, img: PHOTO_THUMBS[GROUNDS[id].tex] }));
 let showNums = false;
+/** نمط الطريق → مساحة (نوع الأرض تحت العجلات + نمط الطريق للمظهر) */
+const presetToArea = (k, A) => { A.road = k; A.type = ROAD_GROUND[ROAD_PRESETS[k].type] || 'asphalt'; delete A.color; };
+/** نمط مساحة → طريق */
+const groundToRoad = (g, R) => { R.ground = g; delete R.color; };
+const GRO = (g) => GR.find((o) => o.id === g);
+const PRO = (k) => C.pr.find((o) => o.id === k);
 
 /** خصائص العنصر المحدّد */
 function selSpecs() {
   const e = ed.sel, k = ed.selKind, D = ed.defaults, S = [];
   const tail = () => { S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } }); };
   if (k === 'roads') {
-    S.push({ t: 'chips', label: 'النموذج', options: C.pr, get: () => roadPreset(e), set: (v) => { const P = ROAD_PRESETS[v]; e.type = P.type; e.width = P.width; if (P.lanes > 1) e.lanes = P.lanes; else delete e.lanes; if (P.center && P.center !== 'dash') e.center = P.center; else delete e.center; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); } });
+    if (e.ground) S.push({ t: 'chips', label: 'الخامة (من المساحات)', options: [GRO(e.ground), { id: '', name: 'خامة الطريق الأصلية', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => e.ground, set: (v) => { if (!v) delete e.ground; } });
+    S.push({ t: 'chips', label: 'النموذج', options: C.pr, get: () => roadPreset(e), set: (v) => { delete e.ground; const P = ROAD_PRESETS[v]; e.type = P.type; e.width = P.width; if (P.lanes > 1) e.lanes = P.lanes; else delete e.lanes; if (P.center && P.center !== 'dash') e.center = P.center; else delete e.center; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); } });
     if (e.type === 'asphalt') {
       S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => e.lanes || 1, set: (v) => { if (v > 1) e.lanes = v; else delete e.lanes; e.width = Math.max(e.width, laneWidth(v)); D.road.lanes = v; D.road.width = e.width; } });
       S.push({ t: 'chips', label: 'خط الوسط', options: C.ce, get: () => e.center || 'dash', set: (v) => { if (v !== 'dash') e.center = v; else delete e.center; D.road.center = v; } });
@@ -62,7 +69,8 @@ function selSpecs() {
       { label: 'إلى x', get: () => e.to[0], set: (v) => { e.to[0] = v; } }, { label: 'إلى z', get: () => e.to[1], set: (v) => { e.to[1] = v; } },
       { label: 'ارتفاع القاعدة', get: () => e.y || 0, set: (v) => { e.y = Math.max(0, v); } }] });
   } else if (k === 'areas') {
-    S.push({ t: 'chips', label: 'النوع', options: GR, get: () => e.type, set: (v) => { e.type = v; delete e.color; D.area.type = v; } });
+    if (e.road) S.push({ t: 'chips', label: 'نمط الطريق', options: [PRO(e.road), { id: '', name: 'بلا نمط طريق', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => e.road, set: (v) => { if (!v) delete e.road; } });
+    S.push({ t: 'chips', label: 'النوع', options: GR, get: () => (e.road ? null : e.type), set: (v) => { e.type = v; delete e.road; delete e.color; D.area.type = v; delete D.area.road; } });
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
     tail();
@@ -102,7 +110,11 @@ function selSpecs() {
 function toolSpecs() {
   const D = ed.defaults, t = ed.tool;
   if (t === 'road') {
-    const S = [{ t: 'chips', label: 'النموذج', options: C.pr, get: () => roadPreset(D.road), set: (v) => { const P = ROAD_PRESETS[v]; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); } }];
+    const setPreset = (v) => { const P = ROAD_PRESETS[v]; delete D.road.ground; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); };
+    const S = [];
+    if (D.road.ground) S.push({ t: 'chips', label: 'الخامة (من المساحات)', options: [GRO(D.road.ground), { id: '', name: 'خامة الطريق الأصلية', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => D.road.ground, set: (v) => { if (!v) delete D.road.ground; } });
+    S.push({ t: 'chips', label: 'النموذج — اضغطه لتختار: طريق أو مساحة', options: C.pr, get: () => (D.road.ground ? null : roadPreset(D.road)), set: setPreset,
+      choices: (o) => [{ label: 'طريق', icon: 'path', fn: () => setPreset(o.id) }, { label: 'مساحة', icon: 'square', fn: () => { presetToArea(o.id, D.area); D.area.shape = 'rect'; setTool('area'); toast('ارسم مساحة بنمط «' + o.name + '»: الخطوط تمتدّ على طول الضلع الأطول'); } }] });
     if (D.road.type === 'asphalt') S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => D.road.lanes || 1, set: (v) => { D.road.lanes = v; D.road.width = Math.max(D.road.width, laneWidth(v)); } },
       { t: 'chips', label: 'خط الوسط', options: C.ce, get: () => D.road.center || 'dash', set: (v) => { D.road.center = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => D.road.width, set: (v) => { D.road.width = v; } });
@@ -117,7 +129,10 @@ function toolSpecs() {
     { t: 'colors', label: 'اللون', get: () => D.wall.color, set: (v) => { D.wall.color = v; } },
     { t: 'step', label: 'الارتفاع', unit: ' م', step: 0.5, min: 0.5, max: 200, get: () => D.wall.height, set: (v) => { D.wall.height = v; } },
     { t: 'step', label: 'السماكة', unit: ' م', step: 0.1, min: 0.1, max: 6, get: () => D.wall.thick, set: (v) => { D.wall.thick = v; } }];
-  if (t === 'area') return [{ t: 'chips', label: 'النوع', options: GR, get: () => D.area.type, set: (v) => { D.area.type = v; } },
+  if (t === 'area') return [
+    D.area.road ? { t: 'chips', label: 'نمط الطريق', options: [PRO(D.area.road), { id: '', name: 'بلا نمط طريق', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => D.area.road, set: (v) => { if (!v) delete D.area.road; } } : null,
+    { t: 'chips', label: 'النوع — اضغطه لتختار: مساحة أو طريق', options: GR, get: () => (D.area.road ? null : D.area.type), set: (v) => { D.area.type = v; delete D.area.road; },
+      choices: (o) => [{ label: 'مساحة', icon: 'square', fn: () => { D.area.type = o.id; delete D.area.road; } }, { label: 'طريق', icon: 'path', fn: () => { groundToRoad(o.id, D.road); setTool('road'); toast('ارسم طريقاً بخامة «' + o.name + '»'); } }] },
     { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } }];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];

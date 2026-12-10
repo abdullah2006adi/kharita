@@ -4,7 +4,7 @@ import fs from 'fs';
 
 const dev = process.argv.includes('--dev');
 const b64 = (f) => fs.readFileSync(f).toString('base64');
-const ICONS = ['hand-pointing', 'road-horizon', 'buildings', 'wall', 'park', 'tree-palm', 'flag', 'paint-bucket', 'eraser', 'cloud-sun',
+const ICONS = ['hand-pointing', 'square', 'road-horizon', 'buildings', 'wall', 'park', 'tree-palm', 'flag', 'paint-bucket', 'eraser', 'cloud-sun',
   'arrow-u-up-left', 'arrow-u-up-right', 'magnet', 'play', 'folder-open', 'floppy-disk', 'question', 'file-plus', 'upload-simple', 'download-simple',
   'copy', 'trash', 'arrows-clockwise', 'arrows-out', 'arrow-fat-up', 'arrows-out-cardinal', 'plus', 'minus', 'check', 'x', 'hash', 'infinity',
   'car', 'person-simple-walk', 'airplane-tilt', 'arrow-clockwise', 'arrow-counter-clockwise', 'magnifying-glass-plus', 'magnifying-glass-minus', 'house',

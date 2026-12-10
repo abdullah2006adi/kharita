@@ -1,7 +1,8 @@
 // المباني والجدران والمساحات الأرضية
 import * as THREE from 'three';
 import { MeshBuilder, DEG, color, shade } from './util.js';
-import { GROUNDS } from './format.js';
+import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
+import { straightMarks } from './road.js';
 import { surfaceMat, groundOpts } from './materials.js';
 
 const FLOOR = 3.2; // ارتفاع الطابق وعرض الفتحة (متر)
@@ -106,7 +107,8 @@ export function wallFrame(wl) {
 
 /** مساحة أرضية مسطّحة (عشب، ماء، رمل...) */
 export function buildArea(a, index = 0) {
-  const G = GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
+  const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
+  const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
   const mb = new MeshBuilder();
   if (a.shape === 'circle') {
     const n = 44;
@@ -118,7 +120,11 @@ export function buildArea(a, index = 0) {
   } else {
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
   }
-  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, a.color || G.color, 1, groundOpts(G, !!a.color)));
+  const mesh = new THREE.Mesh(mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1) : surfaceMat(G.tex, a.color || G.color, 1, groundOpts(G, !!a.color)));
+  if (RT && RT.marks && a.shape !== 'circle') {                 // الخطوط على طول الضلع الأطول
+    const along = w >= d, len = along ? w : d, wid = along ? d : w;
+    for (const m of straightMarks(len, wid, RP.lanes, RP.center, 0.014)) { if (!along) m.rotation.y = Math.PI / 2; m.receiveShadow = true; m.raycast = () => {}; mesh.add(m); }
+  }
   mesh.receiveShadow = true;
   mesh.position.set(a.pos[0], 0.012 + Math.min(index, 20) * 0.0012, a.pos[1]);
   mesh.rotation.y = (a.rot || 0) * DEG;

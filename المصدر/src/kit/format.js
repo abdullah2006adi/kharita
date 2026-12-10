@@ -45,6 +45,8 @@ export const ROAD_PRESETS = {
   dirt: { name: 'ترابي', type: 'dirt', width: 8 },
   sidewalk: { name: 'رصيف', type: 'sidewalk', width: 3 },
 };
+/** نوع الأرض المقابل لسطح نموذج طريق (لمساحة بنمط طريق: ما تحت العجلات) */
+export const ROAD_GROUND = { asphalt: 'asphalt', dirt: 'dirt', sidewalk: 'concrete' };
 /** أيّ نموذج يطابق هذا الطريق (أو null) */
 export function roadPreset(r) {
   for (const [k, P] of Object.entries(ROAD_PRESETS)) {
@@ -132,6 +134,7 @@ export function normalizeMap(raw) {
     const rd = { ...r, _id: newId(), type, width: Math.max(2, Math.min(60, num(r.width, ROAD_TYPES[type].width))), closed: !!r.closed && pts.length >= 3, points: pts };
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
     if (rd.center !== undefined && (!ROAD_CENTERS[rd.center] || rd.center === 'dash')) delete rd.center;
+    if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;   // طريق بخامة مساحة (رمل، عشب...)
     m.roads.push(rd);
   }
   for (const b of raw.buildings || []) {
@@ -144,6 +147,7 @@ export function normalizeMap(raw) {
   }
   for (const a of raw.areas || []) {
     if (!a) continue; const D = DEFAULTS.area;
+    if (a.road !== undefined && !ROAD_PRESETS[a.road]) delete a.road;     // مساحة بنمط طريق (شارع، طريق سريع...)
     m.areas.push({ ...a, _id: newId(), type: GROUNDS[a.type] ? a.type : D.type, shape: AREA_SHAPES[a.shape] ? a.shape : 'rect', pos: vec(a.pos, 2, [0, 0]), size: vec(a.size, 2, D.size).map((v) => Math.max(0.5, v)), rot: num(a.rot, 0) });
   }
   for (const o of raw.objects || []) {
