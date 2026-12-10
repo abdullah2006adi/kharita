@@ -47,7 +47,7 @@ export function startPlay(mode) {
     else if (m.type === 'car' || m.type === 'enemy') { const o = addX(buildPrefab(m.type === 'car' ? 'car' : '_person', { color: m.type === 'car' ? '#2f6fd0' : '#ef4444' })); o.position.set(x, y, z); o.rotation.y = (m.dir || 0) * DEG; }
   }
   P.car = addX(buildPrefab('car', { color: '#ff6a13' })); P.car.rotation.order = 'YXZ'; P.car.visible = mode === 'drive';
-  P.fx = new GroundFx(ed.scene, { quality: () => [1, 0.85, 0.65, 0.5][ed.quality | 0] || 0.5 }); P.fx.setLight(ed.world.env);   // تطاير الرمل وآثار الإطارات
+  P.fx = new GroundFx(ed.scene, { quality: () => [1, 0.85, 0.65, 0.5][ed.quality | 0] || 0.5, heightAt: nearGround }); P.fx.setLight(ed.world.env);   // تطاير الرمل وآثار الإطارات
   spawn(); buildHud();
   ed.camera.near = 0.15; ed.camera.updateProjectionMatrix();
   if (mode === 'walk' && !ed.touch) lock();
@@ -111,6 +111,8 @@ function onPush(it) {
 }
 const _si = { color: null };
 /** الرمل تحت العجلات: يتطاير خلفها بقدر الدفع والانزلاق، وتبقى آثارها عليه */
+/** ارتفاع الأرض (سهل أو تلّ أو طريق) عند النقطة، قرب الارتفاع y: لآثار الإطارات والغبار فوق المنحدرات */
+function nearGround(x, z, y) { const g = ed.world.groundY(x, z, y + 1.2); return Math.abs(g - y) < 1.2 ? g : y; }
 function sandFx(dt, wasGround, vyIn) {
   const S = P.S, K = P.K, fx = P.fx; if (!fx) return;
   const f0 = Math.sin(S.h), f1 = Math.cos(S.h), l0 = Math.cos(S.h), l1 = -Math.sin(S.h);
@@ -128,9 +130,10 @@ function sandFx(dt, wasGround, vyIn) {
     const key = S.ground ? ed.world.surfaceAt(x, z, S.y, _si) : 'none', on = S.ground && fx.loose(key);
     // الرمل: أخدود دائماً · الإسفلت والخرسانة: أثر أسود عند التفحيط (الانزلاق الجانبي أو فرملة اليد) فقط
     const hard = S.ground && /^(road:asphalt|road:sidewalk|asphalt|concrete)/.test(key), skid = Math.max(clamp((Math.abs(vl) - 2.5) / 6, 0, 1), hb ? 0.8 : 0);
-    if (on) fx.track(i, true, x, S.y, z, f0, f1, 0, 1, key, _si.color);
-    else fx.track(i, hard && skid > 0.05, x, S.y, z, f0, f1, 1, skid);
-    if (on && (v > 0.6 || (i < 2 && push > 0))) fx.wheel(i, key, x, S.y, z, bx, bz, i < 2 ? rear : front, S.vx, S.vz, dt, wx > 0 ? l0 : -l0, wx > 0 ? l1 : -l1, _si.color);
+    const wy = S.ground ? nearGround(x, z, S.y) : S.y;      // كل عجلة على ارتفاع الأرض تحتها (فوق السفح تختلف العجلات)
+    if (on) fx.track(i, true, x, wy, z, f0, f1, 0, 1, key, _si.color);
+    else fx.track(i, hard && skid > 0.05, x, wy, z, f0, f1, 1, skid);
+    if (on && (v > 0.6 || (i < 2 && push > 0))) fx.wheel(i, key, x, wy, z, bx, bz, i < 2 ? rear : front, S.vx, S.vz, dt, wx > 0 ? l0 : -l0, wx > 0 ? l1 : -l1, _si.color);
   }
   if (!wasGround && S.ground && vyIn < -3) fx.burst(ed.world.surfaceAt(S.x, S.z, S.y, _si), S.x, S.y, S.z, clamp(-vyIn / 9, 0.5, 1.6), _si.color);   // هبوط من قفزة
 }
@@ -184,7 +187,11 @@ function drive(dt) {
   const ws = ed.map.world.size; if (S.y < -30 || Math.abs(S.x) > ws[0] / 2 + 400 || Math.abs(S.z) > ws[1] / 2 + 400) spawn();
   const tp = S.ground ? -Math.atan(S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
   S.pitch += (tp - S.pitch) * Math.min(1, dt * (S.ground ? 12 : 3));
-  const c = P.car; c.position.set(S.x, S.y, S.z); c.rotation.set(S.pitch, S.h, clamp(-vl * 0.012, -0.08, 0.08));
+  // الميل الجانبي مع الأرض: فوق سفح التلّ تميل السيارة مع المنحدر
+  const yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true);
+  const tr = S.ground && Math.abs(yL - yR) > 0.06 && yL > S.y - 0.7 && yR > S.y - 0.7 ? clamp(Math.atan((yL - yR) / 1.84), -0.6, 0.6) : 0;
+  S.roll = (S.roll || 0) + (tr - (S.roll || 0)) * Math.min(1, dt * 10);
+  const c = P.car; c.position.set(S.x, S.y, S.z); c.rotation.set(S.pitch, S.h, S.roll + clamp(-vl * 0.012, -0.08, 0.08));
   sandFx(dt, wasGround, vyIn);
   // لوحات الإجابة تطير عند صدمها كما في اللعبة
   for (const b of P.boards) if (b.state === 'up' && Math.hypot(b.x - S.x, b.z - S.z) < 2.9 && Math.abs(b.y - S.y) < 2.5) {

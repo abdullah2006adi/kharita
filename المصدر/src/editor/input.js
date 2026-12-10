@@ -1,6 +1,6 @@
 // الإدخال: الماوس واللمس ولوحة المفاتيح → الكاميرا أو الأداة الفعّالة
 import { ed } from './core.js';
-import { rig, rayAt, planeHit } from './view.js';
+import { rig, rayAt, planeHit, groundHit } from './view.js';
 
 const P = new Map();
 let g = null; // الحركة الجارية: tool | pan | orbit | pinch
@@ -9,7 +9,7 @@ let g = null; // الحركة الجارية: tool | pan | orbit | pinch
 export function mkEvent(e, st) {
   const ev = { x: e.clientX, y: e.clientY, type: e.pointerType || 'mouse', shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, button: e.button, raw: e };
   ev.ray = rayAt(e.clientX, e.clientY);
-  let gr; Object.defineProperty(ev, 'ground', { get() { if (gr === undefined) gr = planeHit(ev.ray, 0); return gr; } });
+  let gr; Object.defineProperty(ev, 'ground', { get() { if (gr === undefined) gr = groundHit(ev.ray); return gr; } });
   if (st) {
     ev.sx = st.sx; ev.sy = st.sy;
     if (!st.moved && Math.hypot(e.clientX - st.sx, e.clientY - st.sy) > (ev.type === 'mouse' ? 4 : 10)) st.moved = true;

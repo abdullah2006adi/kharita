@@ -19,11 +19,11 @@ export class Physics {
     };
     const addCircle = (cx, cz, r, y0, y1, extra) => { const it = { t: 'circle', cx, cz, r, y0, y1, top: 'flat', ...extra }; items.push(it); grid.insert(it, cx - r, cz - r, cx + r, cz + r); return it; };
     for (const b of map.buildings) {
-      const y0 = b.pos.length === 3 ? b.pos[1] : 0, x = b.pos[0], z = b.pos[b.pos.length - 1], [bw, bh, bd] = b.size;
+      const y0 = b.pos.length === 3 ? b.pos[1] : w.footY('buildings', b), x = b.pos[0], z = b.pos[b.pos.length - 1], [bw, bh, bd] = b.size;
       if (b.shape === 'cylinder' && Math.abs(bw - bd) < 0.15 * Math.max(bw, bd)) addCircle(x, z, (bw + bd) / 4, y0, y0 + bh, { ref: b });
       else addBox(x, z, bw / 2, bd / 2, (b.rot || 0) * DEG, y0, y0 + bh, { ref: b, top: b.shape === 'ramp' ? 'wedge' : 'flat' });
     }
-    for (const wl of map.walls) { const f = wallFrame(wl); addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, wl.y || 0, (wl.y || 0) + wl.height, { ref: wl }); }
+    for (const wl of map.walls) { const f = wallFrame(wl), y0 = (wl.y || 0) + w.footY('walls', wl); addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); }
     for (const o of map.objects) {
       const v = w.views.get(o._id); if (!v || !v.obj) continue;
       const ob = v.obj, rot = ob.rotation.y, sx = ob.scale.x, sy = ob.scale.y, sz = ob.scale.z, px = ob.position.x, py = ob.position.y, pz = ob.position.z;

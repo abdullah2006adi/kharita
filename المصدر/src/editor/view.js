@@ -1,7 +1,7 @@
 // العرض: المشهد، الكاميرا السهلة، حلقة الرسم، والتقاط العناصر تحت المؤشّر
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { World, clamp, pathCurve } from '../kit/index.js';
+import { World, clamp, pathCurve, hillH, hillAt } from '../kit/index.js';
 import { ed } from './core.js';
 
 const _rc = new THREE.Raycaster(), _v2 = new THREE.Vector2(), _v = new THREE.Vector3();
@@ -27,6 +27,7 @@ export const rig = {
   apply() {
     const c = ed.camera, cp = Math.cos(this.pitch);
     c.position.set(this.target.x + this.dist * Math.sin(this.yaw) * cp, this.target.y + this.dist * Math.sin(this.pitch), this.target.z + this.dist * Math.cos(this.yaw) * cp);
+    if (ed.world && ed.world.map) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }   // لا تدخل الكاميرا في جوف التلّ
     c.lookAt(this.target);
     const near = clamp(this.dist * 0.02, 0.3, 4);
     if (Math.abs(c.near - near) > 0.01) { c.near = near; c.updateProjectionMatrix(); }
@@ -129,6 +130,33 @@ export function planeHit(ray, y = 0) {
   const t = (y - ray.origin.y) / ray.direction.y; if (t < 0 || t > 6000) return null;
   return new THREE.Vector3(ray.origin.x + ray.direction.x * t, y, ray.origin.z + ray.direction.z * t);
 }
+/**
+ * أول نقطة يلمس فيها الشعاع سطحاً ارتفاعه hf(x,z) (لا ينزل عن الصفر)، بحثاً من أعلى ارتفاع ممكن top حتى مستوى الأرض.
+ * above: يُحتسب اللمس حيث يزيد ارتفاع السطح عليه فقط (لالتقاط تلّ بعينه دون السهل حوله). يعيد { t, point } أو null
+ */
+export function heightHit(ray, top, hf, above = -1) {
+  const o = ray.origin, d = ray.direction; let t0 = 0, t1 = 3000;
+  if (d.y < -1e-6) { t1 = Math.min(6000, -o.y / d.y); if (o.y > top) t0 = (top - o.y) / d.y; } else if (o.y > top) return null;
+  if (!(t1 > t0)) return null;
+  const n = clamp(Math.ceil((t1 - t0) / 1.5), 4, 220), under = (t) => { const h = hf(o.x + d.x * t, o.z + d.z * t); return h > above && o.y + d.y * t <= h + 1e-6; };
+  let pt = t0;
+  for (let k = 0; k <= n; k++) {
+    const t = t0 + (t1 - t0) * k / n;
+    if (under(t)) {
+      let a = pt, b = t; for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (under(m)) b = m; else a = m; }
+      const x = o.x + d.x * b, z = o.z + d.z * b; return { t: b, point: new THREE.Vector3(x, hf(x, z), z) };
+    }
+    pt = t;
+  }
+  return null;
+}
+/** نقطة الأرض تحت الشعاع: السهل، أو سطح التلّ إن كان في الطريق تلّ */
+export function groundHit(ray) {
+  const top = ed.world && ed.world.map ? ed.world.hillTop() : 0;
+  if (!(top > 0)) return planeHit(ray, 0);
+  const h = heightHit(ray, top, (x, z) => ed.world.terrainY(x, z));
+  return h ? h.point : null;
+}
 /** ارتفاع نقطة السحب العمودي: تقاطع الشعاع مع مستوٍ رأسي يواجه الكاميرا ويمرّ بالنقطة */
 export function verticalHit(ray, px, pz) {
   const nx = ed.camera.position.x - px, nz = ed.camera.position.z - pz, l = Math.hypot(nx, nz) || 1;
@@ -170,6 +198,7 @@ export function pick(ray, opts = {}) {
         if (!best || best.e !== e) { const cv = pathCurve(e.points, e.loop); for (let q = 0; q <= 40; q++) { const p = cv.getPoint(q / 40); const tt = _v.copy(p).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(p) < 0.9) { take(kind, e, tt); break; } } }
         continue;
       }
+      if (kind === 'areas' && hillH(e) > 0) { const q = heightHit(ray, hillH(e), (x, z) => hillAt(e, x, z), 0.02); if (q) take(kind, e, q.t + 0.05); continue; }   // التلّ يُلتقط من سطحه
       const f = w.frame(e); if (!f) continue;
       const t = rayBox(ray, f, kind === 'areas' ? 0 : pad);
       if (t !== null) take(kind, e, kind === 'areas' ? t + 0.05 : t);
@@ -197,7 +226,7 @@ export function surfaceHit(ray) {
     const hit = _rc.intersectObject(v.obj.children[0], false)[0];
     if (hit && (!best || hit.distance < best.distance)) best = hit;
   }
-  const g = planeHit(ray, 0);
+  const g = groundHit(ray);
   if (best && (!g || best.distance < g.distanceTo(ray.origin))) return best.point.clone();
   return g;
 }

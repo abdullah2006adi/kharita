@@ -227,8 +227,8 @@ const buildingTool = {
 };
 const areaTool = {
   id: 'area', name: 'مساحة', icon: 'park',
-  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, ...(D.road ? { road: D.road } : {}), shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], rot: 0 }; }, 1),
-  hint() { return 'اسحب على الأرض لترسم مساحة: عشب أو ماء أو رمل…'; },
+  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, ...(D.road ? { road: D.road } : {}), shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], ...(D.height > 0 ? { height: D.height } : {}), rot: 0 }; }, 1),
+  hint() { return 'اسحب على الأرض لترسم مساحة: عشب أو ماء أو رمل… ولتصنع تلّاً: اسحب السهم ↕ الذي في وسطها للأعلى'; },
 };
 
 // ---------------- الجدار ----------------

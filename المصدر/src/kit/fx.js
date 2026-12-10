@@ -175,6 +175,7 @@ export class GroundFx {
    * scene: المشهد · opts.lightScale: 1/π للإضاءة الفيزيائية (الافتراضي في three الحديثة) أو 1 للقديمة
    * opts.quality: دالة تعيد معامل الكثافة (1 كامل، أقل للأجهزة الضعيفة). وفوق ذلك يخفّف الأثر نفسه تلقائياً إن بطؤ الرسم.
    * opts.aces: اجعله false إن كان الرسّام لا يستعمل منحنى ACES (فلا يُطبَّق معكوسه على لون الرمل المتطاير)
+   * opts.heightAt(x, z, y): ارتفاع الأرض عند النقطة قرب الارتفاع y (للتلال والمنحدرات؛ بدونه تُعدّ الأرض مستوية عند ارتفاع العجلة)
    */
   constructor(scene, opts = {}) {
     this.scene = scene; this.opts = opts; this.n = 0; this.nd = 0; this.auto = 1; this._ft = 0.016; this._tp = 0;
@@ -305,15 +306,16 @@ export class GroundFx {
     let L = this.last[slot];
     if (!on) { this.last[slot] = null; return; }
     if (L && L.kind !== kind) L = null;                     // تغيّر السطح: يبدأ أثر جديد
-    if (!L) { this.last[slot] = { x, z, l: null, r: null, v: 0, kind }; return; }
+    if (!L) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; return; }
     const dx = x - L.x, dz = z - L.z, d = Math.hypot(dx, dz);
     if (d < (L.step || 0.3)) return;
-    if (d > 6) { this.last[slot] = { x, z, l: null, r: null, v: 0, kind }; return; }
+    if (d > 6) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; return; }
     const mx = dx / d, mz = dz / d, co = Math.abs(mx * fxh + mz * fzh), si = Math.sqrt(Math.max(0, 1 - co * co));
     const w = kind ? 0.25 * co + 0.6 * si : 0.54 * co + 0.9 * si;      // الأخدود أعرض من الإطار: مجراه بعرض الإطار وعلى جانبيه حافتا الرمل المزاح
-    const px = mz * w / 2, pz = -mx * w / 2, yy = y + 0.035;
-    const l1 = [x + px, yy, z + pz], r1 = [x - px, yy, z - pz];
-    const l0 = L.l || [L.x + px, yy, L.z + pz], r0 = L.r || [L.x - px, yy, L.z - pz];
+    // فوق التلال والمنحدرات: كل طرف من الأثر يأخذ ارتفاع الأرض تحته (opts.heightAt)، فيلتصق الأثر بالسفح ولا يغوص فيه ولا يطفو
+    const px = mz * w / 2, pz = -mx * w / 2, hA = this.opts.heightAt, up = 0.035, y0 = L.y === undefined ? y : L.y;
+    const l1 = [x + px, (hA ? hA(x + px, z + pz, y) : y) + up, z + pz], r1 = [x - px, (hA ? hA(x - px, z - pz, y) : y) + up, z - pz];
+    const l0 = L.l || [L.x + px, (hA ? hA(L.x + px, L.z + pz, y0) : y0) + up, L.z + pz], r0 = L.r || [L.x - px, (hA ? hA(L.x - px, L.z - pz, y0) : y0) + up, L.z - pz];
     const i = this.head % MAXT, P = this.tPos.array, T = this.tUv.array, S = this.tSer.array, v0 = L.v, v1 = L.v + d;
     P.set(l0, i * 12); P.set(r0, i * 12 + 3); P.set(l1, i * 12 + 6); P.set(r1, i * 12 + 9);
     const k = kind ? Math.min(1, Math.max(0.15, power)) * Math.min(1, Math.max(0.5, 0.25 / w)) : sm(0.55, 0.95, co), ax = -2 * px / w, az = -2 * pz / w;   // اتجاه العرض: من اليسار إلى اليمين
@@ -321,7 +323,8 @@ export class GroundFx {
     T.set([0, v0, 1, v0, 0, v1, 1, v1], i * 8); S.set([this.head, k, kind, this.head, k, kind, this.head, k, kind, this.head, k, kind], i * 12); this.tAc.array.set([ax, az, ax, az, ax, az, ax, az], i * 8);
     this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12);
     this.head++; this._tDirty = true;
-    L.x = x; L.z = z; L.l = l1; L.r = r1; L.v = v1; L.step = Math.min(1.3, Math.max(0.3, d * 0.9));   // القطع تطول مع السرعة فلا تُستهلك سريعاً
+    const slope = Math.abs(y - y0) > 0.02 * d;                                               // على المنحدر: قطع أقصر لتتبع انحناء الأرض
+    L.x = x; L.y = y; L.z = z; L.l = l1; L.r = r1; L.v = v1; L.step = Math.min(slope ? 0.6 : 1.3, Math.max(0.3, d * 0.9));   // القطع تطول مع السرعة فلا تُستهلك سريعاً
   }
 
   /** يُنادى كل إطار. focus (اختياري): موضع السيارة، ليُخفَّف الغبار الواقع بينها وبين الكاميرا */

@@ -7,7 +7,7 @@ import { select, deselect, touch, add, deleteSelection, duplicateSelection, copy
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
-import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG } from '../kit/index.js';
+import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG, hillH, hillMax } from '../kit/index.js';
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
@@ -25,6 +25,7 @@ const groundToRoad = (g, R) => { R.ground = g; delete R.color; R.edge = softGrou
 const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : 'line-segment' }));
 const GRO = (g) => GR.find((o) => o.id === g);
 const PRO = (k) => C.pr.find((o) => o.id === k);
+const HILL = (v) => (v > 0 ? r2(v) + ' م' : 'سهل');           // ارتفاع التلّ: صفر = سهل مسطّح
 
 /** خصائص العنصر المحدّد */
 function selSpecs() {
@@ -74,6 +75,7 @@ function selSpecs() {
     if (e.road) S.push({ t: 'chips', label: 'نمط الطريق', options: [PRO(e.road), { id: '', name: 'بلا نمط طريق', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => e.road, set: (v) => { if (!v) delete e.road; } });
     S.push({ t: 'chips', label: 'النوع', options: GR, get: () => (e.road ? null : e.type), set: (v) => { e.type = v; delete e.road; delete e.color; D.area.type = v; delete D.area.road; } });
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
+    S.push({ t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } });
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
     tail();
     if (showNums) S.push({ t: 'nums', fields: [
@@ -136,7 +138,8 @@ function toolSpecs() {
     D.area.road ? { t: 'chips', label: 'نمط الطريق', options: [PRO(D.area.road), { id: '', name: 'بلا نمط طريق', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => D.area.road, set: (v) => { if (!v) delete D.area.road; } } : null,
     { t: 'chips', label: 'النوع — اضغطه لتختار: مساحة أو طريق', options: GR, get: () => (D.area.road ? null : D.area.type), set: (v) => { D.area.type = v; delete D.area.road; },
       choices: (o) => [{ label: 'مساحة', icon: 'square', fn: () => { D.area.type = o.id; delete D.area.road; } }, { label: 'طريق', icon: 'path', fn: () => { groundToRoad(o.id, D.road); setTool('road'); toast('ارسم طريقاً بخامة «' + o.name + '»'); } }] },
-    { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } }];
+    { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } },
+    { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: 100, fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } }];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
   return [];

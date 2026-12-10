@@ -154,7 +154,9 @@ export function normalizeMap(raw) {
   for (const a of raw.areas || []) {
     if (!a) continue; const D = DEFAULTS.area;
     if (a.road !== undefined && !ROAD_PRESETS[a.road]) delete a.road;     // مساحة بنمط طريق (شارع، طريق سريع...)
-    m.areas.push({ ...a, _id: newId(), type: GROUNDS[a.type] ? a.type : D.type, shape: AREA_SHAPES[a.shape] ? a.shape : 'rect', pos: vec(a.pos, 2, [0, 0]), size: vec(a.size, 2, D.size).map((v) => Math.max(0.5, v)), rot: num(a.rot, 0) });
+    const A = { ...a, _id: newId(), type: GROUNDS[a.type] ? a.type : D.type, shape: AREA_SHAPES[a.shape] ? a.shape : 'rect', pos: vec(a.pos, 2, [0, 0]), size: vec(a.size, 2, D.size).map((v) => Math.max(0.5, v)), rot: num(a.rot, 0) };
+    if (num(a.height, 0) > 0) A.height = Math.min(400, a.height); else delete A.height;      // تلّ: ارتفاع قمته بالمتر (يُقصّ عند الرسم إلى ربع الضلع الأصغر)
+    m.areas.push(A);
   }
   for (const o of raw.objects || []) {
     if (!o || typeof o.type !== 'string') continue;
@@ -187,7 +189,7 @@ const ORDER = {
   roads: ['type', 'width', 'closed', 'rails', 'points'],
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
   walls: ['from', 'to', 'height', 'thick', 'y', 'color', 'style'],
-  areas: ['type', 'shape', 'pos', 'size', 'rot', 'color'],
+  areas: ['type', 'shape', 'pos', 'size', 'height', 'rot', 'color'],
   objects: ['type', 'pos', 'rot', 'scale', 'color', 'text'],
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
@@ -195,7 +197,7 @@ const SKIP = {
   roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false),
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
   walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain'),
-  areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v),
+  areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !(v > 0)),
   objects: (k, v) => (k === 'rot' && !v) || (k === 'scale' && v === 1) || (k === 'text' && !v),
   markers: (k, v) => (k === 'dir' && !v) || (k === 'loop' && !v),
 };

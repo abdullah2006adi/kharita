@@ -4,6 +4,7 @@ import { MeshBuilder, DEG, color, shade } from './util.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
 import { straightMarks } from './road.js';
 import { surfaceMat, groundOpts } from './materials.js';
+import { hillH, hillGeometry } from './terrain.js';
 
 const FLOOR = 3.2; // ارتفاع الطابق وعرض الفتحة (متر)
 const TILE = { plain: 4, brick: 1.6, wood: 2, metal: 1.2 };
@@ -105,12 +106,12 @@ export function wallFrame(wl) {
   return { cx: (wl.from[0] + wl.to[0]) / 2, cz: (wl.from[1] + wl.to[1]) / 2, len: Math.max(0.05, Math.hypot(dx, dz)), ang: Math.atan2(-dz, dx) };
 }
 
-/** مساحة أرضية مسطّحة (عشب، ماء، رمل...) */
+/** مساحة أرضية (عشب، ماء، رمل...): مسطّحة، أو تلّ إن كان لها ارتفاع "height" */
 export function buildArea(a, index = 0) {
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
   const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
-  const mb = new MeshBuilder();
-  if (a.shape === 'circle') {
+  const hill = hillH(a) > 0, mb = new MeshBuilder();
+  if (hill) { /* الشبكة تُبنى في hillGeometry */ } else if (a.shape === 'circle') {
     const n = 44;
     for (let k = 0; k < n; k++) {
       const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
@@ -120,8 +121,9 @@ export function buildArea(a, index = 0) {
   } else {
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
   }
-  const mesh = new THREE.Mesh(mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1) : surfaceMat(G.tex, a.color || G.color, 1, groundOpts(G, !!a.color)));
-  if (RT && RT.marks && a.shape !== 'circle') {                 // الخطوط على طول الضلع الأطول
+  const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1) : surfaceMat(G.tex, a.color || G.color, 1, groundOpts(G, !!a.color)));
+  if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله
+  if (RT && RT.marks && a.shape !== 'circle' && !hill) {                 // الخطوط على طول الضلع الأطول
     const along = w >= d, len = along ? w : d, wid = along ? d : w;
     for (const m of straightMarks(len, wid, RP.lanes, RP.center, 0.014)) { if (!along) m.rotation.y = Math.PI / 2; m.receiveShadow = true; m.raycast = () => {}; mesh.add(m); }
   }

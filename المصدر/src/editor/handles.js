@@ -4,7 +4,7 @@ import { rig, planeHit, verticalHit, toScreen, placeBox } from './view.js';
 import { mkEvent } from './input.js';
 import { touch, commit } from './actions.js';
 import { icon, el, tip } from './dom.js';
-import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve } from '../kit/index.js';
+import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve, hillH, hillMax } from '../kit/index.js';
 
 let layer, list = [], active = null, stale = false;
 const pad = () => clamp(rig.dist * 0.035, 0.7, 16);
@@ -78,12 +78,12 @@ function sideHandles(getFrame, e, zi) {
     });
   }
 }
-function heightHandle(getTop, get, set, min = 0.3) {
+function heightHandle(getTop, get, set, min = 0.3, o = {}) {
   let h0 = 0, v0 = null, c = null;
-  H('top', getTop, { icon: 'arrows-vertical', off: [0, -30], title: 'اسحب للأعلى أو للأسفل لتغيير الارتفاع',
+  H('top', getTop, { icon: 'arrows-vertical', off: [0, -30], title: o.title || 'اسحب للأعلى أو للأسفل لتغيير الارتفاع',
     start(ev) { c = getTop(); h0 = get(); v0 = verticalHit(ev.ray, c[0], c[2]); },
-    drag(ev) { const v = verticalHit(ev.ray, c[0], c[2]); if (v === null || v0 === null) return; set(clamp(snap(h0 + v - v0, 0.5), min, 400)); touch(); },
-    tip: () => 'الارتفاع ' + r2(get()) + ' م' });
+    drag(ev) { const v = verticalHit(ev.ray, c[0], c[2]); if (v === null || v0 === null) return; set(clamp(snap(h0 + v - v0, 0.5), min, o.max ? o.max() : 400)); touch(); },
+    tip: o.tip || (() => 'الارتفاع ' + r2(get()) + ' م') });
 }
 
 function objectHandles(e) {
@@ -126,6 +126,10 @@ function buildingHandles(e) {
 function areaHandles(e) {
   const fr = () => ed.world.frame(e);
   sideHandles(fr, e, 1);
+  // رفع السهل تلّاً: مقبض في وسط المساحة يُسحب للأعلى (وللأسفل ليعود سهلاً)
+  heightHandle(() => { const f = fr(); return [f.x, hillH(e), f.z]; }, () => hillH(e), (v) => { if (v > 0) e.height = v; else delete e.height; }, 0, {
+    title: 'اسحب للأعلى لترفع الأرض فتصير تلّاً، وللأسفل لتعيدها سهلاً', max: () => hillMax(e),
+    tip: () => { const h = hillH(e); return h > 0 ? 'ارتفاع التلّ ' + r2(h) + ' م' + (h >= hillMax(e) ? ' — الأقصى لهذا المقاس، كبّر المساحة لتلّ أعلى' : '') : 'سهل مسطّح — اسحب للأعلى'; } });
   rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; });
 }
 /** أقرب طرف جدار آخر (للالتصاق عند رسم الغرف) */
