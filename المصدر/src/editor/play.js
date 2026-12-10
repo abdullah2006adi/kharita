@@ -1,0 +1,237 @@
+// «جرّب الخريطة»: قيادة سيارة أو مشي بمنظور اللاعب داخل الخريطة نفسها، ثم العودة للتعديل بضغطة
+import * as THREE from 'three';
+import { ed } from './core.js';
+import { rig } from './view.js';
+import { $, el, icon, clear, toast } from './dom.js';
+import { Physics, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject } from '../kit/index.js';
+
+const G = 20;                                            // الجاذبية (كما تحسّها الألعاب)
+const CAR = { acc: 20, top: 60, grip: 6.8, hb: 0.9, fall: 0.09, turn: 7, yawMax: 2.4 }; // ضبط «كامارو» من لعبة التفحيط
+const KM = { ArrowUp: 'fwd', KeyW: 'fwd', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'brake', ShiftLeft: 'run', ShiftRight: 'run' };
+const BOARD_COLORS = ['#1f6fe0', '#7b3fe4', '#0f9d74', '#e0482f'];
+const P = { mode: null, phys: null, extras: [], boards: [], planes: [], flying: [], pushed: new Set(), K: {}, joy: { x: 0, y: 0 }, S: null, W: null, car: null, saved: null, locked: false };
+const _v = new THREE.Vector3(), _t = new THREE.Vector3();
+
+function startPose() {
+  const st = ed.map.markers.find((m) => m.type === 'start' && m.pos);
+  if (st) return { x: st.pos[0], z: st.pos[st.pos.length - 1], h: (st.dir || 0) * DEG };
+  return { x: rig.target.x, z: rig.target.z, h: rig.yaw + Math.PI };
+}
+function spawn() {
+  const p = startPose(), y = P.phys.floorY(p.x, p.z, 400);
+  if (P.mode === 'drive') {
+    P.S = { x: p.x, y, z: p.z, vx: 0, vz: 0, vy: 0, h: p.h, yr: 0, steer: 0, slope: 0, pitch: 0, ground: true, camH: p.h };
+    ed.camera.position.set(p.x - Math.sin(p.h) * 9, y + 3.2, p.z - Math.cos(p.h) * 9);
+  } else P.W = { x: p.x, y, z: p.z, vx: 0, vz: 0, vy: 0, yaw: p.h, pitch: -0.05, ground: true, eye: y + 1.62 };
+}
+
+export function startPlay(mode) {
+  if (ed.playing) return;
+  const t = ed.tools[ed.tool]; if (t && t.exit) t.exit();
+  if (document.activeElement) document.activeElement.blur();
+  ed.playing = true; P.mode = mode; document.body.classList.add('playing');
+  P.saved = { fov: ed.camera.fov, near: ed.camera.near };
+  ed.world.layers.markers.visible = false; ed.helpers.visible = false;
+  P.phys = new Physics(ed.world); P.K = {}; P.joy.x = P.joy.y = 0; P.pushed.clear(); P.flying = [];
+  // معاينة علامات اللعب كما ستظهر في اللعبة
+  const addX = (o) => { ed.scene.add(o); P.extras.push(o); return o; };
+  P.boards = []; let bi = 0;
+  for (const m of ed.map.markers) {
+    if (m.points) {
+      if (m.type !== 'plane' || m.points.length < 2) continue;
+      const curve = pathCurve(m.points, m.loop); P.planes.push({ obj: addX(buildPlane()), curve, len: Math.max(1, curve.getLength()), t: 0, speed: m.speed || 25 });
+      continue;
+    }
+    const x = m.pos[0], z = m.pos[m.pos.length - 1], y = m.pos.length === 3 ? m.pos[1] : P.phys.floorY(x, z, 400);
+    if (m.type === 'board') { const b = addX(buildBoard('إجابة ' + (bi + 1), BOARD_COLORS[bi % 4])); b.position.set(x, y, z); P.boards.push({ obj: b, x, y, z, state: 'up', t: 0, vel: new THREE.Vector3(), spin: new THREE.Vector3() }); bi++; }
+    else if (m.type === 'car' || m.type === 'enemy') { const o = addX(buildPrefab(m.type === 'car' ? 'car' : '_person', { color: m.type === 'car' ? '#2f6fd0' : '#ef4444' })); o.position.set(x, y, z); o.rotation.y = (m.dir || 0) * DEG; }
+  }
+  P.car = addX(buildPrefab('car', { color: '#ff6a13' })); P.car.rotation.order = 'YXZ'; P.car.visible = mode === 'drive';
+  spawn(); buildHud();
+  ed.camera.near = 0.15; ed.camera.updateProjectionMatrix();
+  if (mode === 'walk' && !ed.touch) lock();
+  ed.emit('play'); ed.invalidate();
+}
+export function stopPlay() {
+  if (!ed.playing) return;
+  ed.playing = false; document.body.classList.remove('playing');
+  if (document.pointerLockElement) document.exitPointerLock();
+  for (const o of P.extras) { disposeObject(o); ed.scene.remove(o); } P.extras = []; P.boards = []; P.planes = []; P.flying = [];
+  for (const e of P.pushed) ed.world.refresh('objects', e); P.pushed.clear();
+  ed.world.layers.markers.visible = true; ed.helpers.visible = true;
+  ed.camera.fov = P.saved.fov; ed.camera.near = P.saved.near; ed.camera.rotation.order = 'XYZ'; ed.camera.updateProjectionMatrix();
+  clear($('play')); rig.apply(); ed.emit('play'); ed.invalidate();
+}
+function lock() { try { const r = ed.canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* */ } }
+
+// ---------------- واجهة التجربة ----------------
+function buildHud() {
+  const h = clear($('play')), drive = P.mode === 'drive';
+  const hold = (key, label, cls = '') => {
+    const b = el('button', { class: 'pbtn ' + cls, 'aria-label': label, html: label });
+    const on = (e) => { e.preventDefault(); P.K[key] = 1; }, off = (e) => { e.preventDefault(); P.K[key] = 0; };
+    b.addEventListener('pointerdown', on); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, off);
+    return b;
+  };
+  h.append(
+    el('div', { class: 'ptop' },
+      el('button', { class: 'playbtn back', title: 'رجوع للتعديل (Esc)', onclick: stopPlay }, el('span', { html: icon('pencil-simple') }), el('b', { text: 'رجوع للتعديل' })),
+      el('button', { class: 'tbtn wide', title: 'بدّل بين القيادة والمشي', onclick: () => { const m = drive ? 'walk' : 'drive'; switchMode(m); } }, el('span', { html: icon(drive ? 'person-simple-walk' : 'car') }), el('b', { text: drive ? 'انزل وامشِ' : 'اركب السيارة' })),
+      el('button', { class: 'tbtn wide', title: 'ارجع إلى نقطة البداية (R)', onclick: spawn }, el('span', { html: icon('flag') }), el('b', { text: 'البداية' }))),
+    el('div', { id: 'pspeed', class: 'pspeed' }),
+    el('div', { class: 'pkeys', text: drive ? 'الأسهم أو WASD للقيادة · المسافة للتفحيط · R للبداية · Esc للرجوع' : 'WASD للمشي · الماوس للنظر · المسافة للقفز · Shift للجري · Esc للرجوع' }));
+  if (drive) h.append(el('div', { class: 'pad' }, el('div', {}, hold('left', '◀'), hold('right', '▶')), el('div', {}, hold('brake', 'تفحيط', 'hb'), hold('back', '▼'), hold('fwd', '▲'))));
+  else {
+    const stick = el('div', { class: 'stick' }, el('i')); let sid = null, cx = 0, cy = 0;
+    stick.addEventListener('pointerdown', (e) => { sid = e.pointerId; const r = stick.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; stick.setPointerCapture(sid); mv(e); });
+    const mv = (e) => { if (e.pointerId !== sid) return; const dx = clamp((e.clientX - cx) / 50, -1, 1), dy = clamp((e.clientY - cy) / 50, -1, 1); P.joy.x = dx; P.joy.y = -dy; stick.firstChild.style.transform = `translate(${dx * 34}px,${dy * 34}px)`; };
+    const en = (e) => { if (e.pointerId !== sid) return; sid = null; P.joy.x = P.joy.y = 0; stick.firstChild.style.transform = ''; };
+    stick.addEventListener('pointermove', mv); stick.addEventListener('pointerup', en); stick.addEventListener('pointercancel', en);
+    h.append(el('div', { class: 'pad' }, el('div', {}, stick), el('div', {}, hold('brake', 'قفز', 'hb'))));
+    h.append(el('div', { id: 'plock', class: 'plock', style: ed.touch || P.locked ? 'display:none' : '', onclick: lock }, el('b', { text: 'اضغط هنا للنظر بالماوس' })));
+    h.append(el('div', { class: 'cross' }));
+  }
+}
+function switchMode(m) {
+  const from = P.mode === 'drive' ? P.S : P.W; P.mode = m; P.K = {};
+  const h = P.mode === 'drive' ? (from.yaw || 0) : from.h;
+  if (m === 'drive') { P.S = { x: from.x, y: from.y, z: from.z, vx: 0, vz: 0, vy: 0, h, yr: 0, steer: 0, slope: 0, pitch: 0, ground: false, camH: h }; if (document.pointerLockElement) document.exitPointerLock(); }
+  else { const sx = Math.cos(from.h) * 2.2, sz = -Math.sin(from.h) * 2.2; P.W = { x: from.x + sx, y: from.y, z: from.z + sz, vx: 0, vz: 0, vy: 0, yaw: h, pitch: -0.05, ground: false, eye: from.y + 1.62 }; if (!ed.touch) lock(); }
+  P.car.visible = true; ed.camera.rotation.order = 'XYZ';
+  buildHud();
+}
+
+// ---------------- القيادة ----------------
+function onPush(it) {
+  const e = it.ref, v = e && ed.world.viewOf(e); if (!v || !v.obj || P.pushed.has(e)) return;
+  P.pushed.add(e); const S = P.S;
+  P.flying.push({ obj: v.obj, vel: new THREE.Vector3(S.vx * 0.8 + (Math.random() - 0.5) * 4, 4 + Math.hypot(S.vx, S.vz) * 0.12, S.vz * 0.8 + (Math.random() - 0.5) * 4), spin: new THREE.Vector3(Math.random() * 8 - 4, Math.random() * 4 - 2, Math.random() * 8 - 4), rest: false });
+}
+function drive(dt) {
+  const S = P.S, K = P.K, H = CAR, ph = P.phys;
+  const fx = Math.sin(S.h), fz = Math.cos(S.h), lx = Math.cos(S.h), lz = -Math.sin(S.h);
+  let vf = S.vx * fx + S.vz * fz, vl = S.vx * lx + S.vz * lz; const sp = Math.abs(vf);
+  if (S.ground) {
+    if (K.fwd) { if (vf < -0.5) vf += 30 * dt; else vf += H.acc * Math.max(0.08, 1 - (vf / H.top) ** 2) * dt; }
+    if (K.back) { if (vf > 0.5) vf -= 32 * dt; else vf = Math.max(vf - 9 * dt, -13); }
+    if (!K.fwd && !K.back) { vf *= Math.pow(0.78, dt); if (Math.abs(vf) < 0.3 && Math.abs(S.slope) < 0.04) vf = 0; }
+    vf -= vf * Math.abs(vf) * 0.00025 * dt * 60;
+    vf -= 9.8 * S.slope * 0.55 * dt;                     // الطلعة تبطّئ والنزلة تسرّع
+    const hb = K.brake && sp > 3; if (hb) vf *= Math.pow(0.62, dt);
+    const want = ((K.left ? 1 : 0) - (K.right ? 1 : 0)) / (1 + sp * 0.045);
+    S.steer += (want - S.steer) * Math.min(1, dt * (want === 0 ? 7 : 4.5));
+    let ty = vf * Math.tan(S.steer * 0.6) / 2.8;
+    if (hb) ty *= 1.6; if (K.fwd && Math.abs(vl) > 3) ty *= 1.15;
+    ty = clamp(ty, -H.yawMax * (hb ? 1.3 : 1), H.yawMax * (hb ? 1.3 : 1));
+    S.yr += (ty - S.yr) * Math.min(1, dt * H.turn);
+    const g = hb ? H.hb : H.grip / (1 + Math.abs(vl) * H.fall * (K.fwd ? 1.6 : 1)), before = Math.abs(vl);
+    vl *= Math.exp(-g * dt); if (!hb && vf > 2) vf += (before - Math.abs(vl)) * 0.18;
+  } else S.yr *= Math.pow(0.4, dt);
+  S.vx = fx * vf + lx * vl; S.vz = fz * vf + lz * vl;
+  S.h += S.yr * dt; S.x += S.vx * dt; S.z += S.vz * dt;
+  // الاصطدام: دائرتان أمامية وخلفية كما في اللعبة
+  for (const sg of [1, -1]) {
+    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.y, r: 1.05, h: 1.4, step: 0.45, car: true }, ax = a.x, az = a.z;
+    const hit = ph.collide(a, onPush); if (!hit) continue;
+    S.x += a.x - ax; S.z += a.z - az;
+    if (hit.depth > 0.011) {
+      const vn = S.vx * hit.nx + S.vz * hit.nz;
+      if (vn < 0) { // نزيل السرعة المتجهة نحو العائق مع ارتداد خفيف، ونخسر سرعة بقدر قوة الصدمة
+        const e = vn < -3 ? 1.25 : 1, loss = Math.min(0.45, -vn * 0.015);
+        S.vx -= e * vn * hit.nx; S.vz -= e * vn * hit.nz; S.vx *= 1 - loss; S.vz *= 1 - loss;
+        S.yr += sg * (hit.nx * Math.cos(S.h) - hit.nz * Math.sin(S.h)) * vn * 0.05;
+      }
+    }
+  }
+  // الارتفاع: التصاق بالسطح، وطيران عند القمم ونهايات المنحدرات
+  const gy = ph.floorY(S.x, S.z, S.y + 0.6, true), free = S.y + S.vy * dt - 0.5 * G * dt * dt;
+  const yF = ph.floorY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.1, true), yB = ph.floorY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.1, true);
+  if (gy >= free - (S.ground ? 0.12 : 0.002)) {         // السيارة تلتصق بالنزلات الناعمة ولا تطير إلا عند الحواف
+    const landed = !S.ground, both = yF > gy - 0.7 && yB > gy - 0.7;
+    let raw = clamp((yF - yB) / 2.8, -0.9, 0.9); if (Math.abs(yF - yB) < 0.2) raw = 0; // فروق الأرصفة الصغيرة لا تُحسب ميلاً
+    S.y = gy; S.ground = true;
+    if (landed) S.slope = both ? raw : 0;                 // عند الهبوط نأخذ ميل الأرض الفعلي فوراً
+    else if (both) S.slope += (raw - S.slope) * Math.min(1, dt * 14);
+    S.vy = vf * S.slope;
+  } else { S.y = free; S.vy -= G * dt; S.ground = false; }
+  const ws = ed.map.world.size; if (S.y < -30 || Math.abs(S.x) > ws[0] / 2 + 400 || Math.abs(S.z) > ws[1] / 2 + 400) spawn();
+  const tp = S.ground ? -Math.atan(S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
+  S.pitch += (tp - S.pitch) * Math.min(1, dt * (S.ground ? 12 : 3));
+  const c = P.car; c.position.set(S.x, S.y, S.z); c.rotation.set(S.pitch, S.h, clamp(-vl * 0.012, -0.08, 0.08));
+  // لوحات الإجابة تطير عند صدمها كما في اللعبة
+  for (const b of P.boards) if (b.state === 'up' && Math.hypot(b.x - S.x, b.z - S.z) < 2.9 && Math.abs(b.y - S.y) < 2.5) {
+    b.state = 'fly'; b.t = 0; const v = Math.hypot(S.vx, S.vz); b.vel.set(S.vx * 0.7, 6 + v * 0.15, S.vz * 0.7); b.spin.set(Math.random() * 6 - 3, Math.random() * 4 - 2, Math.random() * 6 - 3);
+  }
+  // الكاميرا تتبع السيارة
+  const cam = ed.camera, v = Math.hypot(S.vx, S.vz);
+  let dh = S.h - S.camH; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); S.camH += dh * Math.min(1, dt * 3.2);
+  _t.set(S.x - Math.sin(S.camH) * (8.2 + v * 0.08), S.y + 2.9 + v * 0.025, S.z - Math.cos(S.camH) * (8.2 + v * 0.08));
+  cam.position.lerp(_t, 1 - Math.pow(0.0008, dt));
+  const fl = ed.world.groundY(cam.position.x, cam.position.z, cam.position.y + 2) + 0.7; if (cam.position.y < fl) cam.position.y = fl;
+  cam.lookAt(_v.set(S.x + fx * 3.5 + S.vx * 0.05, S.y + 1.1, S.z + fz * 3.5 + S.vz * 0.05));
+  cam.fov += (56 + Math.min(v, 60) * 0.3 - cam.fov) * (1 - Math.pow(0.05, dt)); cam.updateProjectionMatrix();
+  const sp2 = $('pspeed'); if (sp2) sp2.textContent = Math.round(v * 3.6) + ' كم/س';
+  return _v.set(S.x, S.y, S.z);
+}
+
+// ---------------- المشي ----------------
+function walk(dt) {
+  const W = P.W, K = P.K, ph = P.phys;
+  let f = (K.fwd ? 1 : 0) - (K.back ? 1 : 0) + P.joy.y, s = (K.right ? 1 : 0) - (K.left ? 1 : 0) + P.joy.x;
+  const l = Math.hypot(f, s); if (l > 1) { f /= l; s /= l; }
+  const sp = K.run ? 5.9 : 4.7, fx = Math.sin(W.yaw), fz = Math.cos(W.yaw), k = Math.min(1, dt * (W.ground ? 12 : 2.5));
+  W.vx += ((fx * f - fz * s) * sp - W.vx) * k; W.vz += ((fz * f + fx * s) * sp - W.vz) * k;
+  W.x += W.vx * dt; W.z += W.vz * dt;
+  const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5 }; ph.collide(a); W.x = a.x; W.z = a.z;
+  if (W.ground && K.brake) { W.vy = 7.1; W.ground = false; K.brake = ed.touch ? 0 : K.brake; }
+  const gy = ph.floorY(W.x, W.z, W.y + 0.5), free = W.y + W.vy * dt - 0.5 * G * dt * dt;
+  if (W.vy <= 0 && gy >= free - (W.ground ? 0.3 : 0.002)) { W.y = gy; W.vy = 0; W.ground = true; } else { W.y = free; W.vy -= G * dt; W.ground = false; }
+  if (W.y < -30) spawn();
+  W.eye += (W.y + 1.62 - W.eye) * Math.min(1, dt * 16);
+  const cam = ed.camera; cam.rotation.order = 'YXZ'; cam.position.set(W.x, W.eye, W.z); cam.rotation.set(W.pitch, W.yaw + Math.PI, 0);
+  if (Math.abs(cam.fov - 74) > 0.01) { cam.fov = 74; cam.updateProjectionMatrix(); }
+  const sp2 = $('pspeed'); if (sp2) sp2.textContent = '';
+  return _v.set(W.x, W.y, W.z);
+}
+
+function update(dt) {
+  if (!ed.playing) return;
+  const focus = (P.mode === 'drive' ? drive(dt) : walk(dt)).clone();
+  for (const b of P.boards) {
+    b.t += dt;
+    if (b.state === 'up') { const o = b.obj, tg = Math.atan2(ed.camera.position.x - b.x, ed.camera.position.z - b.z); o.rotation.y += Math.atan2(Math.sin(tg - o.rotation.y), Math.cos(tg - o.rotation.y)) * Math.min(1, dt * 3); o.children[0].position.y = 2.55 + Math.sin(b.t * 2 + b.x) * 0.08; }
+    else { const o = b.obj; o.position.addScaledVector(b.vel, dt); b.vel.y -= 18 * dt; o.rotation.x += b.spin.x * dt; o.rotation.z += b.spin.z * dt; if (b.t > 3.2) { b.state = 'up'; b.t = 0; o.position.set(b.x, b.y, b.z); o.rotation.set(0, 0, 0); } }
+  }
+  for (const p of P.planes) {
+    p.t = (p.t + p.speed * dt / p.len) % 1;
+    const a = p.curve.getPointAt(p.t), tg = p.curve.getTangentAt(p.t);
+    p.obj.position.copy(a); p.obj.rotation.y = Math.atan2(tg.x, tg.z);
+  }
+  for (const q of P.flying) {
+    if (q.rest) continue; const o = q.obj;
+    o.position.addScaledVector(q.vel, dt); q.vel.y -= G * dt; o.rotation.x += q.spin.x * dt; o.rotation.z += q.spin.z * dt;
+    const gy = ed.world.groundY(o.position.x, o.position.z); if (o.position.y <= gy && q.vel.y < 0) { o.position.y = gy; q.rest = true; }
+  }
+  ed.world.env.update(dt, ed.camera, focus, 70);
+}
+
+export function initPlay() {
+  ed.on('frame', update);
+  addEventListener('keydown', (e) => {
+    if (!ed.playing) return;
+    if (e.code === 'Escape') { e.preventDefault(); stopPlay(); return; }
+    if (e.code === 'KeyR') { spawn(); return; }
+    if (KM[e.code]) { P.K[KM[e.code]] = 1; e.preventDefault(); }
+  });
+  addEventListener('keyup', (e) => { if (ed.playing && KM[e.code]) P.K[KM[e.code]] = 0; });
+  addEventListener('blur', () => { P.K = {}; });
+  document.addEventListener('pointerlockchange', () => { P.locked = document.pointerLockElement === ed.canvas; const n = $('plock'); if (n) n.style.display = P.locked || ed.touch ? 'none' : ''; });
+  document.addEventListener('mousemove', (e) => { if (!ed.playing || P.mode !== 'walk' || !P.locked) return; const W = P.W; W.yaw -= e.movementX * 0.0023; W.pitch = clamp(W.pitch - e.movementY * 0.0023, -1.45, 1.45); });
+  // النظر باللمس: اسحب بإصبعك على العالم
+  let lid = null, lx = 0, ly = 0;
+  ed.canvas.addEventListener('pointerdown', (e) => { if (!ed.playing || P.mode !== 'walk') return; if (e.pointerType === 'mouse') { if (!P.locked) lock(); return; } lid = e.pointerId; lx = e.clientX; ly = e.clientY; });
+  ed.canvas.addEventListener('pointermove', (e) => { if (!ed.playing || e.pointerId !== lid || P.mode !== 'walk') return; const W = P.W; W.yaw -= (e.clientX - lx) * 0.006; W.pitch = clamp(W.pitch - (e.clientY - ly) * 0.006, -1.45, 1.45); lx = e.clientX; ly = e.clientY; });
+  const end = (e) => { if (e.pointerId === lid) lid = null; };
+  ed.canvas.addEventListener('pointerup', end); ed.canvas.addEventListener('pointercancel', end);
+}
+export const _debug = { P, update };

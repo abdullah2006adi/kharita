@@ -1,0 +1,13 @@
+// نقطة الدخول إلى «عدّة الخرائط» المشتركة بين المحرّر واللعبتين
+export * from './format.js';
+export * from './util.js';
+export { World } from './world.js';
+export { Physics } from './collide.js';
+export { RoadShape, buildRoad, DECK_H, DECK_T, RAIL_H } from './road.js';
+export { registerPrefab, registerPrefabs, unregisterPrefab, prefabRecipe, getPrefab, listPrefabs, customPrefabs, buildPrefab, prefabInfo } from './prefabs.js';
+export { LIBRARY, GROUPS } from './library.js';
+export { parseModel, getModel, listModels, hasModel, removeModel, buildModel, readGlbJson } from './models.js';
+export { buildMarker, buildBoard, buildPlane, pathCurve } from './markers.js';
+export { getTexture, textTexture, glowTexture, onPhotoLoad } from './textures.js';
+export { SKY } from './env.js';
+export { wallFrame } from './solids.js';

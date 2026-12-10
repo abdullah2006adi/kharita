@@ -1,0 +1,263 @@
+// الطريق: منحنى ناعم يمرّ بنقاط التحكّم، مع ارتفاع منساب ودعامات تحته
+import * as THREE from 'three';
+import { MeshBuilder, Grid, clamp, color } from './util.js';
+import { ROAD_TYPES } from './format.js';
+import { surfaceMat, vertexMat, lineMat } from './materials.js';
+
+const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
+export const DECK_H = 3.2;    // من هذا الارتفاع يصير الطريق جسراً على أعمدة
+export const DECK_T = 0.7;    // سماكة بلاطة الجسر
+export const RAIL_H = 0.8;    // ارتفاع الحاجز الجانبي
+export const RAIL_T = 0.3;
+const RAIL_MIN = 1.0;         // يظهر الحاجز الجانبي فوق هذا الارتفاع
+
+const knot = (a, b) => Math.max(1e-3, Math.sqrt(Math.hypot(b[0] - a[0], b[2] - a[2])));
+/** Catmull-Rom مركزي (لا يصنع عُقداً ولا التواءات) على المستوى الأفقي */
+function cr(p0, p1, p2, p3, u, out) {
+  const t1 = knot(p0, p1), t2 = t1 + knot(p1, p2), t3 = t2 + knot(p2, p3);
+  const t = t1 + (t2 - t1) * u;
+  for (let q = 0; q < 2; q++) {
+    const k = q * 2;
+    const A1 = (t1 - t) / t1 * p0[k] + t / t1 * p1[k];
+    const A2 = (t2 - t) / (t2 - t1) * p1[k] + (t - t1) / (t2 - t1) * p2[k];
+    const A3 = (t3 - t) / (t3 - t2) * p2[k] + (t - t2) / (t3 - t2) * p3[k];
+    const B1 = (t2 - t) / t2 * A1 + t / t2 * A2;
+    const B2 = (t3 - t) / (t3 - t1) * A2 + (t - t1) / (t3 - t1) * A3;
+    out[q] = (t2 - t) / (t2 - t1) * B1 + (t - t1) / (t2 - t1) * B2;
+  }
+}
+/** ميول منحنى الارتفاع (PCHIP): ناعم ولا يتجاوز النقاط، فلا تظهر مطبّات غير مقصودة */
+function pchip(S, H, closed) {
+  const n = S.length, m = new Array(n).fill(0), d = [], h = [];
+  for (let k = 0; k < n - 1; k++) { h[k] = Math.max(1e-6, S[k + 1] - S[k]); d[k] = (H[k + 1] - H[k]) / h[k]; }
+  const inner = (a, b, h0, h1) => { if (a * b <= 0) return 0; const w1 = 2 * h1 + h0, w2 = h1 + 2 * h0; return (w1 + w2) / (w1 / a + w2 / b); };
+  for (let k = 1; k < n - 1; k++) m[k] = inner(d[k - 1], d[k], h[k - 1], h[k]);
+  if (closed) m[0] = m[n - 1] = inner(d[n - 2], d[0], h[n - 2], h[0]);
+  else { m[0] = d[0]; m[n - 1] = d[n - 2]; }
+  return m;
+}
+
+/** هندسة الطريق المحسوبة: عيّنات على المحور + استعلامات الارتفاع */
+export class RoadShape {
+  constructor(road) {
+    const P = road.points, n = P.length;
+    const T = ROAD_TYPES[road.type] || ROAD_TYPES.asphalt;
+    this.road = road; this.type = T;
+    this.width = road.width || T.width; this.hw = this.width / 2; this.lift = T.lift;
+    this.closed = !!road.closed && n >= 3; this.rails = road.rails !== false;
+    const xs = [], zs = [], node = [0], o = [0, 0];
+    const get = (i) => {
+      if (this.closed) return P[((i % n) + n) % n];
+      if (i < 0) return [2 * P[0][0] - P[1][0], 0, 2 * P[0][2] - P[1][2]];
+      if (i >= n) return [2 * P[n - 1][0] - P[n - 2][0], 0, 2 * P[n - 1][2] - P[n - 2][2]];
+      return P[i];
+    };
+    const spans = this.closed ? n : n - 1;
+    for (let k = 0; k < spans; k++) {
+      const p0 = get(k - 1), p1 = get(k), p2 = get(k + 1), p3 = get(k + 2);
+      const steps = clamp(Math.ceil(Math.hypot(p2[0] - p1[0], p2[2] - p1[2]) / STEP), 2, 120);
+      for (let j = 0; j < steps; j++) { cr(p0, p1, p2, p3, j / steps, o); xs.push(o[0]); zs.push(o[1]); }
+      node.push(xs.length);
+    }
+    if (!this.closed) { xs.push(P[n - 1][0]); zs.push(P[n - 1][2]); }
+    const N = this.N = xs.length;
+    this.segs = this.closed ? N : N - 1;
+    const x = this.x = Float32Array.from(xs), z = this.z = Float32Array.from(zs);
+    const s = this.s = new Float32Array(N);
+    for (let i = 1; i < N; i++) s[i] = s[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
+    this.total = this.closed ? s[N - 1] + Math.hypot(x[0] - x[N - 1], z[0] - z[N - 1]) : s[N - 1];
+    this.node = node;
+    // الارتفاع
+    const S = [], H = [];
+    for (let k = 0; k < n; k++) { S.push(s[node[k]] || 0); H.push(Math.max(0, P[k][1] || 0)); }
+    if (this.closed) { S.push(this.total); H.push(H[0]); }
+    this.nodeS = S;
+    const m = pchip(S, H, this.closed);
+    const y = this.y = new Float32Array(N);
+    let k = 0;
+    for (let i = 0; i < N; i++) {
+      while (k < S.length - 2 && s[i] >= S[k + 1]) k++;
+      const hh = Math.max(1e-6, S[k + 1] - S[k]), t = clamp((s[i] - S[k]) / hh, 0, 1), t2 = t * t, t3 = t2 * t;
+      y[i] = Math.max(0, (2 * t3 - 3 * t2 + 1) * H[k] + (t3 - 2 * t2 + t) * hh * m[k] + (-2 * t3 + 3 * t2) * H[k + 1] + (t3 - t2) * hh * m[k + 1]);
+    }
+    // العمودي الأيسر على اتجاه السير
+    const nx = this.nx = new Float32Array(N), nz = this.nz = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = this.closed ? (i - 1 + N) % N : Math.max(0, i - 1), b = this.closed ? (i + 1) % N : Math.min(N - 1, i + 1);
+      let tx = x[b] - x[a], tz = z[b] - z[a]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+      nx[i] = tz; nz[i] = -tx;
+    }
+    // شبكة استعلام
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    const g = this.grid = new Grid(12), hw = this.hw;
+    for (let i = 0; i < this.segs; i++) {
+      const j = (i + 1) % N;
+      const ax = Math.min(x[i], x[j]) - hw, bx = Math.max(x[i], x[j]) + hw, az = Math.min(z[i], z[j]) - hw, bz = Math.max(z[i], z[j]) + hw;
+      g.insert(i, ax, az, bx, bz);
+      x0 = Math.min(x0, ax); z0 = Math.min(z0, az); x1 = Math.max(x1, bx); z1 = Math.max(z1, bz);
+    }
+    this.box = { x0, z0, x1, z1 };
+    this.pillars = [];
+  }
+
+  /** أقرب نقطة على المحور: القطعة i والنسبة t والبعد الجانبي d (+ يسار) وارتفاع المحور */
+  locate(px, pz, margin = 0) {
+    const b = this.box;
+    if (px < b.x0 - margin || px > b.x1 + margin || pz < b.z0 - margin || pz > b.z1 + margin) return null;
+    const { x, z, y, N, segs } = this;
+    let best = null, bd = Infinity;
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % N, dx = x[j] - x[i], dz = z[j] - z[i], L2 = dx * dx + dz * dz || 1e-9;
+      const t = clamp(((px - x[i]) * dx + (pz - z[i]) * dz) / L2, 0, 1);
+      const cx = x[i] + dx * t, cz = z[i] + dz * t, d2 = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+      if (d2 < bd) { bd = d2; best = { i, t, y: y[i] + (y[j] - y[i]) * t, cx, cz, d2 }; }
+    }
+    if (!best) return null;
+    const i = best.i, j = (i + 1) % N;
+    const lnx = this.nx[i] + (this.nx[j] - this.nx[i]) * best.t, lnz = this.nz[i] + (this.nz[j] - this.nz[i]) * best.t;
+    best.d = (px - best.cx) * lnx + (pz - best.cz) * lnz;
+    best.dist = Math.sqrt(best.d2);
+    best.s = this.s[i] + Math.hypot(best.cx - x[i], best.cz - z[i]);
+    best.nx = lnx; best.nz = lnz;
+    return best;
+  }
+
+  /** ارتفاع سطح الطريق عند (x,z) أو null إن كانت النقطة خارجه. yMax: تجاهل ما فوقه (المرور تحت الجسور) */
+  heightAt(px, pz, yMax = Infinity) {
+    const b = this.box;
+    if (px < b.x0 || px > b.x1 || pz < b.z0 || pz > b.z1) return null;
+    const cell = this.grid.at(px, pz); if (!cell) return null;
+    const { x, z, y, N, closed, segs } = this, hw2 = this.hw * this.hw;
+    let best = null;
+    for (let q = 0; q < cell.length; q++) {
+      const i = cell[q], j = (i + 1) % N, dx = x[j] - x[i], dz = z[j] - z[i], L2 = dx * dx + dz * dz || 1e-9;
+      let t = ((px - x[i]) * dx + (pz - z[i]) * dz) / L2;
+      if (!closed && ((i === 0 && t < -0.01) || (i === segs - 1 && t > 1.01))) continue;
+      t = clamp(t, 0, 1);
+      const cx = x[i] + dx * t, cz = z[i] + dz * t;
+      if ((px - cx) * (px - cx) + (pz - cz) * (pz - cz) > hw2) continue;
+      const yy = y[i] + (y[j] - y[i]) * t + this.lift;
+      if (yy <= yMax && (best === null || yy > best)) best = yy;
+    }
+    return best;
+  }
+
+  /** نقطة على المحور عند المسافة s */
+  pointAt(sv) {
+    const { s, x, y, z, N } = this;
+    sv = this.closed ? ((sv % this.total) + this.total) % this.total : clamp(sv, 0, this.total);
+    let lo = 0, hi = N - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (s[mid] <= sv) lo = mid; else hi = mid - 1; }
+    const i = lo, j = (i + 1) % N;
+    if (!this.closed && i >= N - 1) return { x: x[N - 1], y: y[N - 1], z: z[N - 1], tx: -this.nz[N - 1], tz: this.nx[N - 1] };
+    const L = Math.hypot(x[j] - x[i], z[j] - z[i]) || 1e-6, t = clamp((sv - s[i]) / L, 0, 1);
+    return { x: x[i] + (x[j] - x[i]) * t, y: y[i] + (y[j] - y[i]) * t, z: z[i] + (z[j] - z[i]) * t, tx: (x[j] - x[i]) / L, tz: (z[j] - z[i]) / L };
+  }
+  /** رقم الفاصل (بين نقطتي تحكّم) الذي تقع فيه المسافة s */
+  spanAt(sv) { const S = this.nodeS; let k = 0; while (k < S.length - 2 && sv >= S[k + 1]) k++; return k; }
+}
+
+const C_SIDE = color('#a9a79f'), C_UNDER = color('#7c7a73'), C_PILLAR = color('#9d9b93'), C_RAIL = color('#c9c6bc'), C_RAILTOP = color('#dedbd1'), C_CURB = color('#b3aea2');
+
+/**
+ * يبني مجسّم الطريق: السطح + الخطوط + الدعامات والحواجز.
+ * ctx.index: ترتيب الطريق (لتفادي تداخل الأسطح) · ctx.onOtherRoad(x,z,y,shape): هل النقطة داخل طريق آخر
+ */
+export function buildRoad(shape, ctx = {}) {
+  const { x, y, z, nx, nz, s, N, hw, width, closed, segs, type: T } = shape;
+  const grp = new THREE.Group();
+  const yo = T.lift + Math.min(ctx.index || 0, 14) * 0.004;
+  const other = ctx.onOtherRoad || (() => false);
+
+  // ----- السطح -----
+  const rows = closed ? N + 1 : N;
+  const pos = new Float32Array(rows * 6), uv = new Float32Array(rows * 4), idx = [];
+  for (let r = 0; r < rows; r++) {
+    const i = r % N, yy = y[i] + yo, v = (r === N ? shape.total : s[i]) / T.tile;
+    pos.set([x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw, x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw], r * 6);
+    uv.set([0, v, width / T.tile, v], r * 4);
+    if (r < rows - 1) { const a = r * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  }
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  sg.setIndex(idx); sg.computeVertexNormals();
+  const surf = new THREE.Mesh(sg, surfaceMat(T.tex, shape.road.color || T.color, 2));
+  surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
+
+  // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
+  if (T.marks && width >= 5) {
+    const mb = new MeshBuilder(), ym = yo + 0.012;
+    const strip = (i, j, a, b, B = mb) => {
+      const mx = (x[i] + x[j]) / 2, mz = (z[i] + z[j]) / 2, mid = (a + b) / 2;
+      if (other(mx + nx[i] * mid, mz + nz[i] * mid, (y[i] + y[j]) / 2, shape)) return;
+      B.quad([x[i] + nx[i] * b, y[i] + ym, z[i] + nz[i] * b], [x[i] + nx[i] * a, y[i] + ym, z[i] + nz[i] * a],
+        [x[j] + nx[j] * a, y[j] + ym, z[j] + nz[j] * a], [x[j] + nx[j] * b, y[j] + ym, z[j] + nz[j] * b]);
+    };
+    const road = shape.road, lanes = Math.max(1, Math.min(6, road.lanes || 1)), center = road.center || 'dash';
+    const dbl = center === 'double' || center === 'yellow', ch = dbl ? 0.3 : 0, edge = hw - 0.53, laneW = (edge - ch) / lanes;
+    const yb = new MeshBuilder(), cb = center === 'yellow' ? yb : mb;
+    const dash = (i) => ((s[i] + 0.8) % 9) < 3.4;
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % N;
+      strip(i, j, hw - 0.62, hw - 0.44); strip(i, j, -(hw - 0.44), -(hw - 0.62));   // خطّا الحافتين
+      if (center === 'dash') { if (width >= 7 && dash(i)) strip(i, j, -0.1, 0.1); }
+      else if (dbl) { strip(i, j, 0.12, 0.27, cb); strip(i, j, -0.27, -0.12, cb); }  // الخط المزدوج
+      if (lanes > 1 && dash(i)) for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(i, j, o - 0.08, o + 0.08); strip(i, j, -o - 0.08, -o + 0.08); }  // فواصل المسارات
+    }
+    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat()); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+  }
+
+  // ----- الجوانب والدعامات -----
+  const mb = new MeshBuilder();
+  const L = (i, yy) => [x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw], R = (i, yy) => [x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw];
+  const O = (i, off, yy) => [x[i] + nx[i] * off, yy, z[i] + nz[i] * off];
+  const deck = (i) => y[i] >= DECK_H, bot = (i) => (deck(i) ? y[i] - DECK_T : 0);
+  const curb = T.lift > 0.1;
+  for (let i = 0; i < segs; i++) {
+    const j = (i + 1) % N, ti = y[i] + yo, tj = y[j] + yo;
+    const up = y[i] > 0.08 || y[j] > 0.08;
+    if (up || curb) {
+      const c = up ? C_SIDE : C_CURB;
+      mb.quad(L(i, bot(i)), L(i, ti), L(j, tj), L(j, bot(j)), c);
+      mb.quad(R(j, bot(j)), R(j, tj), R(i, ti), R(i, bot(i)), c);
+    }
+    if (deck(i) && deck(j)) mb.quad(L(i, bot(i)), L(j, bot(j)), R(j, bot(j)), R(i, bot(i)), C_UNDER);
+    if (deck(i) !== deck(j)) { const k = deck(i) ? i : j; mb.quad(L(k, 0), L(k, bot(k)), R(k, bot(k)), R(k, 0), C_SIDE); }
+    if (shape.rails && y[i] >= RAIL_MIN && y[j] >= RAIL_MIN) {
+      for (const sgn of [1, -1]) {
+        const o1 = sgn * hw, o2 = sgn * (hw - RAIL_T), hi = ti + RAIL_H, hj = tj + RAIL_H;
+        mb.quad(O(i, o1, ti), O(i, o1, hi), O(j, o1, hj), O(j, o1, tj), C_RAIL);
+        mb.quad(O(j, o2, tj), O(j, o2, hj), O(i, o2, hi), O(i, o2, ti), C_RAIL);
+        const a = sgn > 0 ? o1 : o2, b = sgn > 0 ? o2 : o1;
+        mb.quad(O(i, a, hi), O(i, b, hi), O(j, b, hj), O(j, a, hj), C_RAILTOP);
+      }
+    }
+  }
+  if (!closed) for (const i of [0, N - 1]) if (y[i] > 0.08) mb.quad(L(i, bot(i)), L(i, y[i] + yo), R(i, y[i] + yo), R(i, bot(i)), C_SIDE);
+  // أعمدة الجسر
+  shape.pillars.length = 0;
+  let last = -Infinity;
+  for (let i = 0; i < N; i++) {
+    if (!deck(i)) { if (i && deck(i - 1)) last = -Infinity; continue; }
+    if (last === -Infinity) { last = s[i] - 8; }
+    if (s[i] - last < 16) continue;
+    last = s[i];
+    const ang = Math.atan2(-nz[i], nx[i]), top = y[i] - DECK_T;
+    const offs = width >= 16 ? [-hw * 0.55, hw * 0.55] : [0];
+    let any = false;
+    for (const off of offs) {
+      const px = x[i] + nx[i] * off, pz = z[i] + nz[i] * off;
+      if (other(px, pz, 0, shape)) continue;
+      mb.box(px, 0, pz, 1.2, top - 0.45, 1.2, ang, C_PILLAR);
+      shape.pillars.push({ x: px, z: pz, r: 0.8, y0: 0, y1: top });
+      any = true;
+    }
+    if (any) mb.box(x[i], top - 0.45, z[i], width * 0.78, 0.45, 1.5, ang, C_PILLAR);
+  }
+  if (!mb.empty) {
+    const m = new THREE.Mesh(mb.geometry(), vertexMat(THREE.DoubleSide));
+    m.castShadow = true; m.receiveShadow = true; m.userData.part = 'structure'; grp.add(m);
+  }
+  return grp;
+}

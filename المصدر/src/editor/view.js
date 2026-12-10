@@ -1,0 +1,210 @@
+// العرض: المشهد، الكاميرا السهلة، حلقة الرسم، والتقاط العناصر تحت المؤشّر
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { World, clamp, pathCurve } from '../kit/index.js';
+import { ed } from './core.js';
+
+const _rc = new THREE.Raycaster(), _v2 = new THREE.Vector2(), _v = new THREE.Vector3();
+
+export const rig = {
+  target: new THREE.Vector3(), yaw: 0, pitch: 0.85, dist: 150,
+  g: { target: new THREE.Vector3(), yaw: 0, pitch: 0.85, dist: 150 },
+  /** يحدّد الهدف (وفوراً إن طُلب) */
+  set(o, instant) {
+    const g = this.g;
+    if (o.target) g.target.copy(o.target); if (o.yaw !== undefined) g.yaw = o.yaw;
+    if (o.pitch !== undefined) g.pitch = o.pitch; if (o.dist !== undefined) g.dist = o.dist;
+    this.limit();
+    if (instant) { this.target.copy(g.target); this.yaw = g.yaw; this.pitch = g.pitch; this.dist = g.dist; this.apply(); }
+    ed.invalidate();
+  },
+  limit() {
+    const g = this.g, s = ed.map ? ed.map.world.size : [400, 400];
+    g.pitch = clamp(g.pitch, 0.12, 1.53); g.dist = clamp(g.dist, 4, 2600);
+    g.target.x = clamp(g.target.x, -s[0] / 2 - 300, s[0] / 2 + 300); g.target.z = clamp(g.target.z, -s[1] / 2 - 300, s[1] / 2 + 300);
+    g.target.y = clamp(g.target.y, 0, 200);
+  },
+  apply() {
+    const c = ed.camera, cp = Math.cos(this.pitch);
+    c.position.set(this.target.x + this.dist * Math.sin(this.yaw) * cp, this.target.y + this.dist * Math.sin(this.pitch), this.target.z + this.dist * Math.cos(this.yaw) * cp);
+    c.lookAt(this.target);
+    const near = clamp(this.dist * 0.02, 0.3, 4);
+    if (Math.abs(c.near - near) > 0.01) { c.near = near; c.updateProjectionMatrix(); }
+    c.updateMatrixWorld();
+  },
+  /** يقرّب الحالة من الهدف بنعومة. يعيد true إن تحرّكت الكاميرا */
+  update(dt) {
+    const g = this.g, k = 1 - Math.exp(-dt * 16);
+    let dy = g.yaw - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    const moving = this.target.distanceToSquared(g.target) > 1e-6 || Math.abs(dy) > 1e-4 || Math.abs(g.pitch - this.pitch) > 1e-4 || Math.abs(g.dist - this.dist) > 1e-3 * this.dist;
+    if (!moving) return false;
+    this.target.lerp(g.target, k); this.yaw += dy * k; this.pitch += (g.pitch - this.pitch) * k; this.dist += (g.dist - this.dist) * k;
+    this.apply(); return true;
+  },
+  /** تحريك فوري (أثناء السحب حتى تبقى الأرض «ممسوكة» تحت الإصبع) */
+  nudge(dx, dz) { this.g.target.x += dx; this.g.target.z += dz; this.limit(); this.target.copy(this.g.target); this.apply(); ed.invalidate(); },
+  /** إطار يُظهر الخريطة كلها أو صندوقاً معيّناً */
+  frame(box, instant) {
+    const s = ed.map.world.size;
+    let cx = 0, cz = 0, w = s[0], d = s[1];
+    if (box) { cx = (box.x0 + box.x1) / 2; cz = (box.z0 + box.z1) / 2; w = Math.max(10, box.x1 - box.x0); d = Math.max(10, box.z1 - box.z0); }
+    const asp = ed.camera.aspect || 1.6, t = Math.tan(25 * Math.PI / 180);
+    const dist = Math.max(w / 2 / (t * asp), d / 2 / t * Math.max(0.55, Math.sin(this.g.pitch))) * 1.22;
+    this.set({ target: _v.set(cx, 0, cz), dist: clamp(dist, 12, 2400) }, instant);
+  },
+};
+
+export function initView(host) {
+  const renderer = ed.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  ed.pr = Math.min(window.devicePixelRatio || 1, 1.5); renderer.setPixelRatio(ed.pr);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  host.appendChild(renderer.domElement); ed.canvas = renderer.domElement;
+  const scene = ed.scene = new THREE.Scene();
+  try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) { /* بدون انعكاسات */ }
+  ed.camera = new THREE.PerspectiveCamera(50, 1, 1, 7000);
+  ed.world = new World(scene, { markers: true });
+  ed.world.env.sun.castShadow = true;
+  ed.helpers = new THREE.Group(); scene.add(ed.helpers);
+  const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
+  const mkBox = (c, op) => { const l = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: op })); l.renderOrder = 50; l.visible = false; ed.helpers.add(l); return l; };
+  ed.selBox = mkBox(0xffd23f, 1); ed.hoverBox = mkBox(0xffffff, 0.7);
+  const resize = () => {
+    const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
+    renderer.setSize(w, h); ed.camera.aspect = w / h; ed.camera.updateProjectionMatrix(); ed.invalidate();
+  };
+  addEventListener('resize', resize); resize();
+  let last = performance.now(), slow = 0, fast = 0, level = 0;
+  const loop = (t) => {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (t - last) / 1000), raw = t - last; last = t;
+    ed.emit('frame', dt);
+    let draw = ed._dirty;
+    if (!ed.playing) { if (rig.update(dt)) draw = true; } else draw = true;
+    if (!draw) return;
+    ed._dirty = false;
+    if (!ed.playing) ed.world.env.update(0, ed.camera, rig.target, clamp(rig.dist * 0.9, 50, 420));
+    ed.emit('render', dt);
+    renderer.toneMappingExposure = ed.world.env.exposure;
+    renderer.render(scene, ed.camera);
+    // حارس الأداء: إن بطؤ الرسم نخفّف الظلال ثم الدقة
+    if (raw < 200) { if (raw > 36) slow++; else fast++; }
+    if (slow + fast >= 50) {
+      if (slow > 30 && level < 3) {
+        level++;
+        if (level === 1) ed.world.env.sun.castShadow = false;
+        else { ed.pr = level === 2 ? 1 : 0.75; renderer.setPixelRatio(ed.pr); resize(); }
+        ed.quality = level;
+      }
+      slow = fast = 0;
+    }
+  };
+  requestAnimationFrame(loop);
+}
+
+/** شبكة أرضية خفيفة: مربّع كل 10 أمتار وخط أوضح كل 50 متراً */
+export function buildGrid() {
+  if (ed.grid) { ed.helpers.remove(ed.grid); ed.grid.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+  const g = ed.grid = new THREE.Group(), [sx, sz] = ed.map.world.size, hx = sx / 2, hz = sz / 2, a = [], b = [];
+  for (let x = Math.ceil(-hx / 10) * 10; x <= hx; x += 10) (x % 50 === 0 ? b : a).push(x, 0, -hz, x, 0, hz);
+  for (let z = Math.ceil(-hz / 10) * 10; z <= hz; z += 10) (z % 50 === 0 ? b : a).push(-hx, 0, z, hx, 0, z);
+  for (const [arr, op] of [[a, 0.13], [b, 0.3]]) {
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: op, depthWrite: false })));
+  }
+  g.position.y = 0.026; g.visible = ed.opts.snap; ed.helpers.add(g); ed.invalidate();
+}
+
+/** شعاع من موضع المؤشّر على الشاشة */
+export function rayAt(cx, cy) {
+  const r = ed.canvas.getBoundingClientRect();
+  _v2.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+  _rc.setFromCamera(_v2, ed.camera);
+  return _rc.ray.clone();
+}
+/** تقاطع الشعاع مع مستوٍ أفقي عند الارتفاع y */
+export function planeHit(ray, y = 0) {
+  if (ray.direction.y > -1e-4 && ray.origin.y > y) return null;
+  if (Math.abs(ray.direction.y) < 1e-6) return null;
+  const t = (y - ray.origin.y) / ray.direction.y; if (t < 0 || t > 6000) return null;
+  return new THREE.Vector3(ray.origin.x + ray.direction.x * t, y, ray.origin.z + ray.direction.z * t);
+}
+/** ارتفاع نقطة السحب العمودي: تقاطع الشعاع مع مستوٍ رأسي يواجه الكاميرا ويمرّ بالنقطة */
+export function verticalHit(ray, px, pz) {
+  const nx = ed.camera.position.x - px, nz = ed.camera.position.z - pz, l = Math.hypot(nx, nz) || 1;
+  const n = _v.set(nx / l, 0, nz / l), denom = ray.direction.dot(n); if (Math.abs(denom) < 1e-5) return null;
+  const t = ((px - ray.origin.x) * n.x + (pz - ray.origin.z) * n.z) / denom; if (t < 0) return null;
+  return ray.origin.y + ray.direction.y * t;
+}
+/** إسقاط نقطة من العالم على الشاشة (بكسل داخل نافذة المتصفح) */
+export function toScreen(x, y, z) {
+  _v.set(x, y, z).project(ed.camera);
+  const r = ed.canvas.getBoundingClientRect();
+  return { x: r.left + (_v.x + 1) / 2 * r.width, y: r.top + (1 - _v.y) / 2 * r.height, behind: _v.z > 1 };
+}
+
+function rayBox(ray, f, pad) {
+  const s = Math.sin(f.rot), c = Math.cos(f.rot), dx = ray.origin.x - f.x, dz = ray.origin.z - f.z;
+  const o = [dx * c - dz * s, ray.origin.y - f.y, dx * s + dz * c], d = [ray.direction.x * c - ray.direction.z * s, ray.direction.y, ray.direction.x * s + ray.direction.z * c];
+  const lo = [-f.w / 2 - pad, -0.02, -f.d / 2 - pad], hi = [f.w / 2 + pad, f.h + pad, f.d / 2 + pad];
+  let t0 = -Infinity, t1 = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) { if (o[i] < lo[i] || o[i] > hi[i]) return null; continue; }
+    let a = (lo[i] - o[i]) / d[i], b = (hi[i] - o[i]) / d[i]; if (a > b) { const q = a; a = b; b = q; }
+    if (a > t0) t0 = a; if (b < t1) t1 = b; if (t0 > t1) return null;
+  }
+  return t1 < 0 ? null : Math.max(t0, 0);
+}
+
+/** أقرب عنصر تحت الشعاع: { kind, e, t, point, index? } */
+export function pick(ray, opts = {}) {
+  const m = ed.map, w = ed.world; let best = null;
+  const take = (kind, e, t, index) => { if (t !== null && t >= 0 && (!best || t < best.t)) best = { kind, e, t, index }; };
+  const pad = ed.touch ? 0.5 : 0.15;
+  for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
+    if (opts.only && !opts.only.includes(kind)) continue;
+    for (const e of m[kind]) {
+      if (opts.skip === e) continue;
+      if (kind === 'markers' && e.points) {
+        e.points.forEach((p, i) => { const tt = _v.set(p[0], p[1], p[2]).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(_v.set(p[0], p[1], p[2])) < 2.6) take(kind, e, tt, i); });
+        if (!best || best.e !== e) { const cv = pathCurve(e.points, e.loop); for (let q = 0; q <= 40; q++) { const p = cv.getPoint(q / 40); const tt = _v.copy(p).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(p) < 0.9) { take(kind, e, tt); break; } } }
+        continue;
+      }
+      const f = w.frame(e); if (!f) continue;
+      const t = rayBox(ray, f, kind === 'areas' ? 0 : pad);
+      if (t !== null) take(kind, e, kind === 'areas' ? t + 0.05 : t);
+    }
+  }
+  if (!opts.only || opts.only.includes('roads')) {
+    _rc.ray.copy(ray); _rc.near = 0; _rc.far = Infinity;
+    for (const r of m.roads) {
+      if (opts.skip === r) continue;
+      const v = w.viewOf(r); if (!v || !v.obj) continue;
+      const mesh = v.obj.children[0]; const hit = _rc.intersectObject(mesh, false)[0];
+      if (hit) take('roads', r, hit.distance + 0.02);
+    }
+  }
+  if (best) best.point = ray.at(best.t, new THREE.Vector3());
+  return best;
+}
+
+/** نقطة على السطح (طريق أو أرض) تحت الشعاع — لوضع الأجسام الملتصقة */
+export function surfaceHit(ray) {
+  _rc.ray.copy(ray); _rc.near = 0; _rc.far = Infinity;
+  let best = null;
+  for (const r of ed.map.roads) {
+    const v = ed.world.viewOf(r); if (!v || !v.obj) continue;
+    const hit = _rc.intersectObject(v.obj.children[0], false)[0];
+    if (hit && (!best || hit.distance < best.distance)) best = hit;
+  }
+  const g = planeHit(ray, 0);
+  if (best && (!g || best.distance < g.distanceTo(ray.origin))) return best.point.clone();
+  return g;
+}
+
+/** يضع صندوق التحديد الأصفر حول العنصر */
+export function placeBox(line, f) {
+  if (!f) { line.visible = false; return; }
+  line.visible = true; line.position.set(f.x, f.y, f.z); line.rotation.y = f.rot;
+  line.scale.set(Math.max(f.w, 0.05), Math.max(f.h, 0.05), Math.max(f.d, 0.05));
+}

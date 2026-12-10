@@ -1,0 +1,149 @@
+// العالم: يحوّل ملف الخريطة إلى مشهد ثلاثي الأبعاد، ويجيب عن «ما ارتفاع السطح هنا؟»
+// يستعمله المحرّر واللعبتان معاً، فما تراه في المحرّر هو ما يظهر في اللعبة.
+import * as THREE from 'three';
+import { KINDS } from './format.js';
+import { RoadShape, buildRoad } from './road.js';
+import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
+import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
+import { LIBRARY } from './library.js';
+import { buildModel } from './models.js';
+import { buildMarker } from './markers.js';
+import { Env } from './env.js';
+import { DEG, disposeObject } from './util.js';
+
+registerPrefabs(LIBRARY, true);
+
+export class World {
+  /** opts.markers: أظهِر علامات اللعب (في المحرّر فقط) */
+  constructor(scene, opts = {}) {
+    this.scene = scene; this.opts = opts;
+    this.root = new THREE.Group(); this.root.name = 'map'; scene.add(this.root);
+    this.layers = {};
+    for (const k of KINDS) { const g = new THREE.Group(); g.name = k; this.root.add(g); this.layers[k] = g; }
+    this.env = new Env(scene);
+    this.views = new Map(); // _id → { kind, e, obj, shape }
+    this.map = null;
+    this._other = (x, z, y, self) => {
+      for (const r of this.map.roads) {
+        const v = this.views.get(r._id); if (!v || v.shape === self) continue;
+        const h = v.shape.heightAt(x, z, y + 1.2); if (h !== null && h > y - 1.0) return true;
+      }
+      return false;
+    };
+    this.groundY = this.groundY.bind(this);
+  }
+
+  setMap(map) { this.clear(); this.map = null; this.sync(map); }
+
+  /** يطابق المشهد مع خريطة جديدة ويعيد بناء ما تغيّر فقط (للتراجع والإعادة والاستيراد) */
+  sync(map) {
+    const old = this.map; this.map = map;
+    registerPrefabs(map.prefabs, false);
+    if (!old || JSON.stringify(old.world) !== JSON.stringify(map.world)) this.env.apply(map.world);
+    const seen = new Set(), todo = []; let roads = false;
+    for (const kind of KINDS) for (const e of map[kind]) {
+      seen.add(e._id); const v = this.views.get(e._id);
+      if (v && v.sig === JSON.stringify(e)) { v.e = e; continue; }
+      if (kind === 'roads') roads = true; else todo.push([kind, e]);
+    }
+    for (const [id, v] of [...this.views]) if (!seen.has(id)) { if (v.kind === 'roads') roads = true; disposeObject(v.obj); this.views.delete(id); }
+    if (roads) { for (const r of map.roads) this._shape(r); for (const r of map.roads) this._build('roads', r); }
+    for (const [kind, e] of todo) this._build(kind, e);
+    if (roads) this.restick();
+  }
+  clear() { for (const v of this.views.values()) disposeObject(v.obj); this.views.clear(); }
+  dispose() { this.clear(); this.scene.remove(this.root); }
+
+  /** ارتفاع الأرض أو سطح الطريق عند (x,z). yMax لتجاهل الجسور الأعلى */
+  groundY(x, z, yMax = Infinity) {
+    let best = 0;
+    const roads = this.map.roads;
+    for (let i = 0; i < roads.length; i++) {
+      const v = this.views.get(roads[i]._id); if (!v) continue;
+      const h = v.shape.heightAt(x, z, yMax); if (h !== null && h > best) best = h;
+    }
+    return best;
+  }
+  shapeOf(road) { const v = this.views.get(road._id); return v ? v.shape : null; }
+  viewOf(e) { return this.views.get(e._id); }
+
+  _shape(r) { let v = this.views.get(r._id); if (!v) this.views.set(r._id, v = { kind: 'roads', e: r, obj: null }); v.shape = new RoadShape(r); v.e = r; return v; }
+
+  _build(kind, e) {
+    let v = this.views.get(e._id); if (!v) this.views.set(e._id, v = { kind, e, obj: null });
+    v.e = e; v.kind = kind;
+    if (v.obj) { disposeObject(v.obj); v.obj = null; }
+    let o = null;
+    if (kind === 'roads') {
+      if (!v.shape) v.shape = new RoadShape(e);
+      o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), onOtherRoad: this._other });
+    } else if (kind === 'buildings') {
+      o = buildBuilding(e);
+      o.position.set(e.pos[0], e.pos.length === 3 ? e.pos[1] : 0, e.pos[e.pos.length - 1]); o.rotation.y = (e.rot || 0) * DEG;
+      const [w, h, d] = e.size; o.userData.box = new THREE.Box3(new THREE.Vector3(-w / 2, 0, -d / 2), new THREE.Vector3(w / 2, h, d / 2));
+    } else if (kind === 'walls') {
+      o = buildWall(e); const f = wallFrame(e);
+      o.userData.box = new THREE.Box3(new THREE.Vector3(-f.len / 2, 0, -e.thick / 2), new THREE.Vector3(f.len / 2, e.height, e.thick / 2));
+    } else if (kind === 'areas') {
+      o = buildArea(e, this.map.areas.indexOf(e));
+      o.userData.box = new THREE.Box3(new THREE.Vector3(-e.size[0] / 2, 0, -e.size[1] / 2), new THREE.Vector3(e.size[0] / 2, 0.06, e.size[1] / 2));
+    } else if (kind === 'objects') {
+      o = e.type.startsWith('model:') ? buildModel(e.type.slice(6), e.color) : (buildPrefab(e.type, e) || buildModel('\u0000'));
+      const x = e.pos[0], z = e.pos[e.pos.length - 1];
+      o.position.set(x, e.pos.length === 3 ? e.pos[1] : this.groundY(x, z), z); o.rotation.y = (e.rot || 0) * DEG;
+      if (Array.isArray(e.scale)) o.scale.set(e.scale[0], e.scale[1], e.scale[2]); else o.scale.setScalar(e.scale || 1);
+    } else if (kind === 'markers') {
+      if (!this.opts.markers) { v.sig = JSON.stringify(e); return v; }
+      o = buildMarker(e, this.groundY);
+    }
+    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; }
+    v.sig = JSON.stringify(e);
+    return v;
+  }
+
+  /** أعِد بناء عنصر واحد بعد تعديله. للطرق: fast=true أثناء السحب (يُحدَّث الطريق نفسه فقط) */
+  refresh(kind, e, fast = false) {
+    if (kind === 'roads') {
+      this._shape(e); this._build(kind, e);
+      if (!fast) for (const r of this.map.roads) if (r !== e) this._build('roads', r);
+      this.restick();
+    } else this._build(kind, e);
+  }
+  refreshAllRoads() { for (const r of this.map.roads) this._shape(r); for (const r of this.map.roads) this._build('roads', r); this.restick(); }
+  refreshEnv() { this.env.apply(this.map.world); }
+  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); } }
+
+  /** يعيد وضع العناصر الملتصقة بالسطح بعد تغيّر الطرق */
+  restick() {
+    for (const e of this.map.objects) {
+      if (e.pos.length !== 2) continue; const v = this.views.get(e._id);
+      if (v && v.obj) v.obj.position.y = this.groundY(e.pos[0], e.pos[1]);
+    }
+    if (this.opts.markers) for (const e of this.map.markers) {
+      const v = this.views.get(e._id); if (!v || !v.obj) continue;
+      if (e.points) this._build('markers', e); else if (e.pos.length === 2) v.obj.position.y = this.groundY(e.pos[0], e.pos[1]);
+    }
+  }
+
+  /** الإطار المحيط بالعنصر: المركز والحجم والدوران (للتحديد والمقابض والاصطدام) */
+  frame(e) {
+    const v = this.views.get(e._id); if (!v) return null;
+    const kind = v.kind;
+    if (kind === 'buildings') return { x: e.pos[0], y: e.pos.length === 3 ? e.pos[1] : 0, z: e.pos[e.pos.length - 1], w: e.size[0], h: e.size[1], d: e.size[2], rot: (e.rot || 0) * DEG };
+    if (kind === 'walls') { const f = wallFrame(e); return { x: f.cx, y: e.y || 0, z: f.cz, w: f.len, h: e.height, d: e.thick, rot: f.ang }; }
+    if (kind === 'areas') return { x: e.pos[0], y: 0, z: e.pos[1], w: e.size[0], h: 0.1, d: e.size[1], rot: (e.rot || 0) * DEG };
+    if ((kind === 'objects' || kind === 'markers') && v.obj && v.obj.userData.box) {
+      const o = v.obj, b = o.userData.box, sx = o.scale.x, sy = o.scale.y, sz = o.scale.z, rot = o.rotation.y;
+      const cx = (b.min.x + b.max.x) / 2 * sx, cz = (b.min.z + b.max.z) / 2 * sz, s = Math.sin(rot), c = Math.cos(rot);
+      return { x: o.position.x + cx * c + cz * s, y: o.position.y + b.min.y * sy, z: o.position.z - cx * s + cz * c, w: (b.max.x - b.min.x) * sx, h: (b.max.y - b.min.y) * sy, d: (b.max.z - b.min.z) * sz, rot, ox: o.position.x, oz: o.position.z };
+    }
+    return null;
+  }
+
+  stats() {
+    let tris = 0, calls = 0;
+    this.root.traverse((o) => { if (o.isMesh && o.geometry) { calls++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position ? g.attributes.position.count : 0) / 3; } });
+    const m = this.map; return { tris: Math.round(tris), calls, roads: m.roads.length, buildings: m.buildings.length, walls: m.walls.length, areas: m.areas.length, objects: m.objects.length, markers: m.markers.length };
+  }
+}
+export { getPrefab };

@@ -1,0 +1,375 @@
+// الأدوات: أداة واحدة فعّالة في كل لحظة
+import * as THREE from 'three';
+import { ed, snap } from './core.js';
+import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
+import { select, deselect, touch, add, remove, commit } from './actions.js';
+import { revert } from './history.js';
+import { ROAD_TYPES, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG } from '../kit/index.js';
+import { toast, tip } from './dom.js';
+
+/** خصائص طريق جديد من الإعدادات الحالية (النموذج المختار) */
+export function roadProps(D) {
+  const r = { type: D.type, width: D.width };
+  if (D.type === 'asphalt') { if (D.lanes > 1) r.lanes = D.lanes; if (D.center && D.center !== 'dash') r.center = D.center; }
+  return r;
+}
+import { wallSnap } from './handles.js';
+
+const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const mPerPx = () => rig.dist * 0.93 / Math.max(300, innerHeight);
+const hint = () => ed.emit('hint');
+function perp(p, a, b) { // بُعد النقطة p عن الخط a→b
+  const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz); if (L < 1e-6) return dist2(p, a);
+  return Math.abs((p[0] - a[0]) * dz - (p[1] - a[1]) * dx) / L;
+}
+const movable = (kind) => kind === 'objects' || kind === 'buildings' || kind === 'walls' || kind === 'markers';
+
+// ---------------- التحديد والتحريك ----------------
+const selectTool = {
+  id: 'select', name: 'تحريك', icon: 'hand-pointing', st: null,
+  hint() { return ed.sel ? 'اسحب العنصر لتحريكه، واسحب الدوائر حوله لتدويره أو تكبيره أو رفعه' : 'اضغط أي عنصر لتحديده · اسحب الأرض للتنقّل · الزر الأيمن للتدوير · العجلة للتقريب'; },
+  down(ev) {
+    const hit = pick(ev.ray); this.st = { hit };
+    if (!hit) return 'pan';
+    const { e, kind } = hit;
+    if (e.points && kind === 'markers') { select(e, kind, hit.index === undefined ? -1 : hit.index); return 'pan'; }
+    if (kind === 'roads' || (kind === 'areas' && ed.sel !== e)) return 'pan';
+    select(e, kind);
+    const f = ed.world.frame(e), sticky = (kind === 'objects' || kind === 'markers') && e.pos.length === 2, y = f ? f.y : 0;
+    const p0 = sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, y); if (!p0) return 'pan';
+    Object.assign(this.st, { mode: 'move', sticky, y, p0, orig: kind === 'walls' ? [e.from.slice(), e.to.slice()] : [e.pos[0], e.pos[e.pos.length - 1]] });
+  },
+  move(ev) {
+    const st = this.st; if (!st || st.mode !== 'move' || !ev.moved) return;
+    const e = ed.sel, kind = ed.selKind, p = st.sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, st.y); if (!p || !e) return;
+    const g = kind === 'objects' || kind === 'markers' ? ed.opts.grid : 0.5;
+    if (kind === 'walls') {
+      const dx = snap(p.x - st.p0.x, g), dz = snap(p.z - st.p0.z, g);
+      e.from = [st.orig[0][0] + dx, st.orig[0][1] + dz]; e.to = [st.orig[1][0] + dx, st.orig[1][1] + dz];
+    } else { e.pos[0] = snap(st.orig[0] + p.x - st.p0.x, g); e.pos[e.pos.length - 1] = snap(st.orig[1] + p.z - st.p0.z, g); }
+    ed.canvas.style.cursor = 'grabbing'; touch(e, kind);
+  },
+  up(ev) {
+    const st = this.st; this.st = null; if (!st) return;
+    if (st.mode === 'move') { if (ev.moved) commit(); return; }
+    if (!ev.moved) { if (st.hit) select(st.hit.e, st.hit.kind, st.hit.index === undefined ? -1 : st.hit.index); else deselect(); hint(); }
+  },
+  cancel() { this.st = null; revert(); },
+  hover(ev) {
+    ed.lastGround = ev.ground;
+    const hit = pick(ev.ray);
+    placeBox(ed.hoverBox, hit && hit.e !== ed.sel && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null);
+    ed.canvas.style.cursor = hit ? (movable(hit.kind) || hit.e === ed.sel ? 'grab' : 'pointer') : '';
+    ed.invalidate();
+  },
+  exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
+};
+
+// ---------------- الطريق ----------------
+function nearRoadEnd(x, z) {
+  for (const r of ed.map.roads) {
+    if (r.closed) continue; const n = r.points.length, lim = Math.max(r.width * 0.6, 5, mPerPx() * 14);
+    if (Math.hypot(r.points[n - 1][0] - x, r.points[n - 1][2] - z) < lim) return { road: r, atStart: false };
+    if (Math.hypot(r.points[0][0] - x, r.points[0][2] - z) < lim) return { road: r, atStart: true };
+  }
+  return null;
+}
+const roadTool = {
+  id: 'road', name: 'طريق', icon: 'road-horizon', st: null, click: null, dot: null,
+  hint() {
+    if (this.click) return 'اضغط لإضافة نقطة أخرى · اضغط مرتين أو زر «تم» لإنهاء الطريق';
+    if (ed.selKind === 'roads') return ed.selPoint >= 0 ? 'اسحب النقطة جانباً لينعطف الطريق، واسحب السهم الأخضر للأعلى ليرتفع' : 'اضغط نقطة بيضاء لتحديدها · «+» تضيف نقطة · أو اسحب على الأرض لرسم طريق آخر';
+    return 'اسحب على الأرض لترسم طريقاً · أو اضغط نقطةً نقطة';
+  },
+  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { g0: [g.x, g.z], ext: this.click ? null : nearRoadEnd(g.x, g.z) }; },
+  move(ev) {
+    const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
+    const cur = [g.x, g.z], mpp = mPerPx();
+    if (!st.drawing) {
+      this.finishClick(); st.drawing = true; st.pending = [];
+      if (st.ext) {
+        const r = st.ext.road, p = st.ext.atStart ? r.points[0] : r.points[r.points.length - 1];
+        st.road = r; st.base = r.points.map((q) => q.slice()); st.y = p[1]; st.committed = [[p[0], p[2]]];
+      } else {
+        const D = ed.defaults.road; st.committed = [st.g0]; st.y = 0;
+        st.road = add('roads', { ...roadProps(D), points: [[st.g0[0], 0, st.g0[1]], [cur[0], 0, cur[1]]] });
+      }
+      deselect();
+    }
+    const last = st.pending.length ? st.pending[st.pending.length - 1] : st.committed[st.committed.length - 1];
+    if (dist2(last, cur) >= Math.max(1.2, mpp * 3)) {
+      st.pending.push(cur);
+      const A = st.committed[st.committed.length - 1]; let k = -1, dm = 0;
+      for (let i = 0; i < st.pending.length - 1; i++) { const d = perp(st.pending[i], A, cur); if (d > dm) { dm = d; k = i; } }
+      if (dm > Math.max(1.8, mpp * 6) && dist2(A, st.pending[k]) >= 5) { st.committed.push(st.pending[k]); st.pending = st.pending.slice(k + 1); }
+      else if (dist2(A, cur) > clamp(mpp * 70, 34, 140)) { st.committed.push(cur); st.pending = []; }
+    }
+    this.apply(st, cur);
+  },
+  apply(st, cur) {
+    const pts = st.committed.slice();
+    if (cur && dist2(pts[pts.length - 1], cur) > 3) pts.push(cur);
+    let P = pts.map((p) => [r2(p[0]), st.y, r2(p[1])]);
+    const r = st.road;
+    if (st.ext) { P = P.slice(1); r.points = st.ext.atStart ? [...P.reverse(), ...st.base.map((q) => q.slice())] : [...st.base.map((q) => q.slice()), ...P]; }
+    else r.points = P;
+    if (r.points.length >= 2) touch(r, 'roads', true);
+  },
+  up(ev) {
+    const st = this.st; this.st = null; if (!st) return;
+    if (!st.drawing) { if (!ev.moved) this.clickAt(ev); return; }
+    const r = st.road, g = ev.ground;
+    if (g && st.committed.length >= 2 && dist2(st.committed[st.committed.length - 1], [g.x, g.z]) < Math.max(10, mPerPx() * 24)) st.committed.pop();
+    this.apply(st, g ? [g.x, g.z] : null);
+    if (ed.opts.snap) for (const p of r.points) { p[0] = Math.round(p[0] * 2) / 2; p[2] = Math.round(p[2] * 2) / 2; }
+    let len = 0; for (let i = 1; i < r.points.length; i++) len += Math.hypot(r.points[i][0] - r.points[i - 1][0], r.points[i][2] - r.points[i - 1][2]);
+    if (r.points.length < 2 || len < 6) { revert(); return; }
+    const a = r.points[0], b = r.points[r.points.length - 1];
+    if (r.points.length >= 4 && len > 50 && Math.hypot(a[0] - b[0], a[2] - b[2]) < Math.max(10, r.width, mPerPx() * 18)) { r.points.pop(); r.closed = true; toast('أُغلق الطريق فصار حلقة'); }
+    touch(r, 'roads'); select(r, 'roads'); commit(); hint();
+  },
+  // وضع «نقطة نقطة»
+  clickAt(ev) {
+    const g = ev.ground; if (!g) return;
+    if (!this.click) {
+      const hit = pick(ev.ray, { only: ['roads'] });
+      if (hit) { select(hit.e, 'roads'); hint(); return; }
+      this.click = { pts: [[snap(g.x), snap(g.z)]], road: null }; this.showDot(this.click.pts[0]); deselect(); hint(); return;
+    }
+    const c = this.click, p = [snap(g.x), snap(g.z)], last = c.pts[c.pts.length - 1];
+    if (dist2(p, last) < Math.max(1.5, mPerPx() * 8)) { this.finishClick(); return; }
+    if (c.pts.length >= 3 && dist2(p, c.pts[0]) < Math.max(6, mPerPx() * 14)) { c.closed = true; this.finishClick(); return; }
+    c.pts.push(p); this.syncClick(null);
+  },
+  syncClick(cur) {
+    const c = this.click; if (!c) return;
+    const pts = c.pts.slice(); if (cur && dist2(cur, pts[pts.length - 1]) > 1) pts.push(cur);
+    if (pts.length < 2) return;
+    const P = pts.map((p) => [p[0], 0, p[1]]);
+    if (!c.road) { const D = ed.defaults.road; c.road = add('roads', { ...roadProps(D), points: P }); this.showDot(null); }
+    else { c.road.points = P; touch(c.road, 'roads', true); }
+  },
+  finishClick() {
+    const c = this.click; if (!c) return; this.click = null; this.showDot(null);
+    if (c.road) {
+      if (c.pts.length < 2) remove(c.road, 'roads');
+      else { c.road.points = c.pts.map((p) => [p[0], 0, p[1]]); c.road.closed = !!c.closed && c.pts.length >= 3; touch(c.road, 'roads'); select(c.road, 'roads'); }
+      commit();
+    }
+    hint();
+  },
+  showDot(p) {
+    if (!p) { if (this.dot) this.dot.visible = false; ed.invalidate(); return; }
+    if (!this.dot) { this.dot = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.3, 20), new THREE.MeshBasicMaterial({ color: 0xff6a13 })); ed.helpers.add(this.dot); }
+    const s = clamp(rig.dist * 0.012, 0.6, 8); this.dot.scale.set(s, 1, s); this.dot.position.set(p[0], 0.2, p[1]); this.dot.visible = true; ed.invalidate();
+  },
+  hover(ev) { ed.lastGround = ev.ground; if (this.click && ev.ground) this.syncClick([snap(ev.ground.x), snap(ev.ground.z)]); },
+  dbl() { this.finishClick(); },
+  cancel() { this.st = null; revert(); },
+  exit() { this.finishClick(); },
+  key(e) { if (this.click && (e.key === 'Enter' || e.key === 'Escape')) { this.finishClick(); return true; } },
+};
+
+// ---------------- المبنى: اسحب القاعدة ثم ارفع ----------------
+function baseDrag(kind, make, sizeIdx) {
+  return {
+    st: null,
+    down(ev) {
+      if (this.st && this.st.phase === 'height') { this.finish(); return; }
+      const g = ev.ground; if (!g) return 'pan';
+      // القاعدة تُرسم محاذية لحواف الشاشة: يأخذ العنصر دوران الكاميرا الحالي
+      const rot = ed.opts.snap ? Math.round(rig.yaw / (15 * DEG)) * 15 * DEG : rig.yaw;
+      this.st = { phase: 'base', a: [snap(g.x, 0.5), snap(g.z, 0.5)], rot, e: null };
+    },
+    move(ev) {
+      const st = this.st; if (!st || st.phase !== 'base' || !ev.moved) return; const g = ev.ground; if (!g) return;
+      const dx = g.x - st.a[0], dz = g.z - st.a[1], c = Math.cos(st.rot), s = Math.sin(st.rot);
+      const lx = snap(dx * c - dz * s, 0.5), lz = snap(dx * s + dz * c, 0.5), w = Math.abs(lx), d = Math.abs(lz);
+      if (!st.e) { if (w < 0.5 && d < 0.5) return; st.e = add(kind, make(st.a, 1, 1)); deselect(); }
+      let deg = Math.round(st.rot / DEG * 100) / 100; deg = ((deg % 360) + 360) % 360; if (deg > 180) deg -= 360;
+      st.e.rot = deg; st.e.pos = [r2(st.a[0] + lx / 2 * c + lz / 2 * s), r2(st.a[1] - lx / 2 * s + lz / 2 * c)];
+      st.e.size[0] = Math.max(0.5, w); st.e.size[sizeIdx] = Math.max(0.5, d);
+      touch(st.e, kind); tip(r2(st.e.size[0]) + ' × ' + r2(st.e.size[sizeIdx]) + ' م', ev);
+    },
+    up(ev) {
+      tip();
+      const st = this.st; if (!st || st.phase !== 'base') return;
+      if (!st.e) { // ضغطة بلا سحب: عنصر بالمقاس الافتراضي
+        if (ev.moved) { this.st = null; return; }
+        const hit = pick(ev.ray, { only: [kind] });
+        if (hit) { select(hit.e, kind); this.st = null; return; }
+        st.e = add(kind, make(st.a)); select(st.e, kind); commit(); this.st = null; hint(); return;
+      }
+      if (st.e.size[0] < 1 && st.e.size[sizeIdx] < 1) { revert(); this.st = null; return; }
+      select(st.e, kind);
+      if (kind === 'buildings' && ev.type === 'mouse') { st.phase = 'height'; hint(); } else { commit(); this.st = null; hint(); }
+    },
+    hover(ev) {
+      ed.lastGround = ev.ground;
+      const st = this.st; if (!st || st.phase !== 'height') return;
+      const f = ed.world.frame(st.e), v = verticalHit(ev.ray, f.x, f.z); if (v === null) return;
+      st.e.size[1] = clamp(snap(v - f.y, 0.5), 0.5, 400); touch(st.e, kind); tip('الارتفاع ' + r2(st.e.size[1]) + ' م', ev);
+    },
+    finish() { tip(); const st = this.st; this.st = null; if (st && st.e) { if (kind === 'buildings') ed.defaults.building.height = st.e.size[1]; commit(); ed.emit('select'); } hint(); },
+    cancel() { this.st = null; revert(); },
+    exit() { if (this.st) this.finish(); },
+    key(e) { if (this.st && this.st.phase === 'height' && (e.key === 'Enter' || e.key === 'Escape')) { this.finish(); return true; } },
+  };
+}
+const buildingTool = {
+  id: 'building', name: 'مبنى', icon: 'buildings',
+  ...baseDrag('buildings', (a, w, d) => { const D = ed.defaults.building; return { shape: D.shape, pos: [a[0], a[1]], size: [w || 12, D.shape === 'ramp' ? Math.min(D.height, 3) : D.height, d || 12], rot: 0, color: D.color, style: D.shape === 'ramp' ? 'plain' : D.style, roof: D.roof }; }, 2),
+  hint() { return this.st && this.st.phase === 'height' ? 'حرّك الماوس للأعلى لتحديد الارتفاع، ثم اضغط للتثبيت' : 'اسحب على الأرض لتحديد قاعدة المبنى، ثم ارفعه للأعلى'; },
+};
+const areaTool = {
+  id: 'area', name: 'مساحة', icon: 'park',
+  ...baseDrag('areas', (a, w, d) => { const D = ed.defaults.area; return { type: D.type, shape: D.shape, pos: [a[0], a[1]], size: [w || 20, d || 20], rot: 0 }; }, 1),
+  hint() { return 'اسحب على الأرض لترسم مساحة: عشب أو ماء أو رمل…'; },
+};
+
+// ---------------- الجدار ----------------
+const wallTool = {
+  id: 'wall', name: 'جدار', icon: 'wall', st: null,
+  hint() { return ed.selKind === 'walls' ? 'اسحب طرفَي الجدار لتغيير طوله، والسهم لتغيير ارتفاعه' : 'اسحب من نقطة إلى نقطة لتبني جداراً · ابدأ من طرف جدار سابق لتكمل غرفة · اضغط جداراً لتعديله'; },
+  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { a: wallSnap(g.x, g.z) || [snap(g.x, 0.5), snap(g.z, 0.5)], e: null }; },
+  move(ev) {
+    const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
+    let b = wallSnap(g.x, g.z, st.e);
+    if (!b) {
+      b = [snap(g.x, 0.5), snap(g.z, 0.5)];
+      if (ed.opts.snap) { // زوايا مضبوطة كل 15 درجة
+        const dx = g.x - st.a[0], dz = g.z - st.a[1], L = snap(Math.hypot(dx, dz), 0.5), an = Math.round(Math.atan2(dz, dx) / (15 * DEG)) * 15 * DEG;
+        b = [r2(st.a[0] + Math.cos(an) * L), r2(st.a[1] + Math.sin(an) * L)];
+      }
+    }
+    if (dist2(st.a, b) < 0.5) return;
+    if (!st.e) { const D = ed.defaults.wall; st.e = add('walls', { from: st.a.slice(), to: b, height: D.height, thick: D.thick, color: D.color, style: D.style }); deselect(); }
+    else { st.e.to = b; touch(st.e, 'walls'); }
+    tip('الطول ' + r2(dist2(st.a, b)) + ' م', ev);
+  },
+  up(ev) {
+    tip();
+    const st = this.st; this.st = null; if (!st) return;
+    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit) select(hit.e, 'walls'); else deselect(); } return; }
+    deselect(); commit(); hint();
+  },
+  hover(ev) { ed.lastGround = ev.ground; },
+  cancel() { this.st = null; revert(); },
+};
+
+// ---------------- الأجسام ----------------
+function spacingOf(type, scale) {
+  let w = 1, d = 1;
+  if (type.startsWith('model:')) { const m = getModel(type.slice(6)); if (m) { w = m.box.max.x - m.box.min.x; d = m.box.max.z - m.box.min.z; } }
+  else { const i = prefabInfo(type); if (i) { w = i.box.max.x - i.box.min.x; d = i.box.max.z - i.box.min.z; } }
+  const s = Array.isArray(scale) ? Math.max(scale[0], scale[2]) : scale || 1;
+  return Math.max(1.2, Math.max(w, d) * s * 1.12 + 0.3);
+}
+const objectTool = {
+  id: 'object', name: 'أجسام', icon: 'tree-palm', st: null, ghost: null, ghostType: null,
+  hint() { const t = ed.defaults.object.type, d = t.startsWith('model:') ? { name: t.slice(6) } : getPrefab(t); return `اختر جسماً من المكتبة ثم اضغط في العالم لوضع «${d ? d.name : ''}» · اسحب لتضع صفاً`; },
+  make(x, z) {
+    const type = ed.defaults.object.type, def = getPrefab(type), nat = def && def.group === 'nature';
+    let scale = ed.defaults.scale[type] || 1;
+    if (nat && !Array.isArray(scale)) scale = Math.round(scale * (0.88 + Math.random() * 0.28) * 20) / 20;
+    return add('objects', { type, pos: [r2(x), r2(z)], rot: nat ? Math.round(Math.random() * 24) * 15 : (ed.defaults.rot || 0), scale });
+  },
+  clearGhost() { if (this.ghost) { disposeObject(this.ghost); this.ghost = null; this.ghostType = null; ed.invalidate(); } },
+  hover(ev) {
+    ed.lastGround = ev.ground;
+    const type = ed.defaults.object.type, s = surfaceHit(ev.ray);
+    if (!s) { if (this.ghost) this.ghost.visible = false; return; }
+    if (this.ghostType !== type) {
+      this.clearGhost();
+      this.ghost = type.startsWith('model:') ? buildModel(type.slice(6)) : buildPrefab(type, {});
+      if (!this.ghost) return; this.ghostType = type; ed.helpers.add(this.ghost);
+      const sc = ed.defaults.scale[type] || 1; if (Array.isArray(sc)) this.ghost.scale.set(sc[0], sc[1], sc[2]); else this.ghost.scale.setScalar(sc);
+    }
+    const x = snap(s.x), z = snap(s.z);
+    this.ghost.visible = true; this.ghost.position.set(x, ed.world.groundY(x, z), z); this.ghost.rotation.y = (ed.defaults.rot || 0) * DEG; ed.invalidate();
+  },
+  down(ev) {
+    const s = surfaceHit(ev.ray); if (!s) return 'pan';
+    if (this.ghost) this.ghost.visible = false;
+    const o = this.make(snap(s.x), snap(s.z)); select(o, 'objects');
+    this.st = { last: [o.pos[0], o.pos[1]], gap: Math.max(spacingOf(o.type, o.scale), mPerPx() * 26), n: 1 };
+  },
+  move(ev) {
+    const st = this.st; if (!st || !ev.moved) return; const s = surfaceHit(ev.ray); if (!s) return;
+    let guard = 0;
+    while (dist2(st.last, [s.x, s.z]) >= st.gap && guard++ < 60) {
+      const dx = s.x - st.last[0], dz = s.z - st.last[1], L = Math.hypot(dx, dz);
+      st.last = [st.last[0] + dx / L * st.gap, st.last[1] + dz / L * st.gap];
+      const o = this.make(st.last[0], st.last[1]); st.n++; select(o, 'objects');
+    }
+  },
+  up() { if (this.st) { commit(); this.st = null; hint(); } },
+  cancel() { this.st = null; revert(); },
+  exit() { this.clearGhost(); },
+};
+
+// ---------------- علامات اللعب ----------------
+const markerTool = {
+  id: 'marker', name: 'علامات', icon: 'flag', st: null,
+  hint() { const T = MARKERS[ed.defaults.marker.type]; return T.path ? 'اضغط في العالم لوضع مسار الطائرة، ثم اسحب نقاطه وارفعها' : `اضغط لوضع «${T.name}»${T.dir ? ' واسحب لتحديد الاتجاه' : ''}`; },
+  down(ev) {
+    const s = surfaceHit(ev.ray); if (!s) return 'pan';
+    const hit = pick(ev.ray, { only: ['markers'] });
+    if (hit) { select(hit.e, 'markers', hit.index === undefined ? -1 : hit.index); this.st = null; return 'pan'; }
+    const type = ed.defaults.marker.type, T = MARKERS[type]; let e;
+    if (T.path) {
+      const rx = Math.cos(rig.yaw), rz = -Math.sin(rig.yaw), L = clamp(rig.dist * 0.3, 20, 160), h = T.height || 30;
+      e = add('markers', { type, points: [[r2(s.x - rx * L), h, r2(s.z - rz * L)], [r2(s.x + rx * L), h, r2(s.z + rz * L)]], speed: 25 });
+    } else {
+      const dir = T.dir === false ? 0 : Math.round(Math.atan2(-Math.sin(rig.yaw), -Math.cos(rig.yaw)) / DEG / 15) * 15;
+      e = add('markers', { type, pos: [snap(s.x), snap(s.z)], dir });
+    }
+    select(e, 'markers'); this.st = { e, T, x: s.x, z: s.z };
+  },
+  move(ev) {
+    const st = this.st; if (!st || !ev.moved || st.T.path || st.T.dir === false) return;
+    const p = planeHit(ev.ray, 0); if (!p || Math.hypot(p.x - st.x, p.z - st.z) < 1) return;
+    st.e.dir = Math.round(Math.atan2(p.x - st.x, p.z - st.z) / DEG / (ed.opts.snap ? 15 : 1)) * (ed.opts.snap ? 15 : 1); touch(st.e, 'markers');
+  },
+  up() { if (this.st) { commit(); this.st = null; } },
+  hover(ev) { ed.lastGround = ev.ground; },
+  cancel() { this.st = null; revert(); },
+};
+
+// ---------------- التلوين والمسح ----------------
+const paintTool = {
+  id: 'paint', name: 'تلوين', icon: 'paint-bucket',
+  hint() { return 'اختر لوناً ثم اضغط أي مبنى أو جدار أو جسم… أو اضغط الأرض لتلوينها'; },
+  down() { return 'pan'; },
+  up(ev) {
+    if (ev.moved) return; const hit = pick(ev.ray), c = ed.defaults.paint;
+    if (!hit) { ed.map.world.groundColor = c; ed.world.refreshEnv(); ed.invalidate(); commit(); return; }
+    const { e, kind } = hit;
+    if (kind === 'markers') { toast('العلامات لا تُلوَّن'); return; }
+    if (kind === 'objects') {
+      const info = e.type.startsWith('model:') ? null : prefabInfo(e.type);
+      if (info && !info.tint && !info.texts.length) { toast('هذا الجسم لا يتلوّن'); return; }
+    }
+    e.color = c; touch(e, kind); commit();
+  },
+  hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null); ed.canvas.style.cursor = 'crosshair'; ed.invalidate(); },
+  exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
+};
+const eraseTool = {
+  id: 'erase', name: 'ممحاة', icon: 'eraser',
+  hint() { return 'اضغط أي عنصر لمسحه (يمكنك التراجع دائماً)'; },
+  down() { return 'pan'; },
+  up(ev) { if (ev.moved) return; const hit = pick(ev.ray); if (!hit) return; remove(hit.e, hit.kind); commit(); placeBox(ed.hoverBox, null); },
+  hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null); ed.canvas.style.cursor = hit ? 'pointer' : ''; ed.invalidate(); },
+  exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
+};
+
+export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, areaTool, objectTool, markerTool, paintTool, eraseTool];
+export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; }
+export function setTool(id) {
+  if (ed.tool === id) return;
+  const old = ed.tools[ed.tool]; if (old && old.exit) old.exit();
+  if (id !== 'select') deselect();
+  ed.tool = id; const t = ed.tools[id]; if (t && t.enter) t.enter();
+  ed.emit('tool'); ed.emit('hint'); ed.invalidate();
+}

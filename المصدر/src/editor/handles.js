@@ -1,0 +1,228 @@
+// مقابض التعديل: أزرار دائرية كبيرة فوق العالم تُسحب بالماوس أو الإصبع
+import { ed, snap, snapAngle } from './core.js';
+import { rig, planeHit, verticalHit, toScreen, placeBox } from './view.js';
+import { mkEvent } from './input.js';
+import { touch, commit } from './actions.js';
+import { icon, el, tip } from './dom.js';
+import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve } from '../kit/index.js';
+
+let layer, list = [], active = null, stale = false;
+const pad = () => clamp(rig.dist * 0.035, 0.7, 16);
+const l2w = (f, lx, lz) => [f.x + lx * Math.cos(f.rot) + lz * Math.sin(f.rot), f.z - lx * Math.sin(f.rot) + lz * Math.cos(f.rot)];
+const w2l = (f, x, z) => { const dx = x - f.x, dz = z - f.z, s = Math.sin(f.rot), c = Math.cos(f.rot); return [dx * c - dz * s, dx * s + dz * c]; };
+const norm = (d) => { d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d; };
+function H(kind, pos, o = {}) { const h = { kind, pos, ...o }; list.push(h); return h; }
+
+function mount(h) {
+  const n = h.el = el('div', { class: 'hd hd-' + h.kind + (h.sel ? ' on' : ''), title: h.title || '', html: h.icon ? icon(h.icon) : (h.text || '') });
+  n.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return; e.preventDefault(); e.stopPropagation();
+    try { n.setPointerCapture(e.pointerId); } catch (er) { /* */ }
+    ed.touch = e.pointerType === 'touch';
+    const st = { sx: e.clientX, sy: e.clientY, moved: false }; active = { h, st };
+    n.classList.add('drag'); if (h.start) h.start(mkEvent(e, st));
+  });
+  n.addEventListener('pointermove', (e) => {
+    if (!active || active.h !== h) return;
+    const ev = mkEvent(e, active.st); if (ev.moved && h.drag) { h.drag(ev); place(); if (h.tip) tip(h.tip(), ev); }
+  });
+  const up = (e) => {
+    if (!active || active.h !== h) return;
+    const ev = mkEvent(e, active.st); active = null; n.classList.remove('drag'); tip();
+    if (!ev.moved && h.click) h.click(ev);
+    if (h.end) h.end(ev);
+    commit(); rebuild(); ed.emit('select');
+  };
+  n.addEventListener('pointerup', up); n.addEventListener('pointercancel', up);
+  layer.append(n);
+}
+
+function place() {
+  if (stale && !active) { rebuild(); return; }
+  const e = ed.sel;
+  placeBox(ed.selBox, e && !ed.playing && !e.points && ed.selKind !== 'roads' ? ed.world.frame(e) : null);
+  const W = innerWidth, Hh = innerHeight;
+  for (const h of list) {
+    const p = h.pos(), s = toScreen(p[0], p[1], p[2]), ox = h.off ? h.off[0] : 0, oy = h.off ? h.off[1] : 0;
+    const x = s.x + ox, y = s.y + oy;
+    if (s.behind || x < -40 || y < -40 || x > W + 40 || y > Hh + 40) { h.el.style.display = 'none'; continue; }
+    h.el.style.display = ''; h.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
+  }
+}
+
+function rotHandle(getFrame, getDeg, setDeg, center) {
+  let a0 = 0, r0 = 0, c = null, y = 0;
+  const ctr = () => { if (center) return center(); const f = getFrame(); return [f.x, f.z]; };
+  H('rot', () => { const f = getFrame(), R = Math.hypot(f.w, f.d) / 2 + pad(), q = ctr(); return [q[0] + Math.sin(f.rot + Math.PI / 4) * R, f.y, q[1] + Math.cos(f.rot + Math.PI / 4) * R]; }, {
+    icon: 'arrows-clockwise', off: [-26, 12], title: 'تدوير',
+    start(ev) { const f = getFrame(); c = ctr(); y = f.y; const p = planeHit(ev.ray, y); a0 = p ? Math.atan2(p.x - c[0], p.z - c[1]) : 0; r0 = getDeg(); },
+    drag(ev) { const p = planeHit(ev.ray, y); if (!p) return; setDeg(norm(snapAngle(r0 + (Math.atan2(p.x - c[0], p.z - c[1]) - a0) / DEG))); touch(); },
+    tip: () => r2(getDeg()) + '°',
+  });
+}
+/** مقابض الجوانب الأربعة لتغيير العرض والعمق (المباني والمساحات) */
+function sideHandles(getFrame, e, zi) {
+  for (const [ax, sg] of [[0, 1], [0, -1], [1, 1], [1, -1]]) {
+    let f0 = null, p0 = null, s0 = null;
+    H('side', () => { const f = getFrame(), k = (ax ? f.d : f.w) / 2 + pad() * 0.35, q = l2w(f, ax ? 0 : sg * k, ax ? sg * k : 0); return [q[0], f.y + Math.min(f.h, 1), q[1]]; }, {
+      icon: 'arrows-horizontal', title: 'اسحب لتغيير المقاس',
+      start() { f0 = getFrame(); p0 = [e.pos[0], e.pos[e.pos.length - 1]]; s0 = e.size.slice(); },
+      drag(ev) {
+        const p = planeHit(ev.ray, f0.y); if (!p) return;
+        const l = w2l(f0, p.x, p.z), half = (ax ? f0.d : f0.w) / 2, i = ax ? zi : 0;
+        const nw = clamp(snap(sg * l[ax] + half, 0.5), 0.5, 1500), sh = sg * (nw - s0[i]) / 2;
+        const q = l2w({ x: p0[0], z: p0[1], rot: f0.rot }, ax ? 0 : sh, ax ? sh : 0);
+        e.size[i] = nw; e.pos[0] = r2(q[0]); e.pos[e.pos.length - 1] = r2(q[1]); touch();
+      },
+      tip: () => r2(e.size[0]) + ' × ' + r2(e.size[zi]) + ' م',
+    });
+  }
+}
+function heightHandle(getTop, get, set, min = 0.3) {
+  let h0 = 0, v0 = null, c = null;
+  H('top', getTop, { icon: 'arrows-vertical', off: [0, -30], title: 'اسحب للأعلى أو للأسفل لتغيير الارتفاع',
+    start(ev) { c = getTop(); h0 = get(); v0 = verticalHit(ev.ray, c[0], c[2]); },
+    drag(ev) { const v = verticalHit(ev.ray, c[0], c[2]); if (v === null || v0 === null) return; set(clamp(snap(h0 + v - v0, 0.5), min, 400)); touch(); },
+    tip: () => 'الارتفاع ' + r2(get()) + ' م' });
+}
+
+function objectHandles(e) {
+  const fr = () => ed.world.frame(e); if (!fr()) return;
+  rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; }, () => { const f = fr(); return [f.ox, f.oz]; });
+  let d0 = 1, s0 = 1, c = null;
+  H('scale', () => { const f = fr(), q = l2w(f, f.w / 2, -f.d / 2); return [q[0], f.y + f.h, q[1]]; }, {
+    icon: 'arrows-out', off: [26, -8], title: 'تكبير وتصغير',
+    start(ev) { const f = fr(); c = toScreen(f.ox, f.y + f.h / 2, f.oz); d0 = Math.max(12, Math.hypot(ev.x - c.x, ev.y - c.y)); s0 = Array.isArray(e.scale) ? e.scale.slice() : (e.scale || 1); },
+    drag(ev) {
+      const k = clamp(Math.hypot(ev.x - c.x, ev.y - c.y) / d0, 0.05, 40);
+      e.scale = Array.isArray(s0) ? s0.map((v) => Math.max(0.02, r2(v * k))) : Math.max(0.05, Math.round(s0 * k * 20) / 20);
+      ed.defaults.scale[e.type] = e.scale; touch();
+    },
+    tip: () => { const f = fr(); return f ? r2(f.w) + ' × ' + r2(f.h) + ' × ' + r2(f.d) + ' م' : ''; } });
+  let y0 = 0, v0 = null;
+  H('lift', () => { const f = fr(); return [f.ox, f.y + f.h, f.oz]; }, { icon: 'arrow-fat-up', off: [0, -34], title: 'رفع عن الأرض',
+    start(ev) { const v = ed.world.viewOf(e); y0 = v.obj.position.y; v0 = verticalHit(ev.ray, e.pos[0], e.pos[e.pos.length - 1]); },
+    drag(ev) {
+      const x = e.pos[0], z = e.pos[e.pos.length - 1], v = verticalHit(ev.ray, x, z); if (v === null || v0 === null) return;
+      const y = Math.max(0, snap(y0 + v - v0, 0.5)), gy = ed.world.groundY(x, z);
+      setY(e, Math.abs(y - gy) < 0.26 ? null : r2(y)); touch();
+    },
+    tip: () => (e.pos.length === 3 ? 'مرفوع ' + r2(e.pos[1]) + ' م' : 'على السطح') });
+}
+function markerHandles(e) {
+  const T = MARKERS[e.type] || { dir: true }; if (T.dir === false) return;
+  const fr = () => { const v = ed.world.viewOf(e); return { x: v.obj.position.x, y: v.obj.position.y, z: v.obj.position.z, w: 3, d: 5, h: 3, rot: (e.dir || 0) * DEG }; };
+  rotHandle(fr, () => e.dir || 0, (v) => { e.dir = v; });
+}
+function buildingHandles(e) {
+  const fr = () => ed.world.frame(e);
+  sideHandles(fr, e, 2);
+  heightHandle(() => { const f = fr(); return [f.x, f.y + f.h, f.z]; }, () => e.size[1], (v) => { e.size[1] = v; ed.defaults.building.height = v; });
+  rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; });
+}
+function areaHandles(e) {
+  const fr = () => ed.world.frame(e);
+  sideHandles(fr, e, 1);
+  rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; });
+}
+/** أقرب طرف جدار آخر (للالتصاق عند رسم الغرف) */
+export function wallSnap(x, z, skip) {
+  const lim = Math.max(0.9, rig.dist * 0.93 / Math.max(300, innerHeight) * 14); let best = null, bd = lim * lim;
+  for (const w of ed.map.walls) { if (w === skip) continue; for (const p of [w.from, w.to]) { const d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < bd) { bd = d; best = p; } } }
+  return best ? [best[0], best[1]] : null;
+}
+function wallHandles(w) {
+  for (const key of ['from', 'to']) {
+    H('pt', () => [w[key][0], (w.y || 0) + 0.3, w[key][1]], { title: 'طرف الجدار: اسحبه',
+      drag(ev) { const q = planeHit(ev.ray, w.y || 0); if (!q) return; const s = wallSnap(q.x, q.z, w) || [snap(q.x, 0.5), snap(q.z, 0.5)]; w[key] = s; touch(); },
+      tip: () => 'الطول ' + r2(wallFrame(w).len) + ' م' });
+  }
+  heightHandle(() => { const f = wallFrame(w); return [f.cx, (w.y || 0) + w.height, f.cz]; }, () => w.height, (v) => { w.height = v; ed.defaults.wall.height = v; });
+}
+function markPoint(i) { ed.selPoint = i; for (const h of list) if (h.kind === 'pt') h.el.classList.toggle('on', h.index === i); }
+
+function roadHandles(r) {
+  const lift = (ROAD_TYPES[r.type] || ROAD_TYPES.asphalt).lift, done = (ev) => { if (ev.moved) touch(r, 'roads'); };
+  r.points.forEach((p, i) => {
+    H('pt', () => [p[0], p[1] + lift, p[2]], { index: i, sel: i === ed.selPoint, title: 'نقطة تحكّم: اسحبها ليتغيّر مسار الطريق',
+      start() { markPoint(i); },
+      drag(ev) { const q = planeHit(ev.ray, p[1]); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(r, 'roads', true); }, end: done });
+  });
+  const sp = r.points[ed.selPoint];
+  if (sp) {
+    let y0 = 0, v0 = null;
+    H('lift', () => [sp[0], sp[1] + lift, sp[2]], { icon: 'arrow-fat-up', off: [0, -46], title: 'اسحب للأعلى ليرتفع الطريق',
+      start(ev) { y0 = sp[1]; v0 = verticalHit(ev.ray, sp[0], sp[2]); },
+      drag(ev) { const v = verticalHit(ev.ray, sp[0], sp[2]); if (v === null || v0 === null) return; sp[1] = clamp(snap(y0 + v - v0, 0.5), 0, 80); touch(r, 'roads', true); }, end: done,
+      tip: () => 'الارتفاع ' + r2(sp[1]) + ' م' });
+  }
+  const sh = ed.world.shapeOf(r);
+  if (sh) for (let k = 0; k < sh.nodeS.length - 1; k++) {
+    const mid = sh.pointAt((sh.nodeS[k] + sh.nodeS[k + 1]) / 2); let np = null;
+    H('add', () => (np ? [np[0], np[1] + lift, np[2]] : [mid.x, mid.y + lift, mid.z]), { text: '+', title: 'أضف نقطة تحكّم هنا',
+      start() { np = [r2(mid.x), Math.round(mid.y * 2) / 2, r2(mid.z)]; r.points.splice(k + 1, 0, np); ed.selPoint = k + 1; touch(r, 'roads', true); },
+      drag(ev) { const q = planeHit(ev.ray, np[1]); if (!q) return; np[0] = snap(q.x); np[2] = snap(q.z); touch(r, 'roads', true); },
+      end() { touch(r, 'roads'); } });
+  }
+  if (sh && !r.closed) for (const atStart of [true, false]) { // إطالة الطريق من طرفه
+    const q = sh.pointAt(atStart ? 0 : sh.total), sg = atStart ? -1 : 1; let np = null;
+    H('add', () => { if (np) return [np[0], np[1] + lift, np[2]]; const k = Math.max(r.width * 0.5 + 3, pad() * 2.2); return [q.x + q.tx * sg * k, q.y + lift, q.z + q.tz * sg * k]; }, { text: '+', title: 'أطِل الطريق من هنا',
+      start() { const k = Math.max(r.width * 0.5 + 3, pad() * 2.2); np = [r2(q.x + q.tx * sg * k), q.y < 0.05 ? 0 : Math.round(q.y * 2) / 2, r2(q.z + q.tz * sg * k)]; if (atStart) { r.points.unshift(np); ed.selPoint = 0; } else { r.points.push(np); ed.selPoint = r.points.length - 1; } touch(r, 'roads', true); },
+      drag(ev) { const g = planeHit(ev.ray, np[1]); if (!g) return; np[0] = snap(g.x); np[2] = snap(g.z); touch(r, 'roads', true); },
+      end() { touch(r, 'roads'); } });
+  }
+  moveAll(r, 'roads');
+}
+function moveAll(e, kind) {
+  let g0 = null, base = null;
+  const cen = () => { let x = 0, z = 0; for (const p of e.points) { x += p[0]; z += p[2]; } return [x / e.points.length, 0, z / e.points.length]; };
+  H('move', cen, { icon: 'arrows-out-cardinal', title: 'حرّك الكل',
+    start(ev) { g0 = planeHit(ev.ray, 0); base = e.points.map((p) => [p[0], p[2]]); },
+    drag(ev) { const q = planeHit(ev.ray, 0); if (!q || !g0) return; const dx = snap(q.x - g0.x), dz = snap(q.z - g0.z); e.points.forEach((p, i) => { p[0] = base[i][0] + dx; p[2] = base[i][1] + dz; }); touch(e, kind, true); },
+    end(ev) { if (ev.moved) touch(e, kind); } });
+}
+function pathHandles(m) {
+  m.points.forEach((p, i) => {
+    H('pt', () => p, { index: i, sel: i === ed.selPoint, title: 'نقطة المسار: اسحبها',
+      start() { markPoint(i); },
+      drag(ev) { const q = planeHit(ev.ray, p[1]); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(m, 'markers'); } });
+  });
+  const sp = m.points[ed.selPoint];
+  if (sp) {
+    let y0 = 0, v0 = null;
+    H('lift', () => sp, { icon: 'arrow-fat-up', off: [0, -46], title: 'ارتفاع الطيران',
+      start(ev) { y0 = sp[1]; v0 = verticalHit(ev.ray, sp[0], sp[2]); },
+      drag(ev) { const v = verticalHit(ev.ray, sp[0], sp[2]); if (v === null || v0 === null) return; sp[1] = clamp(snap(y0 + v - v0, 1), 1, 300); touch(m, 'markers'); },
+      tip: () => 'الارتفاع ' + r2(sp[1]) + ' م' });
+  }
+  const n = m.points.length, closed = !!m.loop && n > 2, cv = pathCurve(m.points, m.loop), segs = closed ? n : n - 1;
+  for (let k = 0; k < segs; k++) {
+    const mid = cv.getPoint((k + 0.5) / segs); let np = null;
+    H('add', () => (np || [mid.x, mid.y, mid.z]), { text: '+', title: 'أضف نقطة هنا',
+      start() { np = [r2(mid.x), Math.round(mid.y), r2(mid.z)]; m.points.splice(k + 1, 0, np); ed.selPoint = k + 1; touch(m, 'markers'); },
+      drag(ev) { const q = planeHit(ev.ray, np[1]); if (!q) return; np[0] = snap(q.x); np[2] = snap(q.z); touch(m, 'markers'); } });
+  }
+  moveAll(m, 'markers');
+}
+
+function rebuild() {
+  if (active) { stale = true; return; }
+  stale = false;
+  for (const h of list) h.el.remove(); list = [];
+  const e = ed.sel, kind = ed.selKind;
+  if (e && !ed.playing) {
+    if (kind === 'roads') roadHandles(e); else if (kind === 'markers' && e.points) pathHandles(e);
+    else if (kind === 'buildings') buildingHandles(e); else if (kind === 'walls') wallHandles(e);
+    else if (kind === 'areas') areaHandles(e); else if (kind === 'objects') objectHandles(e); else if (kind === 'markers') markerHandles(e);
+    for (const h of list) mount(h);
+  }
+  place();
+}
+
+export function initHandles() {
+  layer = document.getElementById('handles');
+  ed.on('select', rebuild); ed.on('map', rebuild); ed.on('play', rebuild);
+  ed.on('touch', () => { stale = true; });
+  ed.on('render', place);
+}
+export const handleActive = () => !!active;

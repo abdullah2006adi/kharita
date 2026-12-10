@@ -1,0 +1,79 @@
+بطاقة صيغة الخرائط «kharita» — الإصدار 1
+ألصق هذه البطاقة في المحادثة مع Claude ليقرأ خرائطي ويعدّلها أو يكتب خرائط جديدة تعمل في «محرّر الخرائط» وفي لعبتَي «تفحيط الأسئلة» و«قنّاص الإجابات».
+
+القواعد العامة
+- ملف JSON واحد. الوحدة متر. المحور y للأعلى والأرض عند y=0 ومركز الخريطة [0,0]. المحاور كما في Three.js: ‏x يميناً و z نحو المشاهد.
+- الزوايا بالدرجات: rot و dir = 0 يتجه نحو ‎+z‏ و 90 نحو ‎+x‏ (هي نفسها rotation.y واتجاه السيارة في اللعبة).
+- في «قنّاص الإجابات» اللاعب ينظر نحو ‎-z‏ عند yaw=0، فالتحويل: yaw بالراديان = (dir + 180) × π ÷ 180. تصادمها صناديق وأسطوانات قائمة والأرض مستوية، فالمنحدرات فيها تُحوَّل إلى درجات.
+- pos برقمين [x,z] = ملتصق بالسطح (أرض أو طريق) ويرتفع معه · pos بثلاثة [x,y,z] = ارتفاع محدّد.
+- الألوان "#rrggbb". كل مفتاح اختياري له قيمة افتراضية، فاكتب ما يلزم فقط. كل عنصر في سطر واحد.
+
+الهيكل
+{
+"format": "kharita", "version": 1,
+"name": "اسم الخريطة",
+"game": "drift" | "sniper" | "any",
+"world": {"size":[400,400],"ground":"grass","border":"wall","sky":"day","light":1},
+"roads": [], "buildings": [], "walls": [], "areas": [], "objects": [], "markers": [],
+"prefabs": {}, "models": {}
+}
+
+world — الأرض والجو
+- size: [عرض على x، طول على z] · ground: asphalt | asphalt_gray | asphalt_light | asphalt_dark | asphalt_old | asphalt_coarse | asphalt_dusty | asphalt_brown | asphalt_cracked | asphalt_pale | grass | grass_field | sand | dirt | concrete | water · groundColor: لون اختياري · outside: نوع ما خلف الحدود
+- border: wall | fence | none · sky: day | sunset | night | cloudy · skyColor: لون اختياري · light: من 0.4 إلى 1.6
+
+roads — طريق منحنٍ ناعم يمرّ بالنقاط كلها
+{"type":"asphalt","width":12,"closed":true,"points":[[x,y,z],[x,y,z],[x,y,z]]}
+- type: asphalt (أسفلت) | dirt (ترابي) | sidewalk (رصيف) · closed: حلقة مغلقة · "rails":false يزيل حواجز الجسر
+- للأسفلت: lanes عدد المسارات في كل اتجاه (1–6، الافتراضي 1) · center خط الوسط: dash (متقطّع) | double (مزدوج أبيض) | yellow (مزدوج أصفر) | none (بلا)، الافتراضي dash
+- النماذج الجاهزة: شارع = width 12, lanes 1, center dash · شارع مزدوج = width 16, lanes 2, center double · طريق سريع = width 30, lanes 4, center double · سريع ١٠ مسارات = width 38, lanes 5, center yellow
+- y في كل نقطة هو ارتفاع الطريق هناك (0 = على الأرض)، وينساب الارتفاع بين النقاط دون أن يتجاوزها.
+  حتى 3.2 م يُردم ما تحت الطريق، وفوق ذلك يصير جسراً على أعمدة يمرّ تحته طريق آخر.
+- للمنعطف الناعم نقطة كل 20–40 م. لطلعة ثم نزلة: نقاط ارتفاعها 0 ثم 3 ثم 6 ثم 3 ثم 0.
+- الطرق المتقاطعة تتداخل ببساطة (تختفي الخطوط البيضاء عند التقاطع).
+
+buildings — مبانٍ
+{"shape":"box","pos":[x,z],"size":[عرض,ارتفاع,عمق],"rot":0,"color":"#d8c7a6","style":"windows","roof":"flat"}
+- shape: box | cylinder | ramp (ramp منحدر يصعد نحو ‎+z‏ المحلي ويُمشى ويُقاد عليه) · pos: مركز القاعدة
+- style: windows | plain | brick | wood | glass | metal · roof: flat | gable | dome · roofColor اختياري · السطح المستوي يُوقف عليه
+
+walls — جدار مستقيم (غرف، ممرات، سواتر)
+{"from":[x,z],"to":[x,z],"height":3,"thick":0.4,"color":"#c9c3b6","style":"plain"}   ("y": ارتفاع القاعدة، اختياري)
+
+areas — مساحة أرضية مسطّحة للزينة
+{"type":"water","shape":"circle","pos":[x,z],"size":[عرض,عمق],"rot":0}   (type كأنواع ground · shape: rect | circle)
+
+objects — أجسام جاهزة أو مجسّمات مستوردة
+{"type":"palm","pos":[x,z],"rot":0,"scale":1,"color":"#e23b3b","text":"نص"}
+- الأنواع الجاهزة:
+  طبيعة: tree (شجرة)، palm (نخلة)، pine (صنوبر)، bush (شجيرة)، rock (صخرة)
+  طريق: cone (قمع)، barrier (حاجز خرساني)، barrier_rw (حاجز أحمر وأبيض)، tires (إطارات)، lamp (عمود إنارة)، traffic_light (إشارة مرور)، sign (لوحة)، arrow_sign (سهم منعطف)، billboard (لوحة إعلانات)، ramp (منحدر قفز)، ramp_big (منحدر كبير)، arch (قوس البداية)، fence (سياج)، bollard (عمود قصير)، hay (بالة قش)
+  سواتر: crate (صندوق)، crate_big (صندوق كبير)، barrel (برميل)، sandbags (أكياس رمل)، container (حاوية)، concrete_block (بلوكة)، tcover (ساتر عالٍ)، watchtower (برج مراقبة)، tent (خيمة)
+  مدينة: car (سيارة واقفة)، bench (مقعد)، bin (سلة مهملات)، flag (علم)، minaret (مئذنة)، stairs (درج)
+- تقبل color: ramp، ramp_big، arch، barrel، container، tent، car، bin، flag · تقبل text: sign، billboard، arch
+- خفيفة تطير عند صدمها بالسيارة: cone، barrier_rw، tires، hay، crate، barrel، bin · لها سطح يُصعد عليه: ramp، ramp_big، crate، crate_big، container، concrete_block، stairs
+- مجسّم مستورد: "type":"model:الاسم" حيث «الاسم» مفتاح في قسم models (و color يصبغه).
+
+markers — علامات اللعب
+{"type":"start","pos":[x,z],"dir":90}     بداية اللاعب أو السيارة واتجاهها (الأولى هي الأساسية)
+{"type":"board","pos":[x,z]}              مكان لوحة إجابة (ضع 4 فأكثر، بينها 13 م على الأقل)
+{"type":"plane","points":[[x,y,z],[x,y,z]],"speed":25,"loop":false}   مسار الطائرة التي تحمل اللوحات
+{"type":"car","pos":[x,z],"dir":0}        سيارة واقفة · {"type":"enemy","pos":[x,z],"dir":0} خصم
+
+prefabs — أجسام مخصّصة تُعرَّف بالنص (داخل الخريطة، أو في ملف مستقل {"prefabs":{...}} يُسحب إلى المحرّر فيُضاف إلى المكتبة)
+"my_id": {"name":"اسم عربي","group":"road","hit":"solid","parts":[{"shape":"box","size":[1,1,1],"pos":[0,0,0],"color":"#888888"}]}
+- أشكال الأجزاء: box (size) · cyl (radius أو [أعلى,أسفل]، height، sides) · cone · sphere (radius، squash) · ball · dome · torus (radius، tube) · wedge (size) · roof (size) · panel (size [عرض,ارتفاع])
+- pos: مركز قاعدة الجزء · rot: [x,y,z] بالدرجات (إمالة حول x ثم دوران حول y) · squash: [x,y,z] مطّ
+- tint:true يأخذ لون النسخة · glow:true مضيء · ring:n تكرار دائري · mirror:"x"|"z"|"xz" · text:true على panel · solid:true هذا الجزء وحده يصدّ
+- للجسم كله: group: nature | road | cover | town · hit: solid | push | none · hitRadius · surface: wedge | flat · tint (اللون الافتراضي) · text
+
+models — المجسّمات المستوردة (GLB)
+"الاسم": {"file":"car.glb","longest":4.8,"bytes":123456,"data":"<GLB بترميز base64>"}
+- longest: طول أطول ضلع بالمتر عند scale=1. تُوضع قاعدة المجسّم على y=0 ومركزه على المحور.
+- لإرسال خريطة إلى Claude استعمل «نص الخريطة فقط» من زر التصدير (بلا data)؛ وعند فتحها في المحرّر يُؤخذ المجسّم من «مجسّماتي» بالاسم نفسه.
+
+تعليمات لـ Claude
+- عند التعديل أعد الملف كاملاً بالصيغة نفسها، وأبقِ قسم models كما وصلك، ولا تحذف مفاتيح لا تعرفها.
+- دوّر الإحداثيات إلى نصف متر، وأبقِ كل شيء داخل حدود world.size.
+- مقاسات مفيدة: السيارة 4.8×1.9 م · طريق الأسفلت 10–14 م · الطابق 3.2 م · لوحة الإجابة 4.2×1.7 م ومركزها على ارتفاع 2.5 م · اللاعب طوله 1.75 م ويصعد درجة 0.5 م ويقفز 1.2 م · ساتر منخفض 1 م وساتر كامل 2 م.
+- بعد الكتابة يفتح المستخدم الملف في المحرّر من «خرائطي» ← «فتح ملف من الجهاز» ليراه ويجرّبه.

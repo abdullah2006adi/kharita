@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>محرّر الخرائط</title>
+<meta name="claude:search" content="محرّر خرائط ثلاثي الأبعاد لألعاب تعليمية: ترسم الطرق والمباني والجدران والمساحات وتضع الأشجار والصناديق داخل العالم نفسه، ثم تجرّب الخريطة بقيادة سيارة أو مشياً. يشبه محرّرات خرائط الألعاب، بأرض وأسفلت وعشب من صور حقيقية، وتصدير الخريطة ملف نص.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ff6a13'/%3E%3Cpath d='M14 46 L26 18 H38 L50 46 Z' fill='%23fff'/%3E%3Cpath d='M32 22v6M32 33v6' stroke='%23ff6a13' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<!--
+  محرّر الخرائط — صفحة واحدة مستقلة لبناء خرائط لعبتَي «تفحيط الأسئلة» و«قنّاص الإجابات».
+  تعمل بفتحها مباشرة من الجهاز أو برفعها على GitHub Pages، دون تثبيت أي شيء ودون اتصال بالإنترنت.
+  المحرّك: Three.js r160 (مضمَّن) · الخط: Cairo · الأيقونات: Phosphor (رخصة MIT).
+-->
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="handles"></div>
+<header id="top"></header>
+<nav id="tools" aria-label="الأدوات"></nav>
+<aside id="panel"></aside>
+<div id="bottom"><div id="hint"></div><div id="ctx"></div></div>
+<div id="cam"></div>
+<div id="play"></div>
+<div id="toast" role="status"></div>
+<div id="tip" dir="auto"></div>
+<div id="drop">أفلت الملف هنا: مجسّم GLB أو ملف خريطة</div>
+<input type="file" id="file" multiple hidden>
+
+<!--
+  أجسام إضافية للمكتبة: أضف هنا أجساماً جديدة بصيغة «الوصفة» نفسها المشروحة في البطاقة المرجعية (قسم prefabs)
+  فتظهر في المكتبة دون تغيير أي شيء آخر في الصفحة. مثال:
+  { "bus_stop": { "name": "موقف حافلات", "group": "town", "parts": [ { "shape": "box", "size": [3, 0.1, 1.4], "pos": [0, 2.3, 0], "color": "#2f8fd0" } ] } }
+-->
+<script type="application/json" id="extra-library">
+{}
+</script>
+
+<script>/*__JS__*/</script>
+</body>
+</html>

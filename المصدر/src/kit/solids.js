@@ -1,0 +1,127 @@
+// المباني والجدران والمساحات الأرضية
+import * as THREE from 'three';
+import { MeshBuilder, DEG, color, shade } from './util.js';
+import { GROUNDS } from './format.js';
+import { surfaceMat } from './materials.js';
+
+const FLOOR = 3.2; // ارتفاع الطابق وعرض الفتحة (متر)
+const TILE = { plain: 4, brick: 1.6, wood: 2, metal: 1.2 };
+const ROOF_UV = [[0.02, 0.02], [0.03, 0.02], [0.03, 0.03], [0.02, 0.03]];
+const isBay = (st) => st === 'windows' || st === 'glass';
+
+function wallUV(style, len, h) {
+  if (isBay(style)) { const u = Math.max(1, Math.round(len / FLOOR)), v = Math.max(1, Math.round(h / FLOOR)); return [[0, 0], [u, 0], [u, v], [0, v]]; }
+  const t = TILE[style] || 4, u = len / t, v = h / t; return [[0, 0], [u, 0], [u, v], [0, v]];
+}
+let _dome = null;
+function domeGeo() { if (!_dome) { _dome = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2); _dome.userData.shared = true; } return _dome; }
+
+/** مبنى: box | cylinder | ramp — القاعدة عند y=0 محلياً ومركزه على المحور */
+export function buildBuilding(b) {
+  const [w, h, d] = b.size, hw = w / 2, hd = d / 2, st = b.style || 'windows';
+  const mb = new MeshBuilder();
+  const root = new THREE.Group();
+  const roofHex = b.roofColor || (b.roof === 'gable' ? '#b4553d' : b.roof === 'dome' ? '#ece7dc' : shade(b.color, 0.72));
+  if (b.shape === 'cylinder') {
+    const n = 28, bays = Math.max(4, Math.round(Math.PI * (w + d) / 2 / FLOOR)), fl = Math.max(1, Math.round(h / FLOOR));
+    const per = Math.PI * (w + d) / 2;
+    const uOf = (k) => (isBay(st) ? k / n * bays : k / n * per / (TILE[st] || 4)), vTop = isBay(st) ? fl : h / (TILE[st] || 4);
+    mb.material(0);
+    for (let k = 0; k < n; k++) {
+      const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
+      const p0 = [Math.sin(a0) * hw, 0, Math.cos(a0) * hd], p1 = [Math.sin(a1) * hw, 0, Math.cos(a1) * hd];
+      mb.quad(p0, p1, [p1[0], h, p1[2]], [p0[0], h, p0[2]], null, [[uOf(k), 0], [uOf(k + 1), 0], [uOf(k + 1), vTop], [uOf(k), vTop]]);
+    }
+    mb.material(1);
+    for (let k = 0; k < n; k++) {
+      const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
+      const p0 = [Math.sin(a0) * hw, h, Math.cos(a0) * hd], p1 = [Math.sin(a1) * hw, h, Math.cos(a1) * hd];
+      if (b.roof === 'gable') mb.tri(p0, p1, [0, h + Math.min(w, d) * 0.45, 0], null, ROOF_UV);
+      else mb.tri(p0, p1, [0, h, 0], null, ROOF_UV);
+    }
+  } else if (b.shape === 'ramp') {
+    const sl = Math.hypot(d, h), t = TILE[st] || 4;
+    mb.material(0);
+    mb.quad([-hw, h, hd], [hw, h, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[0, sl / t], [w / t, sl / t], [w / t, 0], [0, 0]]);
+    mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, h, hd], [-hw, h, hd], null, wallUV(st === 'windows' ? 'plain' : st, w, h));
+    mb.tri([hw, 0, hd], [hw, 0, -hd], [hw, h, hd], null, [[0, 0], [d / t, 0], [0, h / t]]);
+    mb.tri([-hw, 0, -hd], [-hw, 0, hd], [-hw, h, hd], null, [[d / t, 0], [0, 0], [0, h / t]]);
+  } else {
+    mb.material(0);
+    mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, h, hd], [-hw, h, hd], null, wallUV(st, w, h));
+    mb.quad([hw, 0, -hd], [-hw, 0, -hd], [-hw, h, -hd], [hw, h, -hd], null, wallUV(st, w, h));
+    mb.quad([hw, 0, hd], [hw, 0, -hd], [hw, h, -hd], [hw, h, hd], null, wallUV(st, d, h));
+    mb.quad([-hw, 0, -hd], [-hw, 0, hd], [-hw, h, hd], [-hw, h, -hd], null, wallUV(st, d, h));
+    if (b.roof === 'gable') {
+      const rh = Math.min(w, d) * 0.34, e = 0.35; // بروز بسيط للسقف
+      if (w >= d) {
+        mb.quad([hw, h, hd], [hw, h, -hd], [hw, h + rh, 0], [hw, h + rh, 0], null, wallUV('plain', d, rh));
+        mb.quad([-hw, h, -hd], [-hw, h, hd], [-hw, h + rh, 0], [-hw, h + rh, 0], null, wallUV('plain', d, rh));
+        mb.material(1);
+        mb.quad([-hw - e, h - 0.1, hd + e], [hw + e, h - 0.1, hd + e], [hw + e, h + rh, 0], [-hw - e, h + rh, 0], null, ROOF_UV);
+        mb.quad([hw + e, h - 0.1, -hd - e], [-hw - e, h - 0.1, -hd - e], [-hw - e, h + rh, 0], [hw + e, h + rh, 0], null, ROOF_UV);
+      } else {
+        mb.quad([-hw, h, hd], [hw, h, hd], [0, h + rh, hd], [0, h + rh, hd], null, wallUV('plain', w, rh));
+        mb.quad([hw, h, -hd], [-hw, h, -hd], [0, h + rh, -hd], [0, h + rh, -hd], null, wallUV('plain', w, rh));
+        mb.material(1);
+        mb.quad([hw + e, h - 0.1, hd + e], [hw + e, h - 0.1, -hd - e], [0, h + rh, -hd - e], [0, h + rh, hd + e], null, ROOF_UV);
+        mb.quad([-hw - e, h - 0.1, -hd - e], [-hw - e, h - 0.1, hd + e], [0, h + rh, hd + e], [0, h + rh, -hd - e], null, ROOF_UV);
+      }
+    } else {
+      mb.material(1);
+      mb.quad([-hw, h, hd], [hw, h, hd], [hw, h, -hd], [-hw, h, -hd], null, ROOF_UV);
+    }
+  }
+  const mesh = new THREE.Mesh(mb.geometry(), [surfaceMat(st, b.color), surfaceMat('plain', roofHex, 0, b.roof === 'gable' ? { side: THREE.DoubleSide } : null)]);
+  mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
+  if (b.roof === 'dome' && b.shape !== 'ramp') {
+    const dm = new THREE.Mesh(domeGeo(), surfaceMat('plain', roofHex));
+    const k = b.shape === 'cylinder' ? 1 : 0.8;
+    dm.scale.set(hw * k, Math.min(hw, hd) * k, hd * k); dm.position.y = h; dm.castShadow = true; root.add(dm);
+  }
+  return root;
+}
+
+/** جدار من نقطة إلى نقطة */
+export function buildWall(wl) {
+  const dx = wl.to[0] - wl.from[0], dz = wl.to[1] - wl.from[1], len = Math.max(0.05, Math.hypot(dx, dz));
+  const h = wl.height, t = wl.thick, hl = len / 2, ht = t / 2, st = wl.style || 'plain';
+  const mb = new MeshBuilder();
+  const uvL = wallUV(st, len, h), uvT = wallUV(st === 'windows' || st === 'glass' ? 'plain' : st, t, h);
+  mb.quad([-hl, 0, ht], [hl, 0, ht], [hl, h, ht], [-hl, h, ht], null, uvL);
+  mb.quad([hl, 0, -ht], [-hl, 0, -ht], [-hl, h, -ht], [hl, h, -ht], null, uvL);
+  mb.quad([hl, 0, ht], [hl, 0, -ht], [hl, h, -ht], [hl, h, ht], null, uvT);
+  mb.quad([-hl, 0, -ht], [-hl, 0, ht], [-hl, h, ht], [-hl, h, -ht], null, uvT);
+  mb.quad([-hl, h, ht], [hl, h, ht], [hl, h, -ht], [-hl, h, -ht], null, ROOF_UV);
+  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(st, wl.color));
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.position.set((wl.from[0] + wl.to[0]) / 2, wl.y || 0, (wl.from[1] + wl.to[1]) / 2);
+  mesh.rotation.y = Math.atan2(-dz, dx);
+  return mesh;
+}
+export function wallFrame(wl) {
+  const dx = wl.to[0] - wl.from[0], dz = wl.to[1] - wl.from[1];
+  return { cx: (wl.from[0] + wl.to[0]) / 2, cz: (wl.from[1] + wl.to[1]) / 2, len: Math.max(0.05, Math.hypot(dx, dz)), ang: Math.atan2(-dz, dx) };
+}
+
+/** مساحة أرضية مسطّحة (عشب، ماء، رمل...) */
+export function buildArea(a, index = 0) {
+  const G = GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
+  const mb = new MeshBuilder();
+  if (a.shape === 'circle') {
+    const n = 44;
+    for (let k = 0; k < n; k++) {
+      const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
+      const p0 = [Math.sin(a0) * hw, 0, Math.cos(a0) * hd], p1 = [Math.sin(a1) * hw, 0, Math.cos(a1) * hd];
+      mb.tri(p0, p1, [0, 0, 0], null, [[p0[0] / t, p0[2] / t], [p1[0] / t, p1[2] / t], [0, 0]]);
+    }
+  } else {
+    mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
+  }
+  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, a.color || G.color, 1));
+  mesh.receiveShadow = true;
+  mesh.position.set(a.pos[0], 0.012 + Math.min(index, 20) * 0.0012, a.pos[1]);
+  mesh.rotation.y = (a.rot || 0) * DEG;
+  mesh.userData.water = a.type === 'water';
+  return mesh;
+}
