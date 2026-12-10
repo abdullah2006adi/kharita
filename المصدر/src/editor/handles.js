@@ -139,6 +139,12 @@ function wallHandles(w) {
   }
   heightHandle(() => { const f = wallFrame(w); return [f.cx, (w.y || 0) + w.height, f.cz]; }, () => w.height, (v) => { w.height = v; ed.defaults.wall.height = v; });
 }
+/** بطاقة قياس الطريق أثناء السحب: طوله الكلي وعرضه */
+export function roadTip(r) {
+  const sh = ed.world.shapeOf(r); let len = sh ? sh.total : 0;
+  if (!sh) for (let i = 1; i < r.points.length; i++) len += Math.hypot(r.points[i][0] - r.points[i - 1][0], r.points[i][2] - r.points[i - 1][2]);
+  return 'الطول ' + (len >= 20 ? Math.round(len) : r2(len)) + ' م · العرض ' + r2(r.width) + ' م';
+}
 function markPoint(i) { ed.selPoint = i; for (const h of list) if (h.kind === 'pt') h.el.classList.toggle('on', h.index === i); }
 
 function roadHandles(r) {
@@ -146,7 +152,7 @@ function roadHandles(r) {
   r.points.forEach((p, i) => {
     H('pt', () => [p[0], p[1] + lift, p[2]], { index: i, sel: i === ed.selPoint, title: 'نقطة تحكّم: اسحبها ليتغيّر مسار الطريق',
       start() { markPoint(i); },
-      drag(ev) { const q = planeHit(ev.ray, p[1]); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(r, 'roads', true); }, end: done });
+      drag(ev) { const q = planeHit(ev.ray, p[1]); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(r, 'roads', true); }, end: done, tip: () => roadTip(r) });
   });
   const sp = r.points[ed.selPoint];
   if (sp) {
@@ -162,14 +168,14 @@ function roadHandles(r) {
     H('add', () => (np ? [np[0], np[1] + lift, np[2]] : [mid.x, mid.y + lift, mid.z]), { text: '+', title: 'أضف نقطة تحكّم هنا',
       start() { np = [r2(mid.x), Math.round(mid.y * 2) / 2, r2(mid.z)]; r.points.splice(k + 1, 0, np); ed.selPoint = k + 1; touch(r, 'roads', true); },
       drag(ev) { const q = planeHit(ev.ray, np[1]); if (!q) return; np[0] = snap(q.x); np[2] = snap(q.z); touch(r, 'roads', true); },
-      end() { touch(r, 'roads'); } });
+      end() { touch(r, 'roads'); }, tip: () => roadTip(r) });
   }
   if (sh && !r.closed) for (const atStart of [true, false]) { // إطالة الطريق من طرفه
     const q = sh.pointAt(atStart ? 0 : sh.total), sg = atStart ? -1 : 1; let np = null;
     H('add', () => { if (np) return [np[0], np[1] + lift, np[2]]; const k = Math.max(r.width * 0.5 + 3, pad() * 2.2); return [q.x + q.tx * sg * k, q.y + lift, q.z + q.tz * sg * k]; }, { text: '+', title: 'أطِل الطريق من هنا',
       start() { const k = Math.max(r.width * 0.5 + 3, pad() * 2.2); np = [r2(q.x + q.tx * sg * k), q.y < 0.05 ? 0 : Math.round(q.y * 2) / 2, r2(q.z + q.tz * sg * k)]; if (atStart) { r.points.unshift(np); ed.selPoint = 0; } else { r.points.push(np); ed.selPoint = r.points.length - 1; } touch(r, 'roads', true); },
       drag(ev) { const g = planeHit(ev.ray, np[1]); if (!g) return; np[0] = snap(g.x); np[2] = snap(g.z); touch(r, 'roads', true); },
-      end() { touch(r, 'roads'); } });
+      end() { touch(r, 'roads'); }, tip: () => roadTip(r) });
   }
   moveAll(r, 'roads');
 }

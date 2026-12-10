@@ -13,7 +13,7 @@ export function roadProps(D) {
   if (D.type === 'asphalt') { if (D.lanes > 1) r.lanes = D.lanes; if (D.center && D.center !== 'dash') r.center = D.center; }
   return r;
 }
-import { wallSnap } from './handles.js';
+import { wallSnap, roadTip } from './handles.js';
 
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mPerPx = () => rig.dist * 0.93 / Math.max(300, innerHeight);
@@ -105,6 +105,7 @@ const roadTool = {
       else if (dist2(A, cur) > clamp(mpp * 70, 34, 140)) { st.committed.push(cur); st.pending = []; }
     }
     this.apply(st, cur);
+    if (st.road) tip(roadTip(st.road), ev);
   },
   apply(st, cur) {
     const pts = st.committed.slice();
@@ -116,7 +117,7 @@ const roadTool = {
     if (r.points.length >= 2) touch(r, 'roads', true);
   },
   up(ev) {
-    const st = this.st; this.st = null; if (!st) return;
+    const st = this.st; this.st = null; tip(); if (!st) return;
     if (!st.drawing) { if (!ev.moved) this.clickAt(ev); return; }
     const r = st.road, g = ev.ground;
     if (g && st.committed.length >= 2 && dist2(st.committed[st.committed.length - 1], [g.x, g.z]) < Math.max(10, mPerPx() * 24)) st.committed.pop();
@@ -150,7 +151,7 @@ const roadTool = {
     else { c.road.points = P; touch(c.road, 'roads', true); }
   },
   finishClick() {
-    const c = this.click; if (!c) return; this.click = null; this.showDot(null);
+    const c = this.click; tip(); if (!c) return; this.click = null; this.showDot(null);
     if (c.road) {
       if (c.pts.length < 2) remove(c.road, 'roads');
       else { c.road.points = c.pts.map((p) => [p[0], 0, p[1]]); c.road.closed = !!c.closed && c.pts.length >= 3; touch(c.road, 'roads'); select(c.road, 'roads'); }
@@ -163,7 +164,7 @@ const roadTool = {
     if (!this.dot) { this.dot = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.3, 20), new THREE.MeshBasicMaterial({ color: 0xff6a13 })); ed.helpers.add(this.dot); }
     const s = clamp(rig.dist * 0.012, 0.6, 8); this.dot.scale.set(s, 1, s); this.dot.position.set(p[0], 0.2, p[1]); this.dot.visible = true; ed.invalidate();
   },
-  hover(ev) { ed.lastGround = ev.ground; if (this.click && ev.ground) this.syncClick([snap(ev.ground.x), snap(ev.ground.z)]); },
+  hover(ev) { ed.lastGround = ev.ground; if (this.click && ev.ground) { this.syncClick([snap(ev.ground.x), snap(ev.ground.z)]); if (this.click.road) tip(roadTip(this.click.road), ev); } },
   dbl() { this.finishClick(); },
   cancel() { this.st = null; revert(); },
   exit() { this.finishClick(); },
