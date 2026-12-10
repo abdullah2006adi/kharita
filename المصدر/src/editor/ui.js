@@ -26,14 +26,29 @@ const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name
 const GRO = (g) => GR.find((o) => o.id === g);
 const PRO = (k) => C.pr.find((o) => o.id === k);
 const HILL = (v) => (v > 0 ? r2(v) + ' م' : 'سهل');           // ارتفاع التلّ: صفر = سهل مسطّح
+// الستايلات مشتركة بين أداة الطريق وأداة المساحة: قائمة واحدة بالترتيب نفسه (نماذج الطرق ثم أنواع الأرض) تظهر في الأداتين،
+// وما تختاره يُطبَّق على ما ترسمه الأداة المفتوحة: طريقاً أو مساحة. المعرّف «r:» لنموذج طريق و«g:» لنوع أرض.
+const STY = [...C.pr.map((o) => ({ ...o, id: 'r:' + o.id, icon: 'road-horizon' })), ...GR.map((o) => ({ ...o, id: 'g:' + o.id }))];
+const roadSty = (r) => (r.ground ? 'g:' + r.ground : 'r:' + roadPreset(r));
+const areaSty = (a) => (a.road ? 'r:' + a.road : 'g:' + a.type);
+/** يطبّق ستايلاً على طريق (أو على إعدادات أداة الطريق) */
+function styToRoad(v, r, isDefaults) {
+  const k = v.slice(2);
+  if (v[0] === 'g') { groundToRoad(k, r); return; }
+  const P = ROAD_PRESETS[k]; delete r.ground;
+  if (isDefaults) { r.edge = P.type === 'dirt' ? 'soft' : 'sharp'; Object.assign(r, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); return; }
+  if (P.type === 'dirt') r.edge = 'soft'; else delete r.edge;
+  r.type = P.type; r.width = P.width; if (P.lanes > 1) r.lanes = P.lanes; else delete r.lanes; if (P.center && P.center !== 'dash') r.center = P.center; else delete r.center;
+}
+/** يطبّق ستايلاً على مساحة (أو على إعدادات أداة المساحة) */
+function styToArea(v, a) { const k = v.slice(2); if (v[0] === 'r') { presetToArea(k, a); a.shape = 'rect'; } else { a.type = k; delete a.road; delete a.color; } }
 
 /** خصائص العنصر المحدّد */
 function selSpecs() {
   const e = ed.sel, k = ed.selKind, D = ed.defaults, S = [];
   const tail = () => { S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } }); };
   if (k === 'roads') {
-    if (e.ground) S.push({ t: 'chips', label: 'الخامة (من المساحات)', options: [GRO(e.ground), { id: '', name: 'خامة الطريق الأصلية', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => e.ground, set: (v) => { if (!v) delete e.ground; } });
-    S.push({ t: 'chips', label: 'النموذج', options: C.pr, get: () => roadPreset(e), set: (v) => { delete e.ground; const P = ROAD_PRESETS[v]; if (P.type === 'dirt') e.edge = 'soft'; else delete e.edge; e.type = P.type; e.width = P.width; if (P.lanes > 1) e.lanes = P.lanes; else delete e.lanes; if (P.center && P.center !== 'dash') e.center = P.center; else delete e.center; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); } });
+    S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(e), set: (v) => { styToRoad(v, e); styToRoad(v, D.road, true); } });
     if (e.type === 'asphalt') {
       S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => e.lanes || 1, set: (v) => { if (v > 1) e.lanes = v; else delete e.lanes; e.width = Math.max(e.width, laneWidth(v)); D.road.lanes = v; D.road.width = e.width; } });
       S.push({ t: 'chips', label: 'خط الوسط', options: C.ce, get: () => e.center || 'dash', set: (v) => { if (v !== 'dash') e.center = v; else delete e.center; D.road.center = v; } });
@@ -72,8 +87,7 @@ function selSpecs() {
       { label: 'إلى x', get: () => e.to[0], set: (v) => { e.to[0] = v; } }, { label: 'إلى z', get: () => e.to[1], set: (v) => { e.to[1] = v; } },
       { label: 'ارتفاع القاعدة', get: () => e.y || 0, set: (v) => { e.y = Math.max(0, v); } }] });
   } else if (k === 'areas') {
-    if (e.road) S.push({ t: 'chips', label: 'نمط الطريق', options: [PRO(e.road), { id: '', name: 'بلا نمط طريق', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => e.road, set: (v) => { if (!v) delete e.road; } });
-    S.push({ t: 'chips', label: 'النوع', options: GR, get: () => (e.road ? null : e.type), set: (v) => { e.type = v; delete e.road; delete e.color; D.area.type = v; delete D.area.road; } });
+    S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(e), set: (v) => { styToArea(v, e); styToArea(v, D.area); } });
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
     S.push({ t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } });
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
@@ -114,11 +128,7 @@ function selSpecs() {
 function toolSpecs() {
   const D = ed.defaults, t = ed.tool;
   if (t === 'road') {
-    const setPreset = (v) => { const P = ROAD_PRESETS[v]; delete D.road.ground; D.road.edge = P.type === 'dirt' ? 'soft' : 'sharp'; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); };
-    const S = [];
-    if (D.road.ground) S.push({ t: 'chips', label: 'الخامة (من المساحات)', options: [GRO(D.road.ground), { id: '', name: 'خامة الطريق الأصلية', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => D.road.ground, set: (v) => { if (!v) delete D.road.ground; } });
-    S.push({ t: 'chips', label: 'النموذج — اضغطه لتختار: طريق أو مساحة', options: C.pr, get: () => (D.road.ground ? null : roadPreset(D.road)), set: setPreset,
-      choices: (o) => [{ label: 'طريق', icon: 'path', fn: () => setPreset(o.id) }, { label: 'مساحة', icon: 'square', fn: () => { presetToArea(o.id, D.area); D.area.shape = 'rect'; setTool('area'); toast('ارسم مساحة بنمط «' + o.name + '»: الخطوط تمتدّ على طول الضلع الأطول'); } }] });
+    const S = [{ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(D.road), set: (v) => styToRoad(v, D.road, true) }];
     if (D.road.type === 'asphalt') S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => D.road.lanes || 1, set: (v) => { D.road.lanes = v; D.road.width = Math.max(D.road.width, laneWidth(v)); } },
       { t: 'chips', label: 'خط الوسط', options: C.ce, get: () => D.road.center || 'dash', set: (v) => { D.road.center = v; } });
     S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => D.road.edge || 'sharp', set: (v) => { D.road.edge = v; } });
@@ -135,9 +145,7 @@ function toolSpecs() {
     { t: 'step', label: 'الارتفاع', unit: ' م', step: 0.5, min: 0.5, max: 200, get: () => D.wall.height, set: (v) => { D.wall.height = v; } },
     { t: 'step', label: 'السماكة', unit: ' م', step: 0.1, min: 0.1, max: 6, get: () => D.wall.thick, set: (v) => { D.wall.thick = v; } }];
   if (t === 'area') return [
-    D.area.road ? { t: 'chips', label: 'نمط الطريق', options: [PRO(D.area.road), { id: '', name: 'بلا نمط طريق', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => D.area.road, set: (v) => { if (!v) delete D.area.road; } } : null,
-    { t: 'chips', label: 'النوع — اضغطه لتختار: مساحة أو طريق', options: GR, get: () => (D.area.road ? null : D.area.type), set: (v) => { D.area.type = v; delete D.area.road; },
-      choices: (o) => [{ label: 'مساحة', icon: 'square', fn: () => { D.area.type = o.id; delete D.area.road; } }, { label: 'طريق', icon: 'path', fn: () => { groundToRoad(o.id, D.road); setTool('road'); toast('ارسم طريقاً بخامة «' + o.name + '»'); } }] },
+    { t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(D.area), set: (v) => styToArea(v, D.area) },
     { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } },
     { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: 100, fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } }];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
