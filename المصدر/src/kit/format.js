@@ -30,6 +30,10 @@ export const GROUNDS = {
   water: { name: 'ماء', color: '#2f8fd0', tex: 'water', tile: 22 },
 };
 /** خطوط الوسط: متقطع، مزدوج أبيض، مزدوج أصفر، بلا */
+/** أطراف الطريق */
+export const ROAD_EDGES = { sharp: { name: 'حادّة' }, soft: { name: 'ناعمة' } };
+/** هل هذه الأرض تجعل الطريق المصنوع منها ناعم الأطراف افتراضياً؟ (رمل، عشب، تراب...) */
+export const softGround = (g) => !!g && !/^(asphalt|concrete|white|water)/.test(g);
 export const ROAD_CENTERS = {
   dash: { name: 'متقطّع' },
   double: { name: 'مزدوج أبيض' },
@@ -134,7 +138,8 @@ export function normalizeMap(raw) {
     const rd = { ...r, _id: newId(), type, width: Math.max(2, Math.min(60, num(r.width, ROAD_TYPES[type].width))), closed: !!r.closed && pts.length >= 3, points: pts };
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
     if (rd.center !== undefined && (!ROAD_CENTERS[rd.center] || rd.center === 'dash')) delete rd.center;
-    if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;   // طريق بخامة مساحة (رمل، عشب...)
+    if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;
+    if (rd.edge !== 'soft') delete rd.edge;                                // أطراف ناعمة تذوب في الأرض   // طريق بخامة مساحة (رمل، عشب...)
     m.roads.push(rd);
   }
   for (const b of raw.buildings || []) {

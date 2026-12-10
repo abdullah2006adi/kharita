@@ -7,7 +7,7 @@ import { select, deselect, touch, add, deleteSelection, duplicateSelection, copy
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
-import { ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG } from '../kit/index.js';
+import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG } from '../kit/index.js';
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
@@ -21,7 +21,8 @@ let showNums = false;
 /** نمط الطريق → مساحة (نوع الأرض تحت العجلات + نمط الطريق للمظهر) */
 const presetToArea = (k, A) => { A.road = k; A.type = ROAD_GROUND[ROAD_PRESETS[k].type] || 'asphalt'; delete A.color; };
 /** نمط مساحة → طريق */
-const groundToRoad = (g, R) => { R.ground = g; delete R.color; };
+const groundToRoad = (g, R) => { R.ground = g; delete R.color; R.edge = softGround(g) ? 'soft' : 'sharp'; };
+const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : 'line-segment' }));
 const GRO = (g) => GR.find((o) => o.id === g);
 const PRO = (k) => C.pr.find((o) => o.id === k);
 
@@ -31,11 +32,12 @@ function selSpecs() {
   const tail = () => { S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } }); };
   if (k === 'roads') {
     if (e.ground) S.push({ t: 'chips', label: 'الخامة (من المساحات)', options: [GRO(e.ground), { id: '', name: 'خامة الطريق الأصلية', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => e.ground, set: (v) => { if (!v) delete e.ground; } });
-    S.push({ t: 'chips', label: 'النموذج', options: C.pr, get: () => roadPreset(e), set: (v) => { delete e.ground; const P = ROAD_PRESETS[v]; e.type = P.type; e.width = P.width; if (P.lanes > 1) e.lanes = P.lanes; else delete e.lanes; if (P.center && P.center !== 'dash') e.center = P.center; else delete e.center; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); } });
+    S.push({ t: 'chips', label: 'النموذج', options: C.pr, get: () => roadPreset(e), set: (v) => { delete e.ground; const P = ROAD_PRESETS[v]; if (P.type === 'dirt') e.edge = 'soft'; else delete e.edge; e.type = P.type; e.width = P.width; if (P.lanes > 1) e.lanes = P.lanes; else delete e.lanes; if (P.center && P.center !== 'dash') e.center = P.center; else delete e.center; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); } });
     if (e.type === 'asphalt') {
       S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => e.lanes || 1, set: (v) => { if (v > 1) e.lanes = v; else delete e.lanes; e.width = Math.max(e.width, laneWidth(v)); D.road.lanes = v; D.road.width = e.width; } });
       S.push({ t: 'chips', label: 'خط الوسط', options: C.ce, get: () => e.center || 'dash', set: (v) => { if (v !== 'dash') e.center = v; else delete e.center; D.road.center = v; } });
     }
+    S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => e.edge || 'sharp', set: (v) => { if (v === 'soft') e.edge = v; else delete e.edge; D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => e.width, set: (v) => { e.width = v; D.road.width = v; } });
     if (e.points.length >= 3) S.push({ t: 'toggle', icon: 'infinity', label: 'حلقة مغلقة', get: () => !!e.closed, set: (v) => { e.closed = v; } });
     S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
@@ -110,13 +112,14 @@ function selSpecs() {
 function toolSpecs() {
   const D = ed.defaults, t = ed.tool;
   if (t === 'road') {
-    const setPreset = (v) => { const P = ROAD_PRESETS[v]; delete D.road.ground; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); };
+    const setPreset = (v) => { const P = ROAD_PRESETS[v]; delete D.road.ground; D.road.edge = P.type === 'dirt' ? 'soft' : 'sharp'; Object.assign(D.road, { type: P.type, width: P.width, lanes: P.lanes || 1, center: P.center || 'dash' }); };
     const S = [];
     if (D.road.ground) S.push({ t: 'chips', label: 'الخامة (من المساحات)', options: [GRO(D.road.ground), { id: '', name: 'خامة الطريق الأصلية', icon: 'arrow-counter-clockwise' }].filter(Boolean), get: () => D.road.ground, set: (v) => { if (!v) delete D.road.ground; } });
     S.push({ t: 'chips', label: 'النموذج — اضغطه لتختار: طريق أو مساحة', options: C.pr, get: () => (D.road.ground ? null : roadPreset(D.road)), set: setPreset,
       choices: (o) => [{ label: 'طريق', icon: 'path', fn: () => setPreset(o.id) }, { label: 'مساحة', icon: 'square', fn: () => { presetToArea(o.id, D.area); D.area.shape = 'rect'; setTool('area'); toast('ارسم مساحة بنمط «' + o.name + '»: الخطوط تمتدّ على طول الضلع الأطول'); } }] });
     if (D.road.type === 'asphalt') S.push({ t: 'chips', label: 'المسارات في كل اتجاه', options: C.ln, get: () => D.road.lanes || 1, set: (v) => { D.road.lanes = v; D.road.width = Math.max(D.road.width, laneWidth(v)); } },
       { t: 'chips', label: 'خط الوسط', options: C.ce, get: () => D.road.center || 'dash', set: (v) => { D.road.center = v; } });
+    S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => D.road.edge || 'sharp', set: (v) => { D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => D.road.width, set: (v) => { D.road.width = v; } });
     if (ed.tools.road.click) S.push({ t: 'btn', icon: 'check', label: 'تم', cls: 'go', fn: () => ed.tools.road.finishClick() });
     return S;

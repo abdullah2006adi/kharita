@@ -185,23 +185,35 @@ export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012)
 export function buildRoad(shape, ctx = {}) {
   const { x, y, z, nx, nz, s, N, hw, width, closed, segs, type: T } = shape;
   const grp = new THREE.Group();
-  const yo = T.lift + Math.min(ctx.index || 0, 14) * 0.004;
+  const yo = (shape.road.edge === 'soft' ? 0.02 : T.lift) + Math.min(ctx.index || 0, 14) * 0.004;
   const other = ctx.onOtherRoad || (() => false);
   const G = shape.road.ground && GROUNDS[shape.road.ground], tile = G ? G.tile : T.tile;   // خامة مساحة على الطريق
 
   // ----- السطح -----
-  const rows = closed ? N + 1 : N;
-  const pos = new Float32Array(rows * 6), uv = new Float32Array(rows * 4), idx = [];
+  const rows = closed ? N + 1 : N, soft = shape.road.edge === 'soft';
+  // الأطراف الناعمة: أعمدة إضافية خارج الحافة يذوب فيها السطح في الأرض (انظر softLook)
+  const Fe = Math.min(4.5, Math.max(1.2, hw * 0.6)), inn = Math.max(0, hw - Fe), out = hw + Fe * 1.3;
+  const cols = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw], nc = cols.length;
+  const pos = new Float32Array(rows * nc * 3), uv = new Float32Array(rows * nc * 2), idx = [];
+  const aE = soft ? new Float32Array(rows * nc * 4) : null, aS = soft ? new Float32Array(rows * nc) : null;
   for (let r = 0; r < rows; r++) {
-    const i = r % N, yy = y[i] + yo, v = (r === N ? shape.total : s[i]) / tile;
-    pos.set([x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw, x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw], r * 6);
-    uv.set([0, v, width / tile, v], r * 4);
-    if (r < rows - 1) { const a = r * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
+    const endD = closed ? 1e4 : Math.min(sv, shape.total - sv);
+    for (let c = 0; c < nc; c++) {
+      const o = cols[c], k = r * nc + c, oo = soft && !ground ? Math.max(-hw, Math.min(hw, o)) : o;   // فوق الجسر تبقى الحافة حادّة
+      pos.set([x[i] + nx[i] * oo, yy, z[i] + nz[i] * oo], k * 3);
+      uv.set([(hw - oo) / tile, v], k * 2);
+      if (soft) { aE.set([oo, hw, sv, endD], k * 4); aS[k] = ground; }
+    }
+    if (r < rows - 1) for (let c = 0; c < nc - 1; c++) { const a = r * nc + c, b = a + nc; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
   const sg = new THREE.BufferGeometry();
   sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (soft) { sg.setAttribute('aE', new THREE.BufferAttribute(aE, 4)); sg.setAttribute('aSoft', new THREE.BufferAttribute(aS, 1)); }
   sg.setIndex(idx); sg.computeVertexNormals();
-  const surf = new THREE.Mesh(sg, G ? surfaceMat(G.tex, shape.road.color || G.color, 2, groundOpts(G, !!shape.road.color)) : surfaceMat(T.tex, shape.road.color || T.color, 2));
+  const gkey = shape.road.ground || '', paved = G ? /^(asphalt|concrete|white|water)/.test(gkey) : shape.road.type !== 'dirt';
+  const sx = soft ? { soft: true, ruts: !paved } : null;
+  const surf = new THREE.Mesh(sg, G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx }) : surfaceMat(T.tex, shape.road.color || T.color, 2, sx || undefined));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
@@ -219,7 +231,7 @@ export function buildRoad(shape, ctx = {}) {
     const dash = (i) => ((s[i] + 0.8) % 9) < 3.4;
     for (let i = 0; i < segs; i++) {
       const j = (i + 1) % N;
-      strip(i, j, hw - 0.62, hw - 0.44); strip(i, j, -(hw - 0.44), -(hw - 0.62));   // خطّا الحافتين
+      if (!soft) { strip(i, j, hw - 0.62, hw - 0.44); strip(i, j, -(hw - 0.44), -(hw - 0.62)); }   // خطّا الحافتين (لا خطوط على الحافة الناعمة)
       if (center === 'dash') { if (width >= 7 && dash(i)) strip(i, j, -0.1, 0.1); }
       else if (dbl) { strip(i, j, 0.12, 0.27, cb); strip(i, j, -0.27, -0.12, cb); }  // الخط المزدوج
       if (lanes > 1 && dash(i)) for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(i, j, o - 0.08, o + 0.08); strip(i, j, -o - 0.08, -o + 0.08); }  // فواصل المسارات
@@ -233,7 +245,7 @@ export function buildRoad(shape, ctx = {}) {
   const L = (i, yy) => [x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw], R = (i, yy) => [x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw];
   const O = (i, off, yy) => [x[i] + nx[i] * off, yy, z[i] + nz[i] * off];
   const deck = (i) => y[i] >= DECK_H, bot = (i) => (deck(i) ? y[i] - DECK_T : 0);
-  const curb = T.lift > 0.1;
+  const curb = T.lift > 0.1 && shape.road.edge !== 'soft';
   for (let i = 0; i < segs; i++) {
     const j = (i + 1) % N, ti = y[i] + yo, tj = y[j] + yo;
     const up = y[i] > 0.08 || y[j] > 0.08;

@@ -126,7 +126,10 @@ function sandFx(dt, wasGround, vyIn) {
   for (let i = 0; i < 4; i++) {                           // 0 و1 خلفيتان · 2 و3 أماميتان
     const wz = i < 2 ? -1.35 : 1.35, wx = i % 2 ? 0.92 : -0.92, x = S.x + f0 * wz + l0 * wx, z = S.z + f1 * wz + l1 * wx;
     const key = S.ground ? ed.world.surfaceAt(x, z, S.y, _si) : 'none', on = S.ground && fx.loose(key);
-    fx.track(i, on, x, S.y, z, f0, f1);
+    // الرمل: أخدود دائماً · الإسفلت والخرسانة: أثر أسود عند التفحيط (الانزلاق الجانبي أو فرملة اليد) فقط
+    const hard = S.ground && /^(road:asphalt|road:sidewalk|asphalt|concrete)/.test(key), skid = Math.max(clamp((Math.abs(vl) - 2.5) / 6, 0, 1), hb ? 0.8 : 0);
+    if (on) fx.track(i, true, x, S.y, z, f0, f1, 0);
+    else fx.track(i, hard && skid > 0.05, x, S.y, z, f0, f1, 1, skid);
     if (on && (v > 0.6 || (i < 2 && push > 0))) fx.wheel(i, key, x, S.y, z, bx, bz, i < 2 ? rear : front, S.vx, S.vz, dt, wx > 0 ? l0 : -l0, wx > 0 ? l1 : -l1, _si.color);
   }
   if (!wasGround && S.ground && vyIn < -3) fx.burst(ed.world.surfaceAt(S.x, S.z, S.y, _si), S.x, S.y, S.z, clamp(-vyIn / 9, 0.5, 1.6), _si.color);   // هبوط من قفزة

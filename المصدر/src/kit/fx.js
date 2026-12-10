@@ -69,22 +69,43 @@ void main(){
   #include <${CS}>
 }`;
 // آثار الإطارات: تُغمّق الأرض التي تحتها (ضرب لوني)، فيبقى ملمس الرمل ظاهراً تحت الأثر
+// aSer = (الرقم التسلسلي، القوة، النوع: 0 أخدود في الرمل · 1 أثر أسود على الإسفلت) · aAc = اتجاه العرض (من اليسار إلى اليمين) في الأرض
 const T_VERT = `
-attribute vec2 aUv; attribute vec2 aSer;
+attribute vec2 aUv; attribute vec3 aSer; attribute vec2 aAc;
 uniform float uHead; uniform float uMax;
-varying vec2 vUv; varying float vFade;
+varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc;
 void main(){
-  vUv = aUv; vFade = aSer.y * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));
+  vUv = aUv; vKind = aSer.z; vAc = aAc;
+  vFade = aSer.y * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }`;
+// المزج «ضعف الضرب»: الناتج = 2 × لون الأثر × لون الأرض، فالقيمة 0.5 لا تغيّر شيئاً، وأقلّ منها تُغمّق وأكثر تُفتّح
+// الأخدود: مقطع عرضي فيه حافتان مرتفعتان من الرمل المزاح وقاع غائر، يُضاء كسطح حقيقي بحسب اتجاه الشمس
 const T_FRAG = `
-uniform sampler2D uNoise;
-varying vec2 vUv; varying float vFade;
+uniform sampler2D uNoise; uniform vec3 uSun;
+varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc;
+float prof(float u, float v) {                                  // الارتفاع عبر الأثر (0 حافة الأثر · 1 الحافة الأخرى)
+  float n = texture2D(uNoise, vec2(u * 0.35, v * 0.5)).g - 0.5;
+  float groove = -0.55 * smoothstep(0.16, 0.36, u) * smoothstep(0.84, 0.64, u);
+  float berm = 0.35 * (exp(-pow((u - 0.1) / 0.09, 2.0)) + exp(-pow((u - 0.9) / 0.09, 2.0)));
+  float tread = 0.1 * smoothstep(0.35, 0.65, 0.5 + 0.5 * sin((v * 6.0 + abs(u - 0.5) * 1.6) * 6.2832)) * smoothstep(0.2, 0.4, u) * smoothstep(0.8, 0.6, u);
+  return groove + berm + tread + n * 0.16;
+}
 void main(){
-  float u = vUv.x, e = smoothstep(0.0, 0.22, u) * smoothstep(1.0, 0.78, u);
-  float tread = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin((vUv.y * 5.5 + abs(u - 0.5) * 1.5) * 6.2832));
-  float d = e * (0.15 + 0.07 * tread + 0.09 * texture2D(uNoise, vec2(u * 0.3, vUv.y * 0.45)).g) * vFade;
-  gl_FragColor = vec4(vec3(1.0 - d), 1.0);
+  float u = vUv.x, v = vUv.y, k;
+  if (vKind > 0.5) {                                            // إسفلت: أثر مطاط أسود
+    float e = smoothstep(0.0, 0.22, u) * smoothstep(1.0, 0.78, u);
+    float tread = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin((v * 5.5 + abs(u - 0.5) * 1.5) * 6.2832));
+    k = 1.0 - e * (0.32 + 0.1 * tread + 0.12 * texture2D(uNoise, vec2(u * 0.3, v * 0.45)).g) * vFade;
+  } else {                                                      // رمل: أخدود مضاء ومظلَّل
+    float du = 0.04, slope = (prof(u + du, v) - prof(u - du, v)) / (2.0 * du) * 0.55;
+    float sa = dot(uSun.xz, vAc), sy = max(uSun.y, 0.25);
+    float lit = clamp(1.0 - slope * sa / sy * 0.9, 0.55, 1.35);  // الجدار المقابل للشمس يفتح، والآخر يظلم
+    float ao = 1.0 - 0.07 * smoothstep(0.25, 0.5, 1.0 - abs(u - 0.5) * 2.0);
+    float edge = smoothstep(0.0, 0.05, u) * smoothstep(1.0, 0.95, u);
+    k = mix(1.0, lit * ao, vFade * edge);
+  }
+  gl_FragColor = vec4(vec3(0.5 * k), 1.0);
 }`;
 
 const U = (a, b) => a + (b - a) * Math.random();
@@ -137,14 +158,14 @@ export class GroundFx {
     scene.add(this.points);
     // آثار الإطارات
     const tg = new THREE.BufferGeometry();
-    this.tPos = new THREE.BufferAttribute(F(MAXT * 12), 3); this.tUv = new THREE.BufferAttribute(F(MAXT * 8), 2); this.tSer = new THREE.BufferAttribute(F(MAXT * 8), 2);
-    for (const a of [this.tPos, this.tUv, this.tSer]) a.setUsage(THREE.DynamicDrawUsage);
+    this.tPos = new THREE.BufferAttribute(F(MAXT * 12), 3); this.tUv = new THREE.BufferAttribute(F(MAXT * 8), 2); this.tSer = new THREE.BufferAttribute(F(MAXT * 12), 3); this.tAc = new THREE.BufferAttribute(F(MAXT * 8), 2);
+    for (const a of [this.tPos, this.tUv, this.tSer, this.tAc]) a.setUsage(THREE.DynamicDrawUsage);
     this.tSer.array.fill(-1e9);                          // (الرقم التسلسلي، القوة) لكل رأس
-    tg.setAttribute('position', this.tPos); tg.setAttribute('aUv', this.tUv); tg.setAttribute('aSer', this.tSer);
+    tg.setAttribute('position', this.tPos); tg.setAttribute('aUv', this.tUv); tg.setAttribute('aSer', this.tSer); tg.setAttribute('aAc', this.tAc);
     const idx = new Uint16Array(MAXT * 6); for (let i = 0; i < MAXT; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     tg.setIndex(new THREE.BufferAttribute(idx, 1));
-    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uNoise: { value: this.noise } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 });
+    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uNoise: { value: this.noise }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 });
     this.tracks = new THREE.Mesh(tg, this.tMat); this.tracks.frustumCulled = false; this.tracks.renderOrder = 3; this.tracks.name = 'tyre-tracks';
     scene.add(this.tracks);
     this.head = 0; this.last = []; this.acc = []; this._cols = {}; this.wind = [0.35, 0.12]; this._cx = 0; this._cz = 0;
@@ -159,6 +180,7 @@ export class GroundFx {
     if (env && env.amb) c.add(t.copy(env.amb.color).multiplyScalar(env.amb.intensity));
     if (!env) c.setRGB(3, 3, 3);
     if (env && env.sunDir) this.sunDir.copy(env.sunDir).normalize();
+    this.tMat.uniforms.uSun.value.copy(this.sunDir);
     this.pMat.uniforms.uLight.value.set(c.r, c.g, c.b).multiplyScalar(this.lightScale);
   }
 
@@ -232,11 +254,13 @@ export class GroundFx {
   /**
    * أثر إطار على الأرض. on=false يقطع الأثر (العجلة غادرت الرمل أو طارت).
    * (fxh,fzh): اتجاه العجلة (وحدة) ليتّسع الأثر حين تنزلق جانبياً
+   * kind: 0 أخدود في الرمل (السير والتفحيط) · 1 أثر مطاط أسود (تفحيط على الإسفلت) · power: قوة الأثر الأسود 0..1
    */
-  track(slot, on, x, y, z, fxh, fzh) {
-    const L = this.last[slot];
+  track(slot, on, x, y, z, fxh, fzh, kind = 0, power = 1) {
+    let L = this.last[slot];
     if (!on) { this.last[slot] = null; return; }
-    if (!L) { this.last[slot] = { x, z, l: null, r: null, v: 0 }; return; }
+    if (L && L.kind !== kind) L = null;                     // تغيّر السطح: يبدأ أثر جديد
+    if (!L) { this.last[slot] = { x, z, l: null, r: null, v: 0, kind }; return; }
     const dx = x - L.x, dz = z - L.z, d = Math.hypot(dx, dz);
     if (d < (L.step || 0.3)) return;
     if (d > 6) { this.last[slot] = { x, z, l: null, r: null, v: 0 }; return; }
@@ -246,8 +270,8 @@ export class GroundFx {
     const l0 = L.l || [L.x + px, yy, L.z + pz], r0 = L.r || [L.x - px, yy, L.z - pz];
     const i = this.head % MAXT, P = this.tPos.array, T = this.tUv.array, S = this.tSer.array, v0 = L.v, v1 = L.v + d;
     P.set(l0, i * 12); P.set(r0, i * 12 + 3); P.set(l1, i * 12 + 6); P.set(r1, i * 12 + 9);
-    const k = Math.min(1, Math.max(0.5, 0.25 / w));
-    T.set([0, v0, 1, v0, 0, v1, 1, v1], i * 8); S.set([this.head, k, this.head, k, this.head, k, this.head, k], i * 8);
+    const k = (kind ? Math.min(1, Math.max(0.15, power)) : 1) * Math.min(1, Math.max(0.5, 0.25 / w)), ax = -2 * px / w, az = -2 * pz / w;   // اتجاه العرض: من اليسار إلى اليمين
+    T.set([0, v0, 1, v0, 0, v1, 1, v1], i * 8); S.set([this.head, k, kind, this.head, k, kind, this.head, k, kind, this.head, k, kind], i * 12); this.tAc.array.set([ax, az, ax, az, ax, az, ax, az], i * 8);
     this.head++; this._tDirty = true;
     L.x = x; L.z = z; L.l = l1; L.r = r1; L.v = v1; L.step = Math.min(1.3, Math.max(0.3, d * 0.9));   // القطع تطول مع السرعة فلا تُستهلك سريعاً
   }
@@ -306,7 +330,7 @@ export class GroundFx {
       a.needsUpdate = true;
     }
     this.points.geometry.instanceCount = this.n; this.points.visible = this.n > 0;
-    if (this._tDirty) { this._tDirty = false; this.tPos.needsUpdate = true; this.tUv.needsUpdate = true; this.tSer.needsUpdate = true; }
+    if (this._tDirty) { this._tDirty = false; this.tPos.needsUpdate = true; this.tUv.needsUpdate = true; this.tSer.needsUpdate = true; this.tAc.needsUpdate = true; }
     this.tMat.uniforms.uHead.value = this.head; this.tracks.visible = this.head > 0;
   }
   _move(from, to) {
