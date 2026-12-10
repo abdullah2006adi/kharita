@@ -100,14 +100,17 @@ function objectHandles(e) {
     },
     tip: () => { const f = fr(); return f ? r2(f.w) + ' × ' + r2(f.h) + ' × ' + r2(f.d) + ' م' : ''; } });
   let y0 = 0, v0 = null;
-  H('lift', () => { const f = fr(); return [f.ox, f.y + f.h, f.oz]; }, { icon: 'arrow-fat-up', off: [0, -34], title: 'رفع عن الأرض',
+  H('lift', () => { const f = fr(); return [f.ox, f.y + f.h, f.oz]; }, { icon: 'arrow-fat-up', off: [0, -34], title: 'اسحب للأعلى لرفعه عن الأرض، أو للأسفل لغرسه فيها',
     start(ev) { const v = ed.world.viewOf(e); y0 = v.obj.position.y; v0 = verticalHit(ev.ray, e.pos[0], e.pos[e.pos.length - 1]); },
     drag(ev) {
       const x = e.pos[0], z = e.pos[e.pos.length - 1], v = verticalHit(ev.ray, x, z); if (v === null || v0 === null) return;
-      const y = Math.max(0, snap(y0 + v - v0, 0.5)), gy = ed.world.groundY(x, z);
-      setY(e, Math.abs(y - gy) < 0.26 ? null : r2(y)); touch();
+      const gy = ed.world.groundY(x, z), raw = y0 + v - v0, f = fr();
+      // للأعلى: يرتفع الجسم · للأسفل (سحب واضح): يُغرس في الأرض بخطوات 5 سم، لجذور شجرة أو قاعدة مجسّم
+      let y = Math.max(gy, snap(raw, 0.5));
+      if (raw < gy - 0.15) y = Math.max(gy - (f ? f.h * 0.9 : 5), gy - Math.round((gy - 0.15 - raw) * 20) / 20);
+      setY(e, (y >= gy && y - gy < 0.26) || Math.abs(y - gy) < 0.02 ? null : r2(y)); touch();
     },
-    tip: () => (e.pos.length === 3 ? 'مرفوع ' + r2(e.pos[1]) + ' م' : 'على السطح') });
+    tip: () => { if (e.pos.length !== 3) return 'على السطح'; const gy = ed.world.groundY(e.pos[0], e.pos[2]); return e.pos[1] < gy - 0.001 ? 'مغروس ' + r2(gy - e.pos[1]) + ' م' : 'مرفوع ' + r2(e.pos[1]) + ' م'; } });
 }
 function markerHandles(e) {
   const T = MARKERS[e.type] || { dir: true }; if (T.dir === false) return;

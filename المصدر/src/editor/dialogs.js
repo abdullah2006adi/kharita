@@ -108,8 +108,8 @@ export async function importFiles(files, at) {
   }
   if (placed) {
     commit(); setTool('select'); const lastM = res.models[res.models.length - 1];
-    if (!at) { const os = ed.map.objects.slice(-placed), L = Math.max(4, ...res.models.map((m) => m.longest || 4)) * 3.2; const xs = os.map((o) => o.pos[0]), zs = os.map((o) => o.pos[o.pos.length - 1]); rig.frame({ x0: Math.min(...xs) - L, x1: Math.max(...xs) + L, z0: Math.min(...zs) - L, z1: Math.max(...zs) + L }); } select(ed.map.objects[ed.map.objects.length - 1], 'objects');
-    toast(placed === 1 ? `أُضيف «${lastM.name}» إلى العالم وإلى «مجسّماتي» · طوله ${lastM.longest} م: اسحب الدائرة الزرقاء لتكبيره أو تصغيره` : `أُضيفت ${placed} مجسّمات إلى العالم وإلى «مجسّماتي»`);
+    if (!at) { const os = ed.map.objects.slice(-placed), L = Math.max(4, ...res.models.map((m) => m.real || m.longest || 4)) * 3.2; const xs = os.map((o) => o.pos[0]), zs = os.map((o) => o.pos[o.pos.length - 1]); rig.frame({ x0: Math.min(...xs) - L, x1: Math.max(...xs) + L, z0: Math.min(...zs) - L, z1: Math.max(...zs) + L }); } select(ed.map.objects[ed.map.objects.length - 1], 'objects');
+    toast(placed === 1 ? `أُضيف «${lastM.name}» إلى العالم وإلى «مجسّماتي» · طوله ${lastM.real || lastM.longest} م: اسحب الدائرة الزرقاء لتكبيره أو تصغيره` : `أُضيفت ${placed} مجسّمات إلى العالم وإلى «مجسّماتي»`);
   }
   for (const text of res.maps) {
     try {

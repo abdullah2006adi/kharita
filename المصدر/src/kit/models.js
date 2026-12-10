@@ -23,6 +23,45 @@ export function readGlbJson(buffer) {
   } catch (e) { return null; }
 }
 
+const _p = new THREE.Vector3();
+/**
+ * الصندوق الدقيق لما يُرى فعلاً من المجسّم، محسوباً من رؤوسه رأساً رأساً في وضعه النهائي.
+ * (الصندوق التقريبي Box3.setFromObject ينتفخ حين تكون في المجسّم أجزاء مدوَّرة، فيبدو المجسّم معلّقاً في الهواء.)
+ * لا تدخل فيه الأجزاء المخفية، ولا الألواح الشفافة المسطّحة (ظل زائف أو لوح مساعد تحت المجسّم).
+ */
+function visibleBox(scene) {
+  const parts = [];
+  scene.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const pos = o.geometry.getAttribute('position'); if (!pos || !pos.count) return;
+    for (let a = o; a; a = a.parent) { if (a.visible === false) return; if (a === scene) break; }
+    const mats = (Array.isArray(o.material) ? o.material : [o.material]).filter(Boolean);
+    if (mats.length && mats.every((m) => m.visible === false || (m.transparent && m.opacity <= 0.02))) return;
+    const b = new THREE.Box3();
+    if (o.isInstancedMesh) { if (o.boundingBox === null) o.computeBoundingBox(); b.copy(o.boundingBox).applyMatrix4(o.matrixWorld); }
+    else {
+      const n = pos.count, posed = o.isSkinnedMesh || !!(o.morphTargetInfluences && o.morphTargetInfluences.some((w) => w));
+      // الرؤوس التي لا يستعملها أي مثلث لا تُرى، فلا تُحسب
+      let used = null; const idx = o.geometry.index;
+      if (idx && idx.count <= n * 12) { used = new Uint8Array(n); const ia = idx.array; for (let j = 0; j < ia.length; j++) used[ia[j]] = 1; }
+      const step = posed && n > 240000 ? Math.ceil(n / 120000) : 1;
+      for (let i = 0; i < n; i += step) {
+        if (used && !used[i]) continue;
+        if (posed) o.getVertexPosition(i, _p); else _p.fromBufferAttribute(pos, i);
+        b.expandByPoint(_p.applyMatrix4(o.matrixWorld));
+      }
+    }
+    if (b.isEmpty() || !isFinite(b.min.y) || !isFinite(b.max.y)) return;
+    parts.push({ b, clear: mats.length > 0 && mats.every((m) => m.transparent && !(m.alphaTest > 0)) });
+  });
+  if (!parts.length) return null;
+  const all = new THREE.Box3(); for (const q of parts) all.union(q.b);
+  const H = all.max.y - all.min.y;
+  const solid = parts.filter((q) => !(q.clear && q.b.max.y - q.b.min.y <= H * 0.02));
+  const box = new THREE.Box3(); for (const q of (solid.length ? solid : parts)) box.union(q.b);
+  return box;
+}
+
 /**
  * يحمّل مجسّماً من بيانات GLB ويسجّله بالاسم.
  * meta.longest: طول أطول ضلع بالمتر عند المقياس 1 (إن غاب يُختار حجم معقول)
@@ -37,14 +76,19 @@ export function parseModel(name, buffer, meta = {}) {
       try {
         const scene = gltf.scene || gltf.scenes[0];
         scene.updateMatrixWorld(true);
+        // المقياس يُحسب من الصندوق التقريبي كما كان دائماً، حتى لا يتغيّر حجم أي مجسّم موضوع في خريطة سابقة
         const box = new THREE.Box3().setFromObject(scene);
         if (box.isEmpty()) throw new Error('المجسّم فارغ');
-        const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
         const natural = Math.max(size.x, size.y, size.z) || 1;
+        // أما القاعدة والمركز والإطار فمن الصندوق الدقيق لما يُرى، فيقف المجسّم على الأرض تماماً
+        let vis = null; try { vis = visibleBox(scene); } catch (e) { vis = null; }
+        if (!vis || vis.isEmpty()) vis = box;
+        const vs = vis.getSize(new THREE.Vector3()), c = vis.getCenter(new THREE.Vector3());
         const longest = meta.longest > 0 ? meta.longest : (natural >= 0.4 && natural <= 40 ? Math.round(natural * 100) / 100 : 4);
         const k = longest / natural;
         const holder = new THREE.Group(); holder.add(scene);
-        holder.scale.setScalar(k); holder.position.set(-c.x * k, -box.min.y * k, -c.z * k);
+        holder.scale.setScalar(k); holder.position.set(-c.x * k, -vis.min.y * k, -c.z * k);
         const template = new THREE.Group(); template.add(holder);
         let tris = 0, skinned = false;
         scene.traverse((o) => {
@@ -55,8 +99,9 @@ export function parseModel(name, buffer, meta = {}) {
             if (o.isSkinnedMesh) { skinned = true; o.frustumCulled = false; }
           }
         });
-        const nb = new THREE.Box3(new THREE.Vector3(-size.x * k / 2, 0, -size.z * k / 2), new THREE.Vector3(size.x * k / 2, size.y * k, size.z * k / 2));
-        const entry = { name, file: meta.file || name + '.glb', bytes: buffer, size: buffer.byteLength, longest, template, box: nb, tris: Math.round(tris), skinned };
+        const nb = new THREE.Box3(new THREE.Vector3(-vs.x * k / 2, 0, -vs.z * k / 2), new THREE.Vector3(vs.x * k / 2, vs.y * k, vs.z * k / 2));
+        const real = Math.round(Math.max(vs.x, vs.y, vs.z) * k * 100) / 100;          // الطول الظاهر فعلاً بالمتر عند المقياس 1
+        const entry = { name, file: meta.file || name + '.glb', bytes: buffer, size: buffer.byteLength, longest, real, template, box: nb, tris: Math.round(tris), skinned };
         MODELS.set(name, entry); resolve(entry);
       } catch (e) { reject(e); }
     }, (err) => reject(new Error('تعذّر قراءة المجسّم: ' + (err && err.message ? err.message : err))));
