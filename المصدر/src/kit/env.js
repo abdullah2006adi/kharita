@@ -60,15 +60,15 @@ export class Env {
     const G = GROUNDS[world.ground] || GROUNDS.grass, t = G.tile;
     let mb = new MeshBuilder();
     mb.quad([-hx, 0, hz], [hx, 0, hz], [hx, 0, -hz], [-hx, 0, -hz], null, [[-hx / t, hz / t], [hx / t, hz / t], [hx / t, -hz / t], [-hx / t, -hz / t]]);
-    const ground = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, world.groundColor || G.color));
+    const ground = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, world.groundColor || G.color, 0, G.bright ? { bright: G.bright } : undefined));
     ground.receiveShadow = true; ground.userData.ground = true; ground.name = 'ground'; g.add(ground); this.ground = ground;
     // ما خلف الحدود
-    const outName = GROUNDS[world.outside] ? world.outside : (world.ground === 'water' ? 'water' : world.ground === 'sand' ? 'sand' : 'grass');
-    const O = GROUNDS[outName], ot = O.tile * 3, B = 4500;
+    const outName = GROUNDS[world.outside] ? world.outside : (GROUNDS[world.ground] ? world.ground : 'grass');
+    const O = GROUNDS[outName], ot = outName === world.ground ? t : O.tile * 3, B = 4500;   // الأرض نفسها: لا يظهر مربّع في الوسط
     mb = new MeshBuilder();
     mb.quad([-B, 0, B], [B, 0, B], [B, 0, -B], [-B, 0, -B], null, [[-B / ot, B / ot], [B / ot, B / ot], [B / ot, -B / ot], [-B / ot, -B / ot]]);
     const outHex = outName === world.ground && world.groundColor ? world.groundColor : O.color;
-    const out = new THREE.Mesh(mb.geometry(), surfaceMat(O.tex, outHex)); out.position.y = -0.06; out.receiveShadow = false; out.userData.ground = true; out.name = 'outside'; g.add(out);
+    const out = new THREE.Mesh(mb.geometry(), surfaceMat(O.tex, outHex, 0, O.bright ? { bright: O.bright } : undefined)); out.position.y = -0.06; out.receiveShadow = false; out.userData.ground = true; out.name = 'outside'; g.add(out);
     // السور
     this.colliders = [];
     if (world.border === 'wall') {

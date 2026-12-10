@@ -20,6 +20,7 @@ export const GROUNDS = {
   asphalt_pale: { name: 'أسفلت باهت', color: '#ffffff', dot: '#68635d', tex: 'asphalt_pale', tile: 4, photo: true },
   grass: { name: 'عشب', color: '#ffffff', dot: '#395c21', tex: 'grass', tile: 2.5, photo: true },
   grass_field: { name: 'عشب ملعب', color: '#ffffff', dot: '#4b652f', tex: 'grass_field', tile: 3, photo: true },
+  white: { name: 'أبيض', color: '#ffffff', tex: null, tile: 10, bright: 1.45 },
   sand: { name: 'رمل', color: '#e2c48d', tex: 'sand', tile: 10 },
   dirt: { name: 'تراب', color: '#9b7a52', tex: 'dirt', tile: 8 },
   concrete: { name: 'خرسانة', color: '#b9b9b3', tex: 'concrete', tile: 8 },
@@ -77,7 +78,7 @@ export const MARKERS = {
 };
 
 export const DEFAULTS = {
-  world: { size: [400, 400], ground: 'grass', border: 'none', sky: 'day', light: 1 },
+  world: { size: [400, 400], ground: 'white', border: 'none', sky: 'day', light: 1 },
   building: { shape: 'box', size: [12, 9, 12], rot: 0, color: '#d8c7a6', style: 'windows', roof: 'flat' },
   wall: { height: 3, thick: 0.4, color: '#c9c3b6', style: 'plain', y: 0 },
   area: { type: 'grass', shape: 'rect', size: [20, 20], rot: 0 },

@@ -156,7 +156,7 @@ export function initUI() {
   top.append(
     el('div', { class: 'brand' }, el('span', { class: 'logo', html: icon('cube') }), name, el('span', { id: 'saved', class: 'saved' })),
     el('div', { class: 'tgroup' }, tbtn('undo', 'arrow-u-up-right', 'تراجع (Ctrl+Z)', () => undo()), tbtn('redo', 'arrow-u-up-left', 'إعادة (Ctrl+Y)', () => redo()),
-      el('button', { class: 'tbtn wide', id: 'snap', title: 'الالتصاق بالشبكة والزوايا (G)', onclick: () => { ed.opts.snap = !ed.opts.snap; if (ed.grid) ed.grid.visible = ed.opts.snap; ed.invalidate(); refreshTop(); toast(ed.opts.snap ? 'الشبكة تعمل: كل مربّع 10 أمتار، والعناصر تلتصق بها' : 'الشبكة متوقفة: حركة حرّة'); } }, el('span', { html: icon('magnet') }), el('b', { text: 'شبكة' }))),
+      el('button', { class: 'tbtn wide', id: 'snap', title: 'الالتصاق بالشبكة والزوايا (G)', onclick: () => { ed.opts.snap = !ed.opts.snap; ed.invalidate(); refreshTop(); toast(ed.opts.snap ? 'الالتصاق يعمل: العناصر تلتصق بالأمتار والزوايا' : 'الشبكة متوقفة: حركة حرّة'); } }, el('span', { html: icon('magnet') }), el('b', { text: 'شبكة' }))),
     el('span', { class: 'grow' }),
     el('button', { class: 'playbtn', id: 'playbtn', title: 'جرّب الخريطة', onclick: playMenu }, el('span', { html: icon('play') }), el('b', { text: 'جرّب الخريطة' })),
     el('div', { class: 'tgroup' },

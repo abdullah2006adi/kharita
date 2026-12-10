@@ -118,7 +118,7 @@ export function buildArea(a, index = 0) {
   } else {
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
   }
-  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, a.color || G.color, 1));
+  const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, a.color || G.color, 1, G.bright && !a.color ? { bright: G.bright } : undefined));
   mesh.receiveShadow = true;
   mesh.position.set(a.pos[0], 0.012 + Math.min(index, 20) * 0.0012, a.pos[1]);
   mesh.rotation.y = (a.rot || 0) * DEG;

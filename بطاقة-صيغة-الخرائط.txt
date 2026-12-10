@@ -19,7 +19,7 @@
 }
 
 world — الأرض والجو
-- size: [عرض على x، طول على z] · ground: asphalt | asphalt_gray | asphalt_light | asphalt_dark | asphalt_old | asphalt_coarse | asphalt_dusty | asphalt_brown | asphalt_cracked | asphalt_pale | grass | grass_field | sand | dirt | concrete | water · groundColor: لون اختياري · outside: نوع ما خلف الحدود
+- size: [عرض على x، طول على z] · ground: asphalt | asphalt_gray | asphalt_light | asphalt_dark | asphalt_old | asphalt_coarse | asphalt_dusty | asphalt_brown | asphalt_cracked | asphalt_pale | grass | grass_field | white | sand | dirt | concrete | water · groundColor: لون اختياري · outside: نوع ما خلف الحدود
 - border: wall | fence | none · sky: day | sunset | night | cloudy · skyColor: لون اختياري · light: من 0.4 إلى 1.6
 
 roads — طريق منحنٍ ناعم يمرّ بالنقاط كلها

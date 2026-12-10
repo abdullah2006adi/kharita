@@ -112,7 +112,7 @@ export function buildGrid() {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
     g.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: op, depthWrite: false })));
   }
-  g.position.y = 0.026; g.visible = ed.opts.snap; ed.helpers.add(g); ed.invalidate();
+  g.position.y = 0.026; g.visible = false;   // لا خطوط مرسومة: المساحة مفتوحة، والالتصاق يعمل دونها ed.helpers.add(g); ed.invalidate();
 }
 
 /** شعاع من موضع المؤشّر على الشاشة */
