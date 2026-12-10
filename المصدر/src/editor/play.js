@@ -47,7 +47,7 @@ export function startPlay(mode) {
     else if (m.type === 'car' || m.type === 'enemy') { const o = addX(buildPrefab(m.type === 'car' ? 'car' : '_person', { color: m.type === 'car' ? '#2f6fd0' : '#ef4444' })); o.position.set(x, y, z); o.rotation.y = (m.dir || 0) * DEG; }
   }
   P.car = addX(buildPrefab('car', { color: '#ff6a13' })); P.car.rotation.order = 'YXZ'; P.car.visible = mode === 'drive';
-  P.fx = new GroundFx(ed.scene, { quality: () => [1, 0.85, 0.65, 0.5][ed.quality | 0] || 0.5, heightAt: nearGround }); P.fx.setLight(ed.world.env); P.sp = [];   // تطاير الرمل وآثار الإطارات
+  P.fx = new GroundFx(ed.scene, { quality: () => [1, 0.85, 0.65, 0.5][ed.quality | 0] || 0.5, heightAt: nearGround }); P.fx.setLight(ed.world.env); P.sp = []; P.fm = [];   // تطاير الرمل وآثار الإطارات
   spawn(); buildHud();
   ed.camera.near = 0.15; ed.camera.updateProjectionMatrix();
   if (mode === 'walk' && !ed.touch) lock();
@@ -137,7 +137,11 @@ function sandFx(dt, wasGround, vyIn) {
     const pw = i < 2 ? rear : front, ox = wx > 0 ? l0 : -l0, oz = wx > 0 ? l1 : -l1;
     if (key === 'water' && S.ground) {                    // الماء يطشّ من حول العجلة بقدر السرعة والعمق
       const wdw = ed.world.waterAt(x, z, S.y), pw2 = (clamp((kmh - 3) / 35, 0, 1.7) * (i < 2 ? 1 : 0.8) + drift * 0.6) * (0.35 + 0.65 * Math.min(1, wdw / 0.5));
-      if (wdw > 0.02) fx.splash(i, x, wy, z, bx, bz, pw2, S.vx, S.vz, dt, ox, oz);
+      if (wdw > 0.02) {
+        fx.splash(i, x, wy, z, bx, bz, pw2, S.vx, S.vz, dt, ox, oz);
+        P.fm[i] = (P.fm[i] || 0) + dt * (kmh > 3 ? 2 + kmh * 0.09 : 0);       // زبد أبيض يتخلّف وراء العجلة على سطح الماء
+        while (P.fm[i] >= 1) { P.fm[i]--; const r = Math.random(); fx.foam(x + bx * r * 1.5 + ox * (Math.random() - 0.3), wy, z + bz * r * 1.5 + oz * (Math.random() - 0.3), 0.6 + Math.random() * (0.5 + kmh * 0.012), 0.5 + Math.random() * 0.35); }
+      }
       continue;
     }
     if (on && pw > 0.02) {
@@ -214,7 +218,10 @@ function drive(dt) {
   // في الماء تغوص السيارة بقدر عمقه، ويطشّ الماء عند اقتحامه
   S.sink = (S.sink || 0) + (Math.min(wd * 0.35, 0.42) - (S.sink || 0)) * Math.min(1, dt * 3);
   const v0 = Math.hypot(S.vx, S.vz);
-  if (P.fx && wd > 0.12 && !P.wIn && (v0 > 4 || (!wasGround && vyIn < -3))) P.fx.splashBurst(S.x + fx * 1.2, S.y, S.z + fz * 1.2, clamp(Math.max(v0 / 14, -vyIn / 8), 0.4, 2), S.vx, S.vz);
+  if (P.fx && wd > 0.12 && !P.wIn && (v0 > 4 || (!wasGround && vyIn < -3))) {
+    P.fx.splashBurst(S.x + fx * 1.2, S.y, S.z + fz * 1.2, clamp(Math.max(v0 / 14, -vyIn / 8), 0.4, 2), S.vx, S.vz);
+    for (let k = 0; k < 12; k++) { const a = Math.random() * 6.283, r = 1 + Math.random() * 3.5; P.fx.foam(S.x + Math.cos(a) * r, S.y, S.z + Math.sin(a) * r, 1.1 + Math.random() * 1.8, 0.85); }
+  }
   if (wd > 0.12) P.wIn = true; else if (wd < 0.05) P.wIn = false;
   const c = P.car; c.position.set(S.x, S.y - S.sink, S.z); c.rotation.set(S.pitch, S.h, S.roll + clamp(-vl * 0.012, -0.08, 0.08));
   sandFx(dt, wasGround, vyIn);
@@ -256,8 +263,8 @@ function walk(dt) {
   if (W.y < -30) spawn();
   W.sink = (W.sink || 0) + (Math.min(wd * 0.75, 0.85) - (W.sink || 0)) * Math.min(1, dt * 4);      // يخوض في الماء: تنخفض العين بقدر العمق
   const ws = Math.hypot(W.vx, W.vz);
-  if (P.fx && wd > 0.03 && W.ground && ws > 0.6) P.fx.splash(6, W.x + fx * 0.35, W.y, W.z + fz * 0.35, W.vx / ws, W.vz / ws, clamp(ws / 6, 0, 1) * 0.55 * (0.4 + 0.6 * Math.min(1, wd / 0.5)), W.vx, W.vz, dt);
-  if (P.fx && !wg && W.ground && ed.world.waterAt(W.x, W.z, W.y) > 0.1) P.fx.splashBurst(W.x, W.y, W.z, 0.7, W.vx, W.vz);
+  if (P.fx && wd > 0.03 && W.ground && ws > 0.6) P.fx.splash(6, W.x + fx * 0.35, W.y, W.z + fz * 0.35, W.vx / ws, W.vz / ws, clamp(ws / 6, 0, 1) * 0.55 * (0.4 + 0.6 * Math.min(1, wd / 0.5)), W.vx, W.vz, dt, 0, 0, true);
+  if (P.fx && !wg && W.ground && ed.world.waterAt(W.x, W.z, W.y) > 0.1) P.fx.splashBurst(W.x, W.y, W.z, 0.45, W.vx, W.vz);
   W.eye += (W.y + 1.62 - W.sink - W.eye) * Math.min(1, dt * 16);
   const cam = ed.camera; cam.rotation.order = 'YXZ'; cam.position.set(W.x, W.eye, W.z); cam.rotation.set(W.pitch, W.yaw + Math.PI, 0);
   if (Math.abs(cam.fov - 74) > 0.01) { cam.fov = 74; cam.updateProjectionMatrix(); }

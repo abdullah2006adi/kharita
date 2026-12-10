@@ -5,15 +5,16 @@
 // يستعمله المحرّر في «جرّب الخريطة»، واللعبتان حين تُربطان بالخرائط.
 import * as THREE from 'three';
 import { GROUNDS } from './format.js';
-import { invTone, DECAL_UNITS } from './materials.js';
-import { FX_DUST } from './fx.gen.js';
+import { invTone, DECAL_UNITS, INV_GLSL } from './materials.js';
+import { FX_DUST, FX_SPLASH, FX_SPLASH_AR } from './fx.gen.js';
 
 const MAXP = 3600;                                       // أقصى عدد للجسيمات الحيّة
 const COVER = 22;                                        // ميزانية مساحة نفثات السحابة على الشاشة (بعدد مرات تغطية الشاشة)
 const DUST_CAP = 240;                                    // أقصى عدد لنفثات السحابة الحيّة (هي الأكبر مساحةً على الشاشة)
 const MAXT = 3600;                                       // أقصى عدد لقطع آثار الإطارات
 const CS = THREE.ShaderChunk.colorspace_fragment ? 'colorspace_fragment' : 'encodings_fragment';
-const WATER_C = [0.56, 0.62, 0.66];                     // لون رذاذ الماء (يُضاء كما تُضاء الأرض فيظهر أبيض مزرقّاً)
+const WATER_C = [0.56, 0.62, 0.66];                     // لون قطرات الماء (تُضاء كما تُضاء الأرض فتظهر بيضاء مزرقّة)
+const WHITE = [1, 1, 1];
 
 // الأنواع: 0 حبيبات تُقذف وتسقط · 1 رذاذ تراب كثيف منخفض خلف العجلة · 2 سحابة غبار تتمدد وتتقلّب ثم تتلاشى
 // الرذاذ والسحابة «فيلم» نفثة حجمية مخبوزة (الأطلس uAtlas: 8×8 خانات = تسلسلان × 32 إطاراً، انظر assets/fx):
@@ -29,7 +30,11 @@ void main(){
   vec4 mv = viewMatrix * vec4(iPos, 1.0);
   float size = iMisc.x, dist = max(-mv.z, 0.05);
   vec2 off; vAt = vec3(floor(iSeed * 2.0), fract(iSeed * 7.31) < 0.5 ? 1.0 : -1.0, fract(iSeed * 13.7));
-  if (iMisc.z < 1.5) {                                   // الحبيبات والرذاذ تستطيل مع سرعتها أمام الكاميرا كما تلتقطها العين
+  if (iMisc.z > 2.5) {                                   // رذاذ ماء مصوَّر: صورة قائمة قاعدتها على سطح الماء، عرضها بنسبة أبعاد مقطعها (iMisc.y)
+    vAt.x = floor(iSeed * 8.0);
+    off = vec2(position.x * iMisc.y, position.y + 1.0) * size;
+    vCol.a *= smoothstep(0.9, 2.4, dist / size);
+  } else if (iMisc.z < 1.5) {                            // الحبيبات والرذاذ تستطيل مع سرعتها أمام الكاميرا كما تلتقطها العين
     if (iMisc.z < 0.5) {                                 // الحبيبة البعيدة لا تصغر عن بكسل (حتى لا تومض) بل تبهت
       float k = max(1.0, 1.15 * dist / (size * uPx)); size *= k; vCol.a /= k;
     }
@@ -52,10 +57,20 @@ void main(){
 }`;
 const P_FRAG = `
 uniform vec3 uLight; uniform vec3 uSunL; uniform vec3 uAmbL; uniform vec3 uSunV; uniform sampler2D uNoise; uniform sampler2D uAtlas; uniform float uAtlasOn; uniform float uSee;
+uniform sampler2D uSpray; uniform float uSprayOn; uniform float uExpo; uniform float uDay;
+${INV_GLSL}
+vec3 kLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 varying vec2 vUv; varying vec4 vCol; varying vec4 vK; varying float vH; varying vec3 vWin; varying vec3 vAt;
 void main(){
   float a; vec3 col;
   if (vK.x < 0.5) { float r = length(vUv); if (r >= 1.0) discard; a = smoothstep(1.0, 0.45, r); col = vCol.rgb * uLight; }
+  else if (vK.x > 2.5) {                                        // رذاذ الماء من الصورتين بلونه الحقيقي (معكوس منحنى الألوان) مضروباً في ضوء المشهد نسبةً إلى النهار
+    vec2 q = vUv * 0.5 + 0.5; q.x = vAt.y > 0.0 ? q.x : 1.0 - q.x; q.y = 1.0 - q.y; q = clamp(q, 0.004, 0.996);
+    vec4 m = texture2D(uSpray, (vec2(mod(vAt.x, 4.0), floor(vAt.x / 4.0)) + q) * vec2(0.25, 0.5));
+    float thr = smoothstep(0.4, 1.0, vK.w) * 0.7;               // في آخر عمره يتفكك: يذهب الرذاذ الرقيق أولاً وتبقى القطرات الكثيفة ثم تتلاشى
+    a = smoothstep(thr, thr + 0.22, m.a) * m.a * uSprayOn;
+    col = kInvTone(kLin(min(m.rgb, vec3(0.97)))) * 0.6 / uExpo * uDay;
+  }
   else {
     vec2 q = vUv * 0.5 + 0.5; q.x = vAt.y > 0.0 ? q.x : 1.0 - q.x; q.y = 1.0 - q.y; q = clamp(q, 0.006, 0.994);
     // الرذاذ يعرض أول الفيلم (النفثة كثيفة)، والسحابة تعرضه كله حتى تتبدد
@@ -80,11 +95,11 @@ void main(){
 // aAc = اتجاه العرض (من اليسار إلى اليمين) في الأرض · aCol = لون الرمل الذي حُفر فيه الأخدود
 const T_VERT = `
 attribute vec2 aUv; attribute vec3 aSer; attribute vec2 aAc; attribute vec3 aCol;
-uniform float uHead; uniform float uMax;
+uniform float uHead; uniform float uMax; uniform float uTime;
 varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll;
 void main(){
   vUv = aUv; vKind = aSer.z; vAc = aAc; vCol = aCol; vRoll = aSer.y;      // في الأخدود: aSer.y = مقدار الدحرجة (1 سير · 0 انزلاق جانبي)
-  vFade = (aSer.z > 0.5 && aSer.z < 1.5 ? aSer.y : 1.0) * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));
+  vFade = (aSer.z > 2.5 ? 1.0 - smoothstep(1.5, 7.0, uTime - aSer.y) : aSer.z > 0.5 && aSer.z < 1.5 ? aSer.y : 1.0) * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));   // الزبد يتلاشى بالوقت
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }`;
 // الأخدود في الرمل كما في صور الصحراء: مجرى غائر بعرض الإطار، رمله مرصوص أملس أغمق قليلاً (تختفي تموّجات الأرض داخله) وفيه طبعة نقشة الإطار،
@@ -102,7 +117,13 @@ float hgt(float u, float v) {                                   // الارتف�
 }
 void main(){
   float u = vUv.x, v = vUv.y, a; vec3 col = vec3(0.0);
-  if (vKind > 1.5) {                                            // بقعة تراب نثرته العجلات على الإسفلت المجاور: حبيبات متفرقة غير منتظمة بلون التراب
+  if (vKind > 2.5) {                                            // زبد أبيض على سطح الماء: شبكة رغوة متخرّقة، تتفكك ثقوبها وتتسع حتى تتلاشى
+    vec2 q = vUv * 2.0 - 1.0; float r = length(q), age = clamp(1.0 - vFade, 0.0, 1.0);
+    float n = texture2D(uNoise, vUv * 0.45 + vec2(vRoll * 0.37, vRoll * 0.71)).g, n2 = texture2D(uNoise, vUv * 1.9 + vRoll * 1.3).r, n3 = texture2D(uNoise, vUv * 4.7 - vRoll).g;
+    float lace = smoothstep(0.36 + 0.22 * age, 0.6 + 0.2 * age, n * 0.55 + n2 * 0.3 + n3 * 0.15 + (1.0 - r) * 0.35);
+    a = lace * smoothstep(1.0, 0.5, r) * vAc.x * min(1.0, vFade * 1.6);
+    col = vec3(0.86, 0.9, 0.92) * uLight * (0.85 + 0.25 * n3);
+  } else if (vKind > 1.5) {                                     // بقعة تراب نثرته العجلات على الإسفلت المجاور: حبيبات متفرقة غير منتظمة بلون التراب
     vec2 q = vUv * 2.0 - 1.0; float r = length(q);
     float n = texture2D(uNoise, vUv * 0.5 + vec2(vRoll * 7.0, vRoll * 3.0)).g, n2 = texture2D(uNoise, vUv * 2.3 + vRoll * 11.0).r;
     a = smoothstep(1.0, 0.15, r) * (0.3 + 0.7 * smoothstep(0.3, 0.7, n * 0.6 + n2 * 0.4 + (1.0 - r) * 0.25)) * vAc.x * vFade;   // غشاء غبار رقيق وفوقه حبيبات أكثف
@@ -162,6 +183,18 @@ function dustAtlas(on) {
   return t;
 }
 
+/** أطلس رذاذ الماء المصوَّر (8 مقاطع 4×2): ألوانه sRGB كما في الصورتين، تُحوَّل في المظلّل */
+function sprayAtlas(on) {
+  const t = new THREE.Texture();
+  t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.premultiplyAlpha = false;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  if (typeof Image !== 'undefined') { const img = new Image(); img.onload = () => { t.image = img; t.needsUpdate = true; on(); }; img.src = FX_SPLASH; }
+  return t;
+}
+// مقاطع الأطلس: مراوح وستائر رذاذ قائمة · ماء أبيض منخفض عريض · قطرات متطايرة
+const SPRAY_TALL = [0, 1, 4, 7], SPRAY_LOW = [5, 6, 2], SPRAY_DROPS = [3];
+const pick = (a) => a[(Math.random() * a.length) | 0];
+
 export class GroundFx {
   /**
    * scene: المشهد · opts.lightScale: 1/π للإضاءة الفيزيائية (الافتراضي في three الحديثة) أو 1 للقديمة
@@ -174,6 +207,7 @@ export class GroundFx {
     this.lightScale = opts.lightScale === undefined ? 1 / Math.PI : opts.lightScale;
     this.noise = noiseTexture();
     this.atlas = dustAtlas(() => { if (this.pMat) this.pMat.uniforms.uAtlasOn.value = 1; });
+    this.spray = sprayAtlas(() => { if (this.pMat) this.pMat.uniforms.uSprayOn.value = 1; }); this.clock = 0;
     // بيانات الجسيمات
     this.x = F(MAXP); this.y = F(MAXP); this.z = F(MAXP); this.vx = F(MAXP); this.vy = F(MAXP); this.vz = F(MAXP);
     this.age = F(MAXP); this.life = F(MAXP); this.s0 = F(MAXP); this.s1 = F(MAXP); this.rot = F(MAXP); this.vr = F(MAXP);
@@ -186,7 +220,7 @@ export class GroundFx {
     const ia = (name, size) => { const a = new THREE.InstancedBufferAttribute(F(MAXP * size), size); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
     this.aPos = ia('iPos', 3); this.aCol = ia('iCol', 4); this.aMisc = ia('iMisc', 4); this.aVel = ia('iVel', 4); this.aSeed = ia('iSeed', 1);
     g.instanceCount = 0;
-    this.pMat = new THREE.ShaderMaterial({ uniforms: { uLight: { value: new THREE.Vector3(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uSunL: { value: new THREE.Vector3(1, 1, 1) }, uAmbL: { value: new THREE.Vector3(0.4, 0.4, 0.4) }, uSee: { value: 0.5 }, uCamVel: { value: new THREE.Vector3() }, uFocusV: { value: new THREE.Vector3() }, uShutter: { value: 0.011 }, uPx: { value: 700 }, uNoise: { value: this.noise }, uAtlas: { value: this.atlas }, uAtlasOn: { value: this.atlas.image ? 1 : 0 } }, vertexShader: P_VERT, fragmentShader: P_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    this.pMat = new THREE.ShaderMaterial({ uniforms: { uLight: { value: new THREE.Vector3(1, 1, 1) }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uSunL: { value: new THREE.Vector3(1, 1, 1) }, uAmbL: { value: new THREE.Vector3(0.4, 0.4, 0.4) }, uSee: { value: 0.5 }, uCamVel: { value: new THREE.Vector3() }, uFocusV: { value: new THREE.Vector3() }, uShutter: { value: 0.011 }, uPx: { value: 700 }, uNoise: { value: this.noise }, uAtlas: { value: this.atlas }, uAtlasOn: { value: this.atlas.image ? 1 : 0 }, uSpray: { value: this.spray }, uSprayOn: { value: this.spray.image ? 1 : 0 }, uExpo: { value: 1 }, uDay: { value: 1 } }, vertexShader: P_VERT, fragmentShader: P_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     this.points = new THREE.Mesh(g, this.pMat); this.points.frustumCulled = false; this.points.renderOrder = 6; this.points.name = 'ground-fx';
     scene.add(this.points);
     // آثار الإطارات
@@ -197,7 +231,7 @@ export class GroundFx {
     tg.setAttribute('position', this.tPos); tg.setAttribute('aUv', this.tUv); tg.setAttribute('aSer', this.tSer); tg.setAttribute('aAc', this.tAc); tg.setAttribute('aCol', this.tCol);
     const idx = new Uint16Array(MAXT * 6); for (let i = 0; i < MAXT; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     tg.setIndex(new THREE.BufferAttribute(idx, 1));
-    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uNoise: { value: this.noise }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) }, uLight: { value: new THREE.Vector3(1, 1, 1) } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uTime: { value: 0 }, uNoise: { value: this.noise }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) }, uLight: { value: new THREE.Vector3(1, 1, 1) } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: DECAL_UNITS });
     // الخامة في مصفوفة لتُرسم القطع على مجموعتين: الأقدم ثم الأحدث، فيعلو الأثر الجديد القديم عند التقاطع
     this.tracks = new THREE.Mesh(tg, [this.tMat]); this.tracks.frustumCulled = false; this.tracks.renderOrder = 3; this.tracks.name = 'tyre-tracks';
@@ -220,6 +254,9 @@ export class GroundFx {
     // النفثة الحجمية: وجهها المقابل للشمس يأخذ ضوءها كاملاً (فهو أفتح من الأرض المائلة عنها)، وظلّها يبقى له ضوء السماء
     U.uSunL.value.set(sun.r, sun.g, sun.b).multiplyScalar(k * (0.55 + 0.45 * up)); U.uAmbL.value.set(amb.r, amb.g, amb.b).multiplyScalar(k);
     this.tMat.uniforms.uLight.value.copy(U.uLight.value);
+    // رذاذ الماء المصوَّر بلون الصورة في ضوء النهار، ويخفت مع ضوء المشهد (الغروب والليل)
+    const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, cur = sun.clone().multiplyScalar(up).add(amb);
+    U.uDay.value = env ? Math.min(1.3, Math.max(0.05, lum(cur) / 2.8)) : 1; U.uExpo.value = (env && env.exposure) || 1;
   }
 
   /** هل هذا السطح رخو يتطاير (رمل)؟ */
@@ -279,41 +316,66 @@ export class GroundFx {
     }
   }
 
+  /** صورة رذاذ (من الأطلس) قاعدتها عند (x,y,z): cell رقم المقطع، h0→h1 نصف ارتفاعها من البداية إلى النهاية، تتحرك بالسرعة المعطاة */
+  _spray(cell, x, y, z, vx, vy, vz, life, h0, h1, a0, u = 0) {
+    if (this.n >= MAXP) return;
+    this._emit(3, x, y, z, vx, vy, vz, life, h0, h1, WHITE, 1, a0, 1.4, 4.5, y, u);
+    const i = this.n - 1; this.seed[i] = (cell + 0.02 + Math.random() * 0.96) / 8; this.rot[i] = FX_SPLASH_AR[cell] || 1.5; this.vr[i] = 0;
+  }
+
   /**
-   * عجلة (أو قدم) تخوض في الماء: يطشّ الماء قطراتٍ وصفائحَ رذاذ وضباباً أبيض خفيفاً. power من 0 إلى 2 (يتبع السرعة وعمق الماء)
-   * (bx,bz): اتجاه القذف · (cvx,cvz): سرعة الجسم · (ox,oz) اختياري: اتجاه خارج السيارة عند هذه العجلة
+   * عجلة (أو قدم) تخوض في الماء: يطشّ الماء من حولها رذاذاً كما في الصور (مراوح وستائر قائمة وماء أبيض)، وقطراتٍ تتطاير وتسقط.
+   * power من 0 إلى 2 (يتبع السرعة وعمق الماء) · (bx,bz): اتجاه القذف · (cvx,cvz): سرعة الجسم · (ox,oz) اختياري: اتجاه خارج السيارة عند هذه العجلة
+   * small: للماشي (رذاذ صغير عند الساقين)
    */
-  splash(slot, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0) {
+  splash(slot, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0, small = false) {
     if (power <= 0.02) return;
     const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), v = Math.min(45, Math.hypot(cvx, cvz)), c = WATER_C;
     const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]), sx = bz, sz = -bx;
     this._cx = cvx; this._cz = cvz;
-    A[0] += dt * (55 + 5 * v) * p * q;                               // قطرات
+    A[0] += dt * (50 + 5 * v) * p * q * (small ? 0.5 : 1);           // قطرات
     while (A[0] >= 1) {
-      A[0]--; const f = U(0.2, 0.75), kb = U(0.8, 5.5) * (0.4 + 0.6 * pp), ku = U(1.8, 6.5) * (0.5 + 0.5 * pp) + v * U(0.02, 0.09), ks = U(-2.6, 2.6) * (1 + v * 0.03), ko = U(0, 3) * (0.4 + 0.6 * pp);
-      this._emit(0, x + sx * U(-0.25, 0.25), y + 0.04, z + sz * U(-0.25, 0.25), bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, 1.8, U(0.018, 0.055), 0, c, U(0.95, 1.25), 0.95, 0.2, 9.8, y, Math.random() * dt);
+      A[0]--; const f = U(0.2, 0.75), kb = U(0.8, 5.5) * (0.4 + 0.6 * pp), ku = U(1.8, 6.5) * (0.5 + 0.5 * pp) * (small ? 0.5 : 1) + v * U(0.02, 0.09), ks = U(-2.6, 2.6) * (1 + v * 0.03), ko = U(0, 3) * (0.4 + 0.6 * pp);
+      this._emit(0, x + sx * U(-0.25, 0.25), y + 0.04, z + sz * U(-0.25, 0.25), bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, 1.8, U(0.018, 0.05), 0, c, U(0.95, 1.25), 0.95, 0.2, 9.8, y, Math.random() * dt);
     }
-    A[1] += dt * (14 + 1.2 * v) * p * q;                             // صفائح الرذاذ تندفع من حول العجلة ثم تسقط
+    A[1] += dt * (small ? 1.2 : 0.7 + 0.2 * v) * Math.min(1.5, p) * q;   // الرذاذ المصوَّر: يندفع من حول العجلة إلى الخارج والخلف، يعلو مع السرعة
     while (A[1] >= 1) {
-      A[1]--; const f = U(0.3, 0.7), kb = U(0.6, 3.5) * (0.4 + 0.6 * pp), ku = U(1.6, 4.5) * (0.5 + 0.5 * pp) + v * U(0.02, 0.06), ks = U(-1.6, 1.6), ko = U(0.4, 2.6) * (0.4 + 0.6 * pp);
-      this._emit(1, x + sx * U(-0.2, 0.2), y + 0.12, z + sz * U(-0.2, 0.2), bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, U(0.45, 0.85), U(0.18, 0.3), U(0.7, 1.25) * (0.7 + 0.4 * pp), c, U(0.95, 1.08), U(0.35, 0.62) * Math.min(1, 0.4 + 0.6 * pp), 1.2, 7.5, y, Math.random() * dt);
+      A[1]--; const big = small ? U(0.22, 0.4) : (0.35 + 0.055 * v) * (0.55 + 0.5 * pp) * U(0.8, 1.2), low = Math.random() < 0.35, f = U(0.35, 0.7), ko = U(0.6, 2.6) * (0.4 + 0.6 * pp);
+      const cell = low ? pick(SPRAY_LOW) : Math.random() < 0.15 ? pick(SPRAY_DROPS) : pick(SPRAY_TALL);
+      this._spray(cell, x + ox * U(0.1, 0.5), y, z + oz * U(0.1, 0.5), bx * U(0.5, 2.5) + ox * ko + cvx * f, 0, bz * U(0.5, 2.5) + oz * ko + cvz * f, U(0.5, 0.85), big * (low ? 0.3 : 0.25), big * (low ? 0.6 : 1), U(0.75, 0.95) * Math.min(1, 0.45 + 0.55 * pp), Math.random() * dt);
     }
-    A[2] += dt * (0.6 + 0.3 * v) * Math.min(1.6, p) * q * (1 - this._over);   // ضباب الرذاذ
+    A[2] += dt * (v - 8) * 0.12 * Math.min(1.6, p) * q * (1 - this._over);   // ضباب رقيق فوق الرذاذ عند السرعة
     while (A[2] >= 1) {
       A[2]--; const f = U(0.4, 0.8);
-      this._emit(2, x + sx * U(-0.3, 0.3), y + 0.3, z + sz * U(-0.3, 0.3), bx * U(0.3, 1.5) + ox * U(0, 1.2) + cvx * f, U(0.3, 1.2), bz * U(0.3, 1.5) + oz * U(0, 1.2) + cvz * f, U(0.9, 1.6), U(0.4, 0.7), U(1.1, 2.0) * (0.6 + 0.4 * pp), c, U(0.98, 1.06), U(0.1, 0.2) * Math.min(1, 0.4 + 0.6 * pp), 1.8, 0.8, y, Math.random() * dt);
+      this._emit(2, x + sx * U(-0.3, 0.3), y + 0.3, z + sz * U(-0.3, 0.3), bx * U(0.3, 1.5) + ox * U(0, 1.2) + cvx * f, U(0.3, 1.2), bz * U(0.3, 1.5) + oz * U(0, 1.2) + cvz * f, U(0.9, 1.6), U(0.4, 0.7), U(1.1, 2.0) * (0.6 + 0.4 * pp), c, U(0.98, 1.06), U(0.08, 0.15) * Math.min(1, 0.4 + 0.6 * pp), 1.8, 0.8, y, Math.random() * dt);
     }
   }
 
-  /** دفعة رذاذ عند اقتحام الماء (strength من 0.3 إلى 2)، وتندفع مع سرعة الجسم */
+  /** دفعة رذاذ عند اقتحام الماء (strength من 0.3 إلى 2): تاج من مراوح الرذاذ يرتفع حول نقطة الاقتحام، وماء أبيض حولها، وقطرات كثيرة */
   splashBurst(x, y, z, strength = 1, cvx = 0, cvz = 0) {
-    const q = this._q(), c = WATER_C, n = Math.round(34 * strength * q);
-    for (let i = 0; i < n; i++) {                                     // تاج من الماء يرتفع حول نقطة الاقتحام ثم يسقط قطراتٍ
-      const a = Math.random() * 6.283, cx = Math.cos(a), cz = Math.sin(a), k = U(1.5, 5.5) * strength, up = U(3, 8) * Math.sqrt(strength);
-      this._emit(1, x + cx * 0.7, y + 0.1, z + cz * 0.7, cx * k + cvx * 0.5, up, cz * k + cvz * 0.5, U(0.55, 1.0), U(0.12, 0.22), U(0.55, 1.0) * (0.7 + 0.3 * strength), c, U(1.0, 1.12), U(0.55, 0.8), 0.9, 9.8, y);
-      for (let g = 0; g < 6; g++) this._emit(0, x + cx * U(0.3, 1), y + 0.05, z + cz * U(0.3, 1), cx * k * U(0.6, 1.8) + cvx * U(0.3, 0.75), up * U(0.6, 1.4), cz * k * U(0.6, 1.8) + cvz * U(0.3, 0.75), 2.2, U(0.02, 0.07), 0, c, U(0.95, 1.25), 0.95, 0.15, 9.8, y);
-      if (i % 4 === 0) this._emit(2, x + cx * 0.8, y + 0.3, z + cz * 0.8, cx * k * 0.3 + cvx * 0.45, U(0.4, 1.2), cz * k * 0.3 + cvz * 0.45, U(0.9, 1.6), U(0.5, 0.8), U(1.4, 2.4) * (0.7 + 0.3 * strength), c, U(0.98, 1.06), U(0.14, 0.26), 1.8, 0.8, y);
+    const q = this._q(), c = WATER_C, st = Math.min(2, strength), n = Math.round((3 + 2.5 * st) * Math.max(0.5, q)), a0 = Math.random() * 6.283;
+    for (let k = 0; k < n; k++) {                                                   // تاج: مراوح قائمة حول الاقتحام، أعلاها في جهة الحركة
+      const a = a0 + (k / n) * 6.283 + U(-0.3, 0.3), cx = Math.cos(a), cz = Math.sin(a), r = U(0.8, 2.0), h = U(0.9, 1.7) * (0.6 + 0.5 * st);
+      this._spray(pick(SPRAY_TALL), x + cx * r, y, z + cz * r, cx * U(1, 3) * st + cvx * 0.5, 0, cz * U(1, 3) * st + cvz * 0.5, U(0.8, 1.3), h * 0.3, h, U(0.85, 1));
     }
+    for (let k = 0; k < Math.round(3 * st); k++) {                                  // ماء أبيض منخفض ينتشر حولها
+      const a = Math.random() * 6.283, h = U(0.5, 0.9) * (0.6 + 0.4 * st);
+      this._spray(pick(SPRAY_LOW), x + Math.cos(a) * U(1, 2.5), y, z + Math.sin(a) * U(1, 2.5), Math.cos(a) * U(2, 4) + cvx * 0.4, 0, Math.sin(a) * U(2, 4) + cvz * 0.4, U(1.1, 1.6), h * 0.4, h, U(0.8, 0.95));
+    }
+    for (let i = 0, m = Math.round(140 * st * q); i < m; i++) {                    // قطرات
+      const a = Math.random() * 6.283, cx = Math.cos(a), cz = Math.sin(a), k = U(1.5, 6.5) * st, up = U(3, 9) * Math.sqrt(st);
+      this._emit(0, x + cx * U(0.3, 1.2), y + 0.05, z + cz * U(0.3, 1.2), cx * k + cvx * U(0.3, 0.75), up, cz * k + cvz * U(0.3, 0.75), 2.2, U(0.02, 0.06), 0, c, U(0.95, 1.25), 0.95, 0.15, 9.8, y);
+    }
+    for (let i = 0; i < Math.round(4 * st * q); i++) { const a = Math.random() * 6.283; this._emit(2, x + Math.cos(a), y + 0.4, z + Math.sin(a), Math.cos(a) * 1.2 + cvx * 0.4, U(0.4, 1.2), Math.sin(a) * 1.2 + cvz * 0.4, U(1, 1.6), U(0.6, 0.9), U(1.6, 2.6), c, 1, U(0.1, 0.18), 1.8, 0.8, y); }
+  }
+
+  /** زبد أبيض على سطح الماء عند (x,y,z) بنصف قطر size، يتفكك ويتلاشى خلال ثوانٍ */
+  foam(x, y, z, size = 1, strength = 0.7) {
+    const i = this.head % MAXT, an = Math.random() * 6.283, ax = Math.cos(an) * size, az = Math.sin(an) * size, yy = y + 0.035, t = this.clock;
+    this.tPos.array.set([x - ax + az, yy, z - az - ax, x + ax + az, yy, z + az - ax, x - ax - az, yy, z - az + ax, x + ax - az, yy, z + az + ax], i * 12);
+    this.tUv.array.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8); this.tSer.array.set([this.head, t, 3, this.head, t, 3, this.head, t, 3, this.head, t, 3], i * 12);
+    this.tAc.array.set([strength, 0, strength, 0, strength, 0, strength, 0], i * 8); this.tCol.array.fill(1, i * 12, i * 12 + 12);
+    this.head++; this._tDirty = true;
   }
 
   /** دفعة واحدة (عند هبوط السيارة من قفزة على التراب مثلاً) */
@@ -374,6 +436,7 @@ export class GroundFx {
   /** يُنادى كل إطار. focus (اختياري): موضع السيارة، ليُخفَّف الغبار الواقع بينها وبين الكاميرا */
   update(dt, camera, focus) {
     const { x, y, z, vx, vy, vz, age, life, s0, s1, rot, vr, kind, drag, grav, gy } = this;
+    this.clock += Math.min(dt, 0.1); this.tMat.uniforms.uTime.value = this.clock;
     // حارس الأداء: إن بطؤ الرسم والغبار كثير نخفّف الكثافة ونعجّل تلاشي السحاب، ثم نعيدها تدريجياً
     // (التوقفات العابرة الطويلة، كتبديل النافذة، لا تُحسب بطئاً)
     const now = typeof performance !== 'undefined' ? performance.now() : 0, real = this._tp ? (now - this._tp) / 1000 : dt; this._tp = now;
@@ -400,6 +463,7 @@ export class GroundFx {
         vx[i] *= k; vz[i] *= k; vy[i] = vy[i] * k - grav[i] * dt;
         x[i] += vx[i] * dt; y[i] += vy[i] * dt; z[i] += vz[i] * dt; rot[i] += vr[i] * dt;
         if (kind[i] < 2) { if (y[i] < gy[i] && vy[i] < 0) dead = true; }
+        else if (kind[i] === 3) { if (y[i] < gy[i]) { y[i] = gy[i]; if (vy[i] < 0) vy[i] = 0; } }   // الرذاذ المصوَّر قاعدته على سطح الماء
         else {
           nd++; x[i] += wx * dt; z[i] += wz * dt;
           const t = age[i] / life[i], s = s0[i] + (s1[i] - s0[i]) * (1 - (1 - t) * (1 - t)), fl = gy[i] + s * 0.55;
@@ -425,8 +489,9 @@ export class GroundFx {
       const i = ord[k], t = age[i] / life[i], kd = kind[i]; let s, a;
       if (kd === 0) { s = s0[i]; a = this.a0[i] * (1 - sm(0.75, 1, t)); }
       else if (kd === 1) { s = s0[i] + (s1[i] - s0[i]) * Math.pow(t, 0.7); a = this.a0[i] * sm(0, 0.05, t) * (1 - sm(0.55, 1, t)); }
+      else if (kd === 3) { s = s0[i] + (s1[i] - s0[i]) * (1 - Math.pow(1 - t, 2.4)); a = this.a0[i] * sm(0, 0.05, t) * (1 - sm(0.75, 1, t)); }   // يندفع الرذاذ سريعاً ثم يتباطأ ويتفكك
       else { s = s0[i] + (s1[i] - s0[i]) * (1 - (1 - t) * (1 - t)); a = this.a0[i] * sm(0, 0.04, t) * (1 - sm(0.8, 1, t)); }   // تبدّد السحابة في الفيلم نفسه
-      if (kd === 2) { const d = this._dp[i]; if (d > s * 1.6) cov += Math.min(1, s * s * kc / (d * d)); }
+      if (kd >= 2) { const d = this._dp[i]; if (d > s * 1.6) cov += Math.min(1, s * s * kc / (d * d)); }
       P[k * 3] = x[i]; P[k * 3 + 1] = y[i]; P[k * 3 + 2] = z[i];
       C[k * 4] = this.cr[i]; C[k * 4 + 1] = this.cg[i]; C[k * 4 + 2] = this.cb[i]; C[k * 4 + 3] = a;
       M[k * 4] = s; M[k * 4 + 1] = rot[i]; M[k * 4 + 2] = kd; M[k * 4 + 3] = t;
@@ -458,7 +523,7 @@ export class GroundFx {
   }
   dispose() {
     this.scene.remove(this.points); this.scene.remove(this.tracks);
-    this.points.geometry.dispose(); this.pMat.dispose(); this.tracks.geometry.dispose(); this.tMat.dispose(); this.noise.dispose(); this.atlas.dispose();
+    this.points.geometry.dispose(); this.pMat.dispose(); this.tracks.geometry.dispose(); this.tMat.dispose(); this.noise.dispose(); this.atlas.dispose(); this.spray.dispose();
   }
 }
 const _q = new THREE.Quaternion();

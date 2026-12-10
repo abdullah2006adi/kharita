@@ -28,7 +28,8 @@ fs.writeFileSync('src/editor/icons.gen.js', '// مولَّد تلقائياً م
   fs.writeFileSync('src/kit/photos.gen.js', '// مولَّد تلقائياً من صور المستخدم في assets/ground\nexport const PHOTOS = ' + JSON.stringify(P) + ';\nexport const PHOTO_THUMBS = ' + JSON.stringify(T) + ';\n');
 }
 // أطلس نفثات الغبار: «فيلم» نفثة حجمية مخبوزة (8×8 خانات = تسلسلان × 32 إطاراً): R ضوء من اليمين · G من الأعلى · B من اليسار · A الشفافية
-fs.writeFileSync('src/kit/fx.gen.js', '// مولَّد تلقائياً من assets/fx\nexport const FX_DUST = ' + JSON.stringify('data:image/webp;base64,' + b64('assets/fx/dust.webp')) + ';\n');
+// وأطلس رذاذ الماء: 8 مقاطع (4×2) مفصولة من صورتَي الطرطشة، لونها وعتامتها، ونسبة عرض كل مقطع إلى ارتفاعه في splash.json
+fs.writeFileSync('src/kit/fx.gen.js', '// مولَّد تلقائياً من assets/fx\nexport const FX_DUST = ' + JSON.stringify('data:image/webp;base64,' + b64('assets/fx/dust.webp')) + ';\nexport const FX_SPLASH = ' + JSON.stringify('data:image/webp;base64,' + b64('assets/fx/splash.webp')) + ';\nexport const FX_SPLASH_AR = ' + fs.readFileSync('assets/fx/splash.json', 'utf8') + ';\n');
 // السماء: بانوراما 360° مركّبة من صور المستخدم الأربع (assets/sky/sky.webp) + قناة الغيم (cloud.webp) + موضع الشمس ولون ضباب الأفق (sky.json)
 fs.writeFileSync('src/kit/sky.gen.js', '// مولَّد تلقائياً من assets/sky\nexport const SKY_PANO = ' + JSON.stringify('data:image/webp;base64,' + b64('assets/sky/sky.webp')) + ';\nexport const SKY_CLOUD = ' + JSON.stringify('data:image/webp;base64,' + b64('assets/sky/cloud.webp')) + ';\nexport const SKY_INFO = ' + fs.readFileSync('assets/sky/sky.json', 'utf8') + ';\n');
 // البطاقة المرجعية والخرائط الجاهزة تُولَّد من بيانات العدّة نفسها حتى تبقى متطابقة

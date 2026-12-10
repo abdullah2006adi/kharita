@@ -82,8 +82,8 @@ export function initView(host) {
     ed.emit('frame', dt);
     let draw = ed._dirty;
     if (!ed.playing) { if (rig.update(dt)) draw = true; } else draw = true;
-    const wet = !ed.playing && ed.world.hasWater;               // الماء يتحرك وأمواجه تتقدّم وتنحسر: نرسمه نحو 30 مرة في الثانية
-    if (wet) { anim += raw; if (anim >= 33) draw = true; }
+    const wet = !ed.playing && !ed.noAnim && ed.world.hasWater;               // الماء يتحرك وأمواجه تتقدّم وتنحسر: نرسمه نحو 30 مرة في الثانية
+    if (wet) { anim += raw; if (anim >= (ed.quality >= 2 ? 66 : 33)) draw = true; }   // على الجهاز البطيء: نحو 15 مرة في الثانية
     if (!draw) return;
     ed._dirty = false;
     const adt = wet ? Math.min(0.1, anim / 1000) : 0; anim = 0;
