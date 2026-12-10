@@ -56,16 +56,15 @@ const ST_DEFAULT = [6.2832, 0.55, 2.5, 0.3, 0.14, 0.38];
 function photoLook(m, exact, st) {
   const [ROT, EDGE, GAM, WARP, SCV, MAC] = ST_DEFAULT.map((d, i) => Number(st && st[i] != null ? st[i] : d).toFixed(4));
   m.color.multiplyScalar(1.1);
-  m.customProgramCacheKey = () => 'photo-stoch' + (exact ? '-exact' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
+  m.customProgramCacheKey = () => 'photo-stoch2' + (exact ? '-exact' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
   m.onBeforeCompile = (sh, renderer) => {
     const inv = exact && m.toneMapped && renderer && renderer.toneMapping === THREE.ACESFilmicToneMapping;   // المعكوس خاصّ بمنحنى ACES
     const grad = !renderer || renderer.capabilities.isWebGL2 || renderer.extensions.has('EXT_shader_texture_lod');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${inv ? INV_GLSL : ''}
-float kHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float kNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(kHash(i), kHash(i + vec2(1.0, 0.0)), f.x), mix(kHash(i + vec2(0.0, 1.0)), kHash(i + vec2(1.0, 1.0)), f.x), f.y); }
 vec3 kH3(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
+vec3 kN3(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);     // ضجيج ناعم بثلاث قنوات مستقلة (رخيص: بلا دوال مثلثية)
+  return mix(mix(kH3(i), kH3(i + vec2(1.0, 0.0)), f.x), mix(kH3(i + vec2(0.0, 1.0)), kH3(i + vec2(1.0, 1.0)), f.x), f.y); }
 vec3 kPatch(sampler2D t, vec2 v, vec2 uv, vec2 dx, vec2 dy) {      // رقعة: موضع ودوران ومقياس عشوائي من رقم رأسها
   vec3 h = kH3(v), g = kH3(v + 57.31);
   float a = (h.z - 0.5) * ${ROT}, c = cos(a), s = sin(a), k = 1.0 + (g.x - 0.5) * ${SCV};
@@ -74,7 +73,7 @@ vec3 kPatch(sampler2D t, vec2 v, vec2 uv, vec2 dx, vec2 dy) {      // رقعة: 
 }`)
       .replace('#include <map_fragment>', `#ifdef USE_MAP
   vec2 kUv = vMapUv, kDx = dFdx(kUv), kDy = dFdy(kUv);
-  vec2 kQ = (kUv + (vec2(kNoise(kUv * 1.3 + 3.1), kNoise(kUv * 1.3 + 47.7)) - 0.5) * ${WARP}) / ${EDGE};
+  vec2 kQ = (kUv + (kN3(kUv * 1.3 + 3.1).xy - 0.5) * ${WARP}) / ${EDGE};
   vec2 kSk = vec2(kQ.x - 0.57735027 * kQ.y, 1.15470054 * kQ.y), kB = floor(kSk);
   vec3 kT = vec3(fract(kSk), 0.0); kT.z = 1.0 - kT.x - kT.y;
   vec3 kWt; vec2 kV1, kV2, kV3;
@@ -87,7 +86,7 @@ vec3 kPatch(sampler2D t, vec2 v, vec2 uv, vec2 dx, vec2 dy) {      // رقعة: 
   vec4 sampledDiffuseColor = vec4(kC, 1.0);
   ${inv ? `sampledDiffuseColor.rgb = kInvTone(min(sampledDiffuseColor.rgb, 1.0)) * vec3(${EXACT_REF.join(', ')});` : ''}
   // تفاوت واسع هادئ لا يتكرر (كما في الأرض الحقيقية: بقاع أغمق قليلاً وأخرى أفتح)، ومتوسطه 1 فلا يتغير اللون العام
-  float kV = kNoise(vMapUv * 0.05 + 7.0) * 0.5 + kNoise(mat2(0.8, 0.6, -0.6, 0.8) * vMapUv * 0.137 + 19.0) * 0.3 + kNoise(mat2(0.6, -0.8, 0.8, 0.6) * vMapUv * 0.41 + 31.0) * 0.2;
+  float kV = kN3(vMapUv * 0.05 + 7.0).x * 0.58 + kN3(mat2(0.8, 0.6, -0.6, 0.8) * vMapUv * 0.19 + 19.0).y * 0.42;
   sampledDiffuseColor.rgb *= 1.0 + ${MAC} * (kV - 0.5);
   diffuseColor *= sampledDiffuseColor;
 #endif
