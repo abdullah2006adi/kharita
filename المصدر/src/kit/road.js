@@ -40,6 +40,33 @@ function pchip(S, H, closed) {
 }
 
 /** هندسة الطريق المحسوبة: عيّنات على المحور + استعلامات الارتفاع */
+/**
+ * خطّ موازٍ لمحور الطريق على بُعد offs[i] من كل عينة، بلا انطواء: في المنعطف الحادّ من الطريق العريض يرتدّ الخطّ الداخلي على نفسه
+ * فيصنع أنشوطة صغيرة؛ نقصّها من نقطة تقاطعها فيبقى الحدّ الحقيقي للسطح (يغطّي داخل المنعطف كله) ولا تتداخل خطوطه. يعيد [x0,z0,x1,z1,...]
+ */
+export function offsetCurve(shape, offs) {
+  const { x, z, nx, nz, N, closed } = shape, P = new Float64Array(N * 2), segs = closed ? N : N - 1;
+  for (let i = 0; i < N; i++) { const o = typeof offs === 'number' ? offs : offs[i]; P[2 * i] = x[i] + nx[i] * o; P[2 * i + 1] = z[i] + nz[i] * o; }
+  const W = (i) => ((i % N) + N) % N, fwd = (i) => { const a = W(i), b = W(i + 1); return (P[2 * b] - P[2 * a]) * -nz[a] + (P[2 * b + 1] - P[2 * a + 1]) * nx[a]; };
+  const hit = (a, b) => {                                   // تقاطع القطعتين a→a+1 و b→b+1
+    const a0 = W(a), a1 = W(a + 1), b0 = W(b), b1 = W(b + 1);
+    const px = P[2 * a0], pz = P[2 * a0 + 1], rx = P[2 * a1] - px, rz = P[2 * a1 + 1] - pz, qx = P[2 * b0], qz = P[2 * b0 + 1], sx = P[2 * b1] - qx, sz = P[2 * b1 + 1] - qz;
+    const den = rx * sz - rz * sx; if (Math.abs(den) < 1e-9) return null;
+    const t = ((qx - px) * sz - (qz - pz) * sx) / den, u = ((qx - px) * rz - (qz - pz) * rx) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [px + rx * t, pz + rz * t] : null;
+  };
+  const M = 48;
+  for (let i = 0; i < segs; i++) {
+    if (fwd(i) >= 0) continue;
+    let e = i; while (e + 1 < segs + (closed ? N : 0) && e - i < M && fwd(e + 1) < 0) e++;   // آخر قطعة راجعة
+    let best = null;
+    for (let a = i - 1; a >= i - M && (closed || a >= 0) && !best; a--) for (let b = e + 1; b <= e + M && (closed || b < segs); b++) { const q = hit(a, b); if (q) { best = [a, b, q]; break; } }
+    if (best) { const [a, b, q] = best; for (let k = a + 1; k <= b; k++) { const j = W(k); P[2 * j] = q[0]; P[2 * j + 1] = q[1]; } i = Math.max(i, b); }
+    else { const j0 = W(i); for (let k = i + 1; k <= e + 1; k++) { const j = W(k); P[2 * j] = P[2 * j0]; P[2 * j + 1] = P[2 * j0 + 1]; } i = e; }
+  }
+  return P;
+}
+
 export class RoadShape {
   constructor(road) {
     const P = road.points, n = P.length;
@@ -191,6 +218,9 @@ export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012,
 export function buildRoad(shape, ctx = {}) {
   const { x, y, z, nx, nz, s, N, hw, width, closed, segs, type: T } = shape;
   const grp = new THREE.Group();
+  // المنعطف الحادّ في الطريق العريض: الخطوط الموازية للمحور (حوافه وأعمدة سطحه وخطوطه) تُقصّ أنشوطتها فلا ينطوي على نفسه
+  const OC = new Map(), oc = (o) => { let c = OC.get(o); if (!c) OC.set(o, c = offsetCurve(shape, o)); return c; };
+  const ptAt = (i, o, yy) => { const c = oc(o); return [c[2 * i], yy, c[2 * i + 1]]; };
   const em = shape.road.edge, rank = ctx.rank || 0;                  // الأطراف: 'soft' ناعمة · 'sharp' حادّة · غير محدّدة: تلقائية
   const other = ctx.onOtherRoad || (() => false);
   const G = shape.road.ground && GROUNDS[shape.road.ground], tile = G ? G.tile : T.tile;   // خامة مساحة على الطريق
@@ -216,13 +246,15 @@ export function buildRoad(shape, ctx = {}) {
   const cols = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw], nc = cols.length;
   const pos = new Float32Array(rows * nc * 3), uv = new Float32Array(rows * nc * 2), idx = [];
   const aE = soft ? new Float32Array(rows * nc * 4) : null, aS = soft ? new Float32Array(rows * nc) : null;
+  const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && (y[i] >= 0.08 || !side) ? Math.max(-hw, Math.min(hw, o)) : o; };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
+  const colP = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offsetCurve(shape, offs); });
   for (let r = 0; r < rows; r++) {
     const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
     const endD = closed ? 1e4 : Math.min(sv, shape.total - sv);
     for (let c = 0; c < nc; c++) {
       const o = cols[c], k = r * nc + c, side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0;
-      const oo = soft && (!ground || !side) ? Math.max(-hw, Math.min(hw, o)) : o;   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
-      pos.set([x[i] + nx[i] * oo, yy, z[i] + nz[i] * oo], k * 3);
+      const oo = offOf(i, o);
+      pos.set([colP[c][2 * i], yy, colP[c][2 * i + 1]], k * 3);
       uv.set([(hw - oo) / tile, v], k * 2);
       if (soft) { aE.set([oo, hw, sv, endD], k * 4); aS[k] = ground * side; }
     }
@@ -244,8 +276,7 @@ export function buildRoad(shape, ctx = {}) {
     const strip = (i, j, a, b, B = mb) => {
       const mx = (x[i] + x[j]) / 2, mz = (z[i] + z[j]) / 2, mid = (a + b) / 2;
       if (other(mx + nx[i] * mid, mz + nz[i] * mid, (y[i] + y[j]) / 2, shape)) return;
-      B.quad([x[i] + nx[i] * b, y[i] + ym, z[i] + nz[i] * b], [x[i] + nx[i] * a, y[i] + ym, z[i] + nz[i] * a],
-        [x[j] + nx[j] * a, y[j] + ym, z[j] + nz[j] * a], [x[j] + nx[j] * b, y[j] + ym, z[j] + nz[j] * b]);
+      B.quad(ptAt(i, b, y[i] + ym), ptAt(i, a, y[i] + ym), ptAt(j, a, y[j] + ym), ptAt(j, b, y[j] + ym));
     };
     const road = shape.road, lanes = Math.max(1, Math.min(6, road.lanes || 1)), center = road.center || 'dash';
     const dbl = center === 'double' || center === 'yellow', ch = dbl ? 0.3 : 0, edge = hw - 0.53, laneW = (edge - ch) / lanes;
@@ -265,8 +296,8 @@ export function buildRoad(shape, ctx = {}) {
 
   // ----- الجوانب والدعامات -----
   const mb = new MeshBuilder();
-  const L = (i, yy) => [x[i] + nx[i] * hw, yy, z[i] + nz[i] * hw], R = (i, yy) => [x[i] - nx[i] * hw, yy, z[i] - nz[i] * hw];
-  const O = (i, off, yy) => [x[i] + nx[i] * off, yy, z[i] + nz[i] * off];
+  const L = (i, yy) => ptAt(i, hw, yy), R = (i, yy) => ptAt(i, -hw, yy);
+  const O = (i, off, yy) => ptAt(i, off, yy);
   const deck = (i) => y[i] >= DECK_H, bot = (i) => (deck(i) ? y[i] - DECK_T : 0);
   const curb = T.lift > 0.1 && !soft;
   for (let i = 0; i < segs; i++) {
@@ -302,7 +333,7 @@ export function buildRoad(shape, ctx = {}) {
     const offs = width >= 16 ? [-hw * 0.55, hw * 0.55] : [0];
     let any = false;
     for (const off of offs) {
-      const px = x[i] + nx[i] * off, pz = z[i] + nz[i] * off;
+      const pc = oc(off), px = pc[2 * i], pz = pc[2 * i + 1];      // داخل سطح الجسر حتى في المنعطف الحادّ
       if (other(px, pz, 0, shape)) continue;
       mb.box(px, 0, pz, 1.2, top - 0.45, 1.2, ang, C_PILLAR);
       shape.pillars.push({ x: px, z: pz, r: 0.8, y0: 0, y1: top });
