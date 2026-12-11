@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ed, snap } from './core.js';
 import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
-import { select, deselect, touch, add, remove, commit } from './actions.js';
+import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr } from './actions.js';
 import { revert } from './history.js';
 import { ROAD_TYPES, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG } from '../kit/index.js';
 import { toast, tip } from './dom.js';
@@ -29,11 +29,20 @@ const movable = (kind) => kind === 'objects' || kind === 'buildings' || kind ===
 // ---------------- التحديد والتحريك ----------------
 const selectTool = {
   id: 'select', name: 'تحريك', icon: 'hand-pointing', st: null,
-  hint() { return ed.sel ? 'اسحب العنصر لتحريكه، واسحب الدوائر حوله لتدويره أو تكبيره أو رفعه' : 'اضغط أي عنصر لتحديده · اسحب الأرض للتنقّل · الزر الأيمن للتدوير · العجلة للتقريب'; },
+  hint() {
+    if (ed.group.length) return 'المحدَّد: ' + countAr(ed.group.length) + ' · اسحب أحدها لتحريكها معاً، والدائرة البنفسجية لتدويرها · Ctrl مع النقر يضيف عنصراً أو يزيله';
+    return ed.sel ? 'اسحب العنصر لتحريكه، واسحب الدوائر حوله لتدويره أو تكبيره أو رفعه · Ctrl مع النقر يحدّد أكثر من عنصر'
+      : 'اضغط أي عنصر لتحديده، ومع Ctrl تحدّد أكثر من عنصر (Ctrl+A للكل) · اسحب الأرض للتنقّل · الزر الأيمن للتدوير · العجلة للتقريب';
+  },
   down(ev) {
-    const hit = pick(ev.ray); this.st = { hit };
-    if (!hit) return 'pan';
+    const hit = pick(ev.ray); this.st = { hit, ctrl: ev.ctrl };
+    if (!hit || ev.ctrl) return 'pan';            // Ctrl مع النقر: يُضاف العنصر إلى المحدَّد أو يُزال منه عند الإفلات
     const { e, kind } = hit;
+    if (ed.group.length && inGroup(e)) {          // سحب أحد المحدَّدات: تتحرك كلها معاً
+      const p0 = planeHit(ev.ray, 0); if (!p0) return 'pan';
+      Object.assign(this.st, { mode: 'group', p0, dx: 0, dz: 0, base: ed.group.map((g) => ({ e: g.e, kind: g.kind, o: poseOf(g.e) })) });
+      return;
+    }
     if (e.points && kind === 'markers') { select(e, kind, hit.index === undefined ? -1 : hit.index); return 'pan'; }
     if (kind === 'roads' || (kind === 'areas' && ed.sel !== e)) return 'pan';
     select(e, kind);
@@ -42,7 +51,14 @@ const selectTool = {
     Object.assign(this.st, { mode: 'move', sticky, y, p0, orig: kind === 'walls' ? [e.from.slice(), e.to.slice()] : [e.pos[0], e.pos[e.pos.length - 1]] });
   },
   move(ev) {
-    const st = this.st; if (!st || st.mode !== 'move' || !ev.moved) return;
+    const st = this.st; if (!st || !ev.moved) return;
+    if (st.mode === 'group') {
+      const p = planeHit(ev.ray, 0); if (!p) return;
+      const dx = snap(p.x - st.p0.x), dz = snap(p.z - st.p0.z); if (dx === st.dx && dz === st.dz) return;
+      st.dx = dx; st.dz = dz; for (const b of st.base) { setPose(b.e, b.o); shift(b.e, b.kind, dx, dz); }
+      ed.canvas.style.cursor = 'grabbing'; touchGroup(false); return;
+    }
+    if (st.mode !== 'move') return;
     const e = ed.sel, kind = ed.selKind, p = st.sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, st.y); if (!p || !e) return;
     const g = kind === 'objects' || kind === 'markers' ? ed.opts.grid : 0.5;
     if (kind === 'walls') {
@@ -53,15 +69,18 @@ const selectTool = {
   },
   up(ev) {
     const st = this.st; this.st = null; if (!st) return;
+    if (st.mode === 'group') { if (ev.moved) { touchGroup(true); commit(); } else select(st.hit.e, st.hit.kind); hint(); return; }
     if (st.mode === 'move') { if (ev.moved) commit(); return; }
-    if (!ev.moved) { if (st.hit) select(st.hit.e, st.hit.kind, st.hit.index === undefined ? -1 : st.hit.index); else deselect(); hint(); }
+    if (ev.moved) return;
+    if (st.ctrl) { if (st.hit) toggleSelect(st.hit.e, st.hit.kind); hint(); return; }
+    if (st.hit) select(st.hit.e, st.hit.kind, st.hit.index === undefined ? -1 : st.hit.index); else deselect(); hint();
   },
   cancel() { this.st = null; revert(); },
   hover(ev) {
     ed.lastGround = ev.ground;
-    const hit = pick(ev.ray);
-    placeBox(ed.hoverBox, hit && hit.e !== ed.sel && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null);
-    ed.canvas.style.cursor = hit ? (movable(hit.kind) || hit.e === ed.sel ? 'grab' : 'pointer') : '';
+    const hit = pick(ev.ray), mine = hit && (hit.e === ed.sel || inGroup(hit.e));
+    placeBox(ed.hoverBox, hit && !mine && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null);
+    ed.canvas.style.cursor = hit ? (ev.ctrl ? 'copy' : movable(hit.kind) || mine ? 'grab' : 'pointer') : '';
     ed.invalidate();
   },
   exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
@@ -369,7 +388,7 @@ const eraseTool = {
 };
 
 export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, areaTool, objectTool, markerTool, paintTool, eraseTool];
-export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; }
+export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; ed.setTool = setTool; }
 export function setTool(id) {
   if (ed.tool === id) return;
   const old = ed.tools[ed.tool]; if (old && old.exit) old.exit();

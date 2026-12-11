@@ -192,6 +192,9 @@ export function pick(ray, opts = {}) {
   const m = ed.map, w = ed.world; let best = null;
   const take = (kind, e, t, index) => { if (t !== null && t >= 0 && (!best || t < best.t)) best = { kind, e, t, index }; };
   const pad = ed.touch ? 0.5 : 0.15;
+  // المساحات المسطّحة والطرق التي على الأرض طبقاتٌ بعضها فوق بعض: المختار منها هو الظاهر (الأعلى ترتيباً)، لا الأقرب حساباً
+  let flat = null; const layer = (kind, e, t) => { const r = w.rankOf(e); if (!flat || r > flat.r) flat = { kind, e, t, r }; };
+  const gt = ray.direction.y < -1e-6 ? -ray.origin.y / ray.direction.y : null, gx = gt === null ? 0 : ray.origin.x + ray.direction.x * gt, gz = gt === null ? 0 : ray.origin.z + ray.direction.z * gt;
   for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {
@@ -202,9 +205,10 @@ export function pick(ray, opts = {}) {
         continue;
       }
       if (kind === 'areas' && hillH(e) > 0) { const q = heightHit(ray, hillH(e), (x, z) => hillAt(e, x, z), 0.02); if (q) take(kind, e, q.t + 0.05); continue; }   // التلّ يُلتقط من سطحه
+      if (kind === 'areas') { if (gt !== null && w.inArea(e, gx, gz)) layer(kind, e, gt); continue; }
       const f = w.frame(e); if (!f) continue;
-      const t = rayBox(ray, f, kind === 'areas' ? 0 : pad);
-      if (t !== null) take(kind, e, kind === 'areas' ? t + 0.05 : t);
+      const t = rayBox(ray, f, pad);
+      if (t !== null) take(kind, e, t);
     }
   }
   if (!opts.only || opts.only.includes('roads')) {
@@ -212,10 +216,12 @@ export function pick(ray, opts = {}) {
     for (const r of m.roads) {
       if (opts.skip === r) continue;
       const v = w.viewOf(r); if (!v || !v.obj) continue;
-      const mesh = v.obj.children[0]; const hit = _rc.intersectObject(mesh, false)[0];
-      if (hit) take('roads', r, hit.distance + 0.02);
+      const mesh = v.obj.children[0]; if (!mesh) continue; const hit = _rc.intersectObject(mesh, false)[0];
+      if (!hit) continue;
+      if (hit.point.y < w.terrainY(hit.point.x, hit.point.z) + 0.45) layer('roads', r, hit.distance); else take('roads', r, hit.distance + 0.02);   // الجسر المرتفع يُلتقط بقربه
     }
   }
+  if (flat) take(flat.kind, flat.e, flat.t + 0.05);
   if (best) best.point = ray.at(best.t, new THREE.Vector3());
   return best;
 }

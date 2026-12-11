@@ -3,7 +3,7 @@ import { ed, PALETTE } from './core.js';
 import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit } from './actions.js';
+import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr } from './actions.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
@@ -54,24 +54,48 @@ function layerBox(o) {
   if (o.points) { const sh = ed.world.shapeOf(o); if (sh) return [sh.box.x0, sh.box.z0, sh.box.x1, sh.box.z1]; }
   const R = Math.hypot(o.size[0], o.size[1]) / 2; return [o.pos[0] - R, o.pos[1] - R, o.pos[0] + R, o.pos[1] + R];
 }
-/** ترتيب الطبقة (طريقاً كانت أو مساحة): فوق المتداخل معها الذي فوقها أو تحت الذي تحتها، أو فوق الكل أو تحت الكل */
-function moveLayer(e, how) {
-  const L = layerList(), i = L.indexOf(e); if (i < 0) return;
-  const b = layerBox(e), hit = (o) => { const c = layerBox(o); return o !== e && c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]; };
-  let j = -1;
-  if (how === 'top') j = L.length - 1; else if (how === 'bottom') j = 0;
-  else if (how === 'up') { for (let k = i + 1; k < L.length; k++) if (hit(L[k])) { j = k; break; } }
-  else for (let k = i - 1; k >= 0; k--) if (hit(L[k])) { j = k; break; }
-  if (j < 0 || j === i) { toast(how === 'top' || how === 'up' ? 'هو فوق كل ما يتداخل معه' : 'هو تحت كل ما يتداخل معه'); return; }
-  L.splice(i, 1); L.splice(j, 0, e); L.forEach((o, k) => { o.z = k; });
+/** ترتيب الطبقة (طريقاً كانت أو مساحة، أو عدّة طبقات محدَّدة معاً): فوق المتداخل معها الذي فوقها أو تحت الذي تحتها، أو فوق الكل أو تحت الكل.
+ *  المحدَّدة معاً تحافظ على ترتيبها بينها */
+function moveLayer(sel, how) {
+  const L = layerList(), S = new Set(sel.filter((o) => L.includes(o))), one = S.size === 1; if (!S.size) return;
+  const ov = (a, o) => { const b = layerBox(a), c = layerBox(o); return c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]; };
+  let moved = false;
+  if (how === 'top' || how === 'bottom') {
+    const mine = L.filter((o) => S.has(o)), rest = L.filter((o) => !S.has(o)), N = how === 'top' ? rest.concat(mine) : mine.concat(rest);
+    moved = N.some((o, k) => o !== L[k]); L.splice(0, L.length, ...N);
+  } else {
+    const up = how === 'up', order = L.filter((o) => S.has(o)); if (up) order.reverse();
+    for (const e of order) {
+      const i = L.indexOf(e); let j = -1;
+      for (let k = up ? i + 1 : i - 1; up ? k < L.length : k >= 0; k += up ? 1 : -1) {
+        if (!ov(e, L[k])) continue;
+        if (!S.has(L[k])) j = k;                  // يتجاوز أقرب طبقة متداخلة معه، ولا يتجاوز طبقة محدَّدة معه
+        break;
+      }
+      if (j < 0) continue;
+      L.splice(i, 1); L.splice(j, 0, e); moved = true;
+    }
+  }
+  if (!moved) { toast(how === 'top' || how === 'up' ? (one ? 'هو فوق كل ما يتداخل معه' : 'المحدَّد فوق كل ما يتداخل معه') : (one ? 'هو تحت كل ما يتداخل معه' : 'المحدَّد تحت كل ما يتداخل معه')); return; }
+  L.forEach((o, k) => { o.z = k; });
   ed.world.relayer(); commit(); ed.invalidate();
-  toast({ top: 'صار فوق كل الطرق والمساحات', bottom: 'صار تحت كل الطرق والمساحات', up: 'صعد فوق ما كان فوقه', down: 'نزل تحت ما كان تحته' }[how]);
+  toast(one ? { top: 'صار فوق كل الطرق والمساحات', bottom: 'صار تحت كل الطرق والمساحات', up: 'صعد فوق ما كان فوقه', down: 'نزل تحت ما كان تحته' }[how]
+    : { top: 'صار المحدَّد فوق كل الطرق والمساحات', bottom: 'صار المحدَّد تحت كل الطرق والمساحات', up: 'صعد المحدَّد فوق ما كان فوقه', down: 'نزل المحدَّد تحت ما كان تحته' }[how]);
 }
-const layerBtns = (e) => [{ t: 'label', icon: 'stack', text: 'ترتيب الطبقة' },
-  { t: 'btn', icon: 'arrow-line-up', label: 'فوق الكل', title: 'فوق كل الطرق والمساحات', fn: () => moveLayer(e, 'top') },
-  { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'فوق الطريق أو المساحة المتداخلة معه التي فوقه', fn: () => moveLayer(e, 'up') },
-  { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'تحت الطريق أو المساحة المتداخلة معه التي تحته', fn: () => moveLayer(e, 'down') },
-  { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'تحت كل الطرق والمساحات', fn: () => moveLayer(e, 'bottom') }];
+const layerBtns = (es) => [{ t: 'label', icon: 'stack', text: 'ترتيب الطبقة' },
+  { t: 'btn', icon: 'arrow-line-up', label: 'فوق الكل', title: 'فوق كل الطرق والمساحات', fn: () => moveLayer(es, 'top') },
+  { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'فوق الطريق أو المساحة المتداخلة معه التي فوقه', fn: () => moveLayer(es, 'up') },
+  { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'تحت الطريق أو المساحة المتداخلة معه التي تحته', fn: () => moveLayer(es, 'down') },
+  { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'تحت كل الطرق والمساحات', fn: () => moveLayer(es, 'bottom') }];
+/** خيارات المحدَّد المتعدّد: عدده، ترتيب طبقاته معاً، نسخة، حذف */
+function groupSpecs() {
+  const G = ed.group, lay = G.filter((g) => g.kind === 'areas' || g.kind === 'roads').map((g) => g.e);
+  const S = [{ t: 'label', icon: 'selection-all', text: 'المحدَّد: ' + countAr(G.length) }];
+  if (lay.length) S.push({ t: 'sep' }, ...layerBtns(lay));
+  S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', title: 'نسخة من المحدَّد كله بجانبه (Ctrl+D)', fn: duplicateSelection },
+    { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', title: 'احذف المحدَّد كله (Delete)', fn: deleteSelection });
+  return S;
+}
 const DEP = (v) => r2(v) + ' م';
 const marked = (r) => r.type === 'asphalt' && (!r.ground || /^asphalt/.test(r.ground));   // طريق تُرسم عليه خطوط المسارات
 /** عمق الماء وأمواج الشاطئ (لمساحة الماء)، أو ارتفاع التلّ (لغيرها) */
@@ -100,7 +124,7 @@ function selSpecs() {
       S.push({ t: 'sep' }, { t: 'step', label: 'ارتفاع النقطة', unit: ' م', step: 0.5, min: 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
-    S.push(...layerBtns(e));
+    S.push(...layerBtns([e]));
     tail();
     if (showNums && p) S.push({ t: 'nums', fields: [{ label: 'x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'z', get: () => p[2], set: (v) => { p[2] = v; } }, { label: 'الارتفاع y', get: () => p[1], set: (v) => { p[1] = Math.max(0, v); } }] });
   } else if (k === 'buildings') {
@@ -130,7 +154,7 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
     S.push(...areaExtra(e, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
-    S.push(...layerBtns(e));
+    S.push(...layerBtns([e]));
     tail();
     if (showNums) S.push({ t: 'nums', fields: [
       { label: 'x', get: () => e.pos[0], set: (v) => { e.pos[0] = v; } }, { label: 'z', get: () => e.pos[1], set: (v) => { e.pos[1] = v; } },
@@ -195,10 +219,10 @@ function toolSpecs() {
 
 let ctxMode = '';
 export function refreshCtx() {
-  const host = $('ctx'), useSel = ed.sel && !['paint', 'erase'].includes(ed.tool) && !(ed.tool === 'road' && ed.tools.road.click);
+  const host = $('ctx'), useSel = ed.sel && !['paint', 'erase'].includes(ed.tool) && !(ed.tool === 'road' && ed.tools.road.click), many = ed.group.length > 1;
   // أداة العلامات تُبقي خيار نوع العلامة ظاهراً دائماً
-  const specs = useSel ? (ed.tool === 'marker' ? [...toolSpecs(), { t: 'sep' }, ...selSpecs()] : selSpecs()) : toolSpecs();
-  ctxMode = useSel ? 'sel' : 'tool';
+  const specs = many ? groupSpecs() : useSel ? (ed.tool === 'marker' ? [...toolSpecs(), { t: 'sep' }, ...selSpecs()] : selSpecs()) : toolSpecs();
+  ctxMode = many ? 'group' : useSel ? 'sel' : 'tool';
   host.style.display = specs.length ? '' : 'none';
   renderControls(host, specs, (final, soft) => {
     if (ctxMode === 'sel' && ed.sel) touch();
@@ -264,10 +288,11 @@ export function initUI() {
     else if (ctrl && e.code === 'KeyC') copySelection();
     else if (ctrl && e.code === 'KeyV') paste();
     else if (ctrl && e.code === 'KeyS') { e.preventDefault(); exportDialog(); }
+    else if (ctrl && e.code === 'KeyA') { e.preventDefault(); if (ed.tool !== 'select') setTool('select'); const n = selectAll(); toast(n ? 'تم تحديد كل ما في الخريطة: ' + countAr(n) : 'الخريطة فارغة'); }
     else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSelection(); }
-    else if (e.code === 'Escape') { if (document.querySelector('.modal-back')) document.querySelector('.modal-back').remove(); else if (panelOpen() && ed.tool !== 'object') closePanel(); else if (ed.sel) deselect(); else setTool('select'); }
+    else if (e.code === 'Escape') { if (document.querySelector('.modal-back')) document.querySelector('.modal-back').remove(); else if (panelOpen() && ed.tool !== 'object') closePanel(); else if (ed.sel || ed.group.length) deselect(); else setTool('select'); }
     else if (!ctrl && e.code === 'KeyG') $('snap').click();
-    else if (!ctrl && e.code === 'KeyF') { const f = ed.sel && ed.world.frame(ed.sel); if (f) rig.set({ target: { x: f.x, y: 0, z: f.z }, dist: clamp(Math.max(f.w, f.d, f.h) * 3, 12, 600) }); }
+    else if (!ctrl && e.code === 'KeyF') { const f = ed.sel && ed.world.frame(ed.sel); if (f) rig.set({ target: { x: f.x, y: 0, z: f.z }, dist: clamp(Math.max(f.w, f.d, f.h) * 3, 12, 600) }); else if (ed.group.length) { const b = groupBounds(); if (b) rig.frame(b); } }
     else if (!ctrl && /^Digit[1-9]$/.test(e.code)) { const t2 = TOOLS[+e.code.slice(5) - 1]; if (t2) $('tool-' + t2.id).click(); }
   });
 

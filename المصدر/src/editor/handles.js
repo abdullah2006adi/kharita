@@ -1,8 +1,9 @@
 // مقابض التعديل: أزرار دائرية كبيرة فوق العالم تُسحب بالماوس أو الإصبع
+import * as THREE from 'three';
 import { ed, snap, snapAngle } from './core.js';
 import { rig, planeHit, verticalHit, toScreen, placeBox } from './view.js';
 import { mkEvent } from './input.js';
-import { touch, commit } from './actions.js';
+import { touch, commit, poseOf, setPose, shift, rotateFrom, groupBounds, touchGroup } from './actions.js';
 import { icon, el, tip } from './dom.js';
 import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve, hillH, hillMax } from '../kit/index.js';
 
@@ -31,14 +32,48 @@ function mount(h) {
     const ev = mkEvent(e, active.st); active = null; n.classList.remove('drag'); tip();
     if (!ev.moved && h.click) h.click(ev);
     if (h.end) h.end(ev);
+    if (ev.moved && ed.sel && ed.selKind === 'areas') touch();     // أثناء السحب بُنيت المساحة وحدها: الآن الطرق المجاورة أيضاً
     commit(); rebuild(); ed.emit('select');
   };
   n.addEventListener('pointerup', up); n.addEventListener('pointercancel', up);
   layer.append(n);
 }
 
+// ---------------- إطار المحدَّد المتعدّد: صندوق أصفر حول كل عنصر، وحدود صفراء للطرق والمسارات ----------------
+const GMAT = new THREE.LineBasicMaterial({ color: 0xffd23f, depthTest: false, transparent: true, opacity: 0.95 });
+const GBOX = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
+let gviz = null, gStale = true;
+function roadOutline(sh, line) {
+  const N = sh.N, cl = sh.closed, A = [], B = [];
+  for (let i = 0; i < N; i++) {
+    const a = cl ? (i - 1 + N) % N : Math.max(0, i - 1), b = cl ? (i + 1) % N : Math.min(N - 1, i + 1);
+    let tx = sh.x[b] - sh.x[a], tz = sh.z[b] - sh.z[a]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+    const y = sh.y[i] + (sh.lift || 0) + 0.08;
+    A.push(sh.x[i] - tz * sh.hw, y, sh.z[i] + tx * sh.hw); B.push(sh.x[i] + tz * sh.hw, y, sh.z[i] - tx * sh.hw);
+  }
+  if (cl) { line(A, true); line(B, true); return; }
+  for (let i = N - 1; i >= 0; i--) A.push(B[3 * i], B[3 * i + 1], B[3 * i + 2]);
+  line(A, true);
+}
+function groupViz() {
+  gStale = false;
+  if (gviz) { ed.helpers.remove(gviz); gviz.traverse((o) => { if (o.geometry && o.geometry !== GBOX) o.geometry.dispose(); }); gviz = null; }
+  if (!ed.group.length || ed.playing) return;
+  const g = gviz = new THREE.Group();
+  const line = (arr, loop) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); const l = new (loop ? THREE.LineLoop : THREE.Line)(geo, GMAT); l.renderOrder = 50; g.add(l); };
+  for (const { e, kind } of ed.group) {
+    if (kind === 'roads') { const sh = ed.world.shapeOf(e); if (sh) roadOutline(sh, line); continue; }
+    if (e.points) { line(e.points.flat(), !!e.loop && e.points.length > 2); continue; }
+    const f = ed.world.frame(e); if (!f) continue;
+    const b = new THREE.LineSegments(GBOX, GMAT); b.renderOrder = 50; b.position.set(f.x, f.y, f.z); b.rotation.y = f.rot;
+    b.scale.set(Math.max(f.w, 0.05), Math.max(f.h, 0.05), Math.max(f.d, 0.05)); g.add(b);
+  }
+  ed.helpers.add(g);
+}
+
 function place() {
   if (stale && !active) { rebuild(); return; }
+  if (gStale) groupViz();
   const e = ed.sel;
   placeBox(ed.selBox, e && !ed.playing && !e.points && ed.selKind !== 'roads' ? ed.world.frame(e) : null);
   const W = innerWidth, Hh = innerHeight;
@@ -50,15 +85,51 @@ function place() {
   }
 }
 
-function rotHandle(getFrame, getDeg, setDeg, center) {
+const SPIN_TITLE = 'اسحب لتدويره بانسياب — ومع Shift يدور بخطوات 15°';
+/** زاوية التدوير من السحب: بانسياب (عُشر درجة)، أو بخطوات 15° مع Shift */
+const smoothDeg = (d, ev) => (ev.shift ? Math.round(d / 15) * 15 : Math.round(d * 10) / 10);
+function rotHandle(getFrame, getDeg, setDeg, center, smooth = false) {
   let a0 = 0, r0 = 0, c = null, y = 0;
   const ctr = () => { if (center) return center(); const f = getFrame(); return [f.x, f.z]; };
   H('rot', () => { const f = getFrame(), R = Math.hypot(f.w, f.d) / 2 + pad(), q = ctr(); return [q[0] + Math.sin(f.rot + Math.PI / 4) * R, f.y, q[1] + Math.cos(f.rot + Math.PI / 4) * R]; }, {
-    icon: 'arrows-clockwise', off: [-26, 12], title: 'تدوير',
+    icon: 'arrows-clockwise', off: [-26, 12], title: smooth ? SPIN_TITLE : 'تدوير',
     start(ev) { const f = getFrame(); c = ctr(); y = f.y; const p = planeHit(ev.ray, y); a0 = p ? Math.atan2(p.x - c[0], p.z - c[1]) : 0; r0 = getDeg(); },
-    drag(ev) { const p = planeHit(ev.ray, y); if (!p) return; setDeg(norm(snapAngle(r0 + (Math.atan2(p.x - c[0], p.z - c[1]) - a0) / DEG))); touch(); },
+    drag(ev) {
+      const p = planeHit(ev.ray, y); if (!p) return; const d = r0 + (Math.atan2(p.x - c[0], p.z - c[1]) - a0) / DEG;
+      setDeg(norm(smooth ? smoothDeg(d, ev) : snapAngle(d))); touch(ed.sel, ed.selKind, true);
+    },
     tip: () => r2(getDeg()) + '°',
   });
+}
+/** تدوير طريق أو عدّة عناصر معاً حول مركزها بانسياب: المقبض يدور مع المؤشّر، والعناصر تدور من حالتها الأصلية */
+function spinHandle(items, box, apply) {
+  let base = null, c = [0, 0], R = 0, a0 = 0, th = 0, phi = 0;
+  const away = () => Math.atan2(-Math.sin(rig.yaw) - Math.cos(rig.yaw), Math.sin(rig.yaw) - Math.cos(rig.yaw));   // أعلى يسار الشاشة: بعيداً عن الألواح
+  const ctr = () => { const b = box(); return b ? [(b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2] : [0, 0]; };
+  const rad = () => { const b = box(); return (b ? Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2 : 5) + pad(); };
+  H('rot', () => { const q = base ? c : ctr(), r = base ? R : rad(), a = (base ? phi : away()) + th; return [q[0] + Math.sin(a) * r, 0, q[1] + Math.cos(a) * r]; }, {
+    icon: 'arrows-clockwise', title: SPIN_TITLE,
+    start(ev) { c = ctr(); R = rad(); th = 0; phi = away(); const p = planeHit(ev.ray, 0); a0 = p ? Math.atan2(p.x - c[0], p.z - c[1]) : 0; base = items().map(({ e, kind }) => ({ e, kind, o: poseOf(e) })); },
+    drag(ev) {
+      const p = planeHit(ev.ray, 0); if (!p || !base) return;
+      th = smoothDeg(norm((Math.atan2(p.x - c[0], p.z - c[1]) - a0) / DEG), ev) * DEG;
+      for (const b of base) rotateFrom(b.e, b.kind, b.o, c[0], c[1], th); apply(false);
+    },
+    end(ev) { if (ev.moved && base) apply(true); base = null; th = 0; },
+    tip: () => r2(th / DEG) + '°',
+  });
+}
+/** مقبض في وسط المحدَّد المتعدّد يحرّكه كله */
+function groupMove() {
+  let g0 = null, base = null;
+  H('move', () => { const b = groupBounds(); return b ? [(b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2] : [0, 0, 0]; }, { icon: 'arrows-out-cardinal', title: 'اسحب لتحريك المحدَّد كله',
+    start(ev) { g0 = planeHit(ev.ray, 0); base = ed.group.map(({ e, kind }) => ({ e, kind, o: poseOf(e) })); },
+    drag(ev) { const q = planeHit(ev.ray, 0); if (!q || !g0) return; const dx = snap(q.x - g0.x), dz = snap(q.z - g0.z); for (const b of base) { setPose(b.e, b.o); shift(b.e, b.kind, dx, dz); } touchGroup(false); },
+    end(ev) { if (ev.moved) touchGroup(true); base = null; } });
+}
+function groupHandles() {
+  spinHandle(() => ed.group, () => groupBounds(), (final) => touchGroup(final));
+  groupMove();
 }
 /** مقابض الجوانب الأربعة لتغيير العرض والعمق (المباني والمساحات) */
 function sideHandles(getFrame, e, zi) {
@@ -72,7 +143,7 @@ function sideHandles(getFrame, e, zi) {
         const l = w2l(f0, p.x, p.z), half = (ax ? f0.d : f0.w) / 2, i = ax ? zi : 0;
         const nw = clamp(snap(sg * l[ax] + half, 0.5), 0.5, 1500), sh = sg * (nw - s0[i]) / 2;
         const q = l2w({ x: p0[0], z: p0[1], rot: f0.rot }, ax ? 0 : sh, ax ? sh : 0);
-        e.size[i] = nw; e.pos[0] = r2(q[0]); e.pos[e.pos.length - 1] = r2(q[1]); touch();
+        e.size[i] = nw; e.pos[0] = r2(q[0]); e.pos[e.pos.length - 1] = r2(q[1]); touch(ed.sel, ed.selKind, true);
       },
       tip: () => r2(e.size[0]) + ' × ' + r2(e.size[zi]) + ' م',
     });
@@ -82,7 +153,7 @@ function heightHandle(getTop, get, set, min = 0.3, o = {}) {
   let h0 = 0, v0 = null, c = null;
   H('top', getTop, { icon: 'arrows-vertical', off: [0, -30], title: o.title || 'اسحب للأعلى أو للأسفل لتغيير الارتفاع',
     start(ev) { c = getTop(); h0 = get(); v0 = verticalHit(ev.ray, c[0], c[2]); },
-    drag(ev) { const v = verticalHit(ev.ray, c[0], c[2]); if (v === null || v0 === null) return; set(clamp(snap(h0 + v - v0, 0.5), min, o.max ? o.max() : 400)); touch(); },
+    drag(ev) { const v = verticalHit(ev.ray, c[0], c[2]); if (v === null || v0 === null) return; set(clamp(snap(h0 + v - v0, 0.5), min, o.max ? o.max() : 400)); touch(ed.sel, ed.selKind, true); },
     tip: o.tip || (() => 'الارتفاع ' + r2(get()) + ' م') });
 }
 
@@ -130,7 +201,7 @@ function areaHandles(e) {
   if (!(e.type === 'water' && !e.road)) heightHandle(() => { const f = fr(); return [f.x, hillH(e), f.z]; }, () => hillH(e), (v) => { if (v > 0) e.height = v; else delete e.height; }, 0, {
     title: 'اسحب للأعلى لترفع الأرض فتصير تلّاً، وللأسفل لتعيدها سهلاً', max: () => hillMax(e),
     tip: () => { const h = hillH(e); return h > 0 ? 'ارتفاع التلّ ' + r2(h) + ' م' + (h >= hillMax(e) ? ' — الأقصى لهذا المقاس، كبّر المساحة لتلّ أعلى' : '') : 'سهل مسطّح — اسحب للأعلى'; } });
-  rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; });
+  rotHandle(fr, () => e.rot || 0, (v) => { e.rot = v; }, null, true);
 }
 /** أقرب طرف جدار آخر (للالتصاق عند رسم الغرف) */
 export function wallSnap(x, z, skip) {
@@ -185,6 +256,7 @@ function roadHandles(r) {
       end() { touch(r, 'roads'); }, tip: () => roadTip(r) });
   }
   moveAll(r, 'roads');
+  spinHandle(() => [{ e: r, kind: 'roads' }], () => { const sh = ed.world.shapeOf(r); return sh && sh.box; }, (final) => touch(r, 'roads', !final));
 }
 function moveAll(e, kind) {
   let g0 = null, base = null;
@@ -223,7 +295,9 @@ function rebuild() {
   stale = false;
   for (const h of list) h.el.remove(); list = [];
   const e = ed.sel, kind = ed.selKind;
-  if (e && !ed.playing) {
+  gStale = true;
+  if (ed.group.length && !ed.playing) { groupHandles(); for (const h of list) mount(h); }
+  else if (e && !ed.playing) {
     if (kind === 'roads') roadHandles(e); else if (kind === 'markers' && e.points) pathHandles(e);
     else if (kind === 'buildings') buildingHandles(e); else if (kind === 'walls') wallHandles(e);
     else if (kind === 'areas') areaHandles(e); else if (kind === 'objects') objectHandles(e); else if (kind === 'markers') markerHandles(e);
@@ -235,7 +309,7 @@ function rebuild() {
 export function initHandles() {
   layer = document.getElementById('handles');
   ed.on('select', rebuild); ed.on('map', rebuild); ed.on('play', rebuild);
-  ed.on('touch', () => { stale = true; });
+  ed.on('touch', () => { stale = true; gStale = true; });
   ed.on('render', place);
 }
 export const handleActive = () => !!active;

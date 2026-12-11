@@ -47,12 +47,16 @@ export class World {
   }
   rankOf(e) { if (!this.rank || !this.rank.has(e._id)) this._ranks(); return this.rank.get(e._id) ?? 0; }
   /** المساحة الظاهرة عند (x,z): الأعلى رتبةً (والتلّ الأعلى فوق ما يغطّيه) */
+  /** هل النقطة (x,z) داخل شكل المساحة (مستطيلاً أو دائرة، بدورانها)؟ */
+  inArea(a, x, z) {
+    const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
+    return a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd;
+  }
   areaAt(x, z) {
     const m = this.map; if (!m) return null; let top = null, th = -1, tr = -1;
     for (const a of m.areas) {
-      const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
-      const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
-      if (!(a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd)) continue;
+      if (!this.inArea(a, x, z)) continue;
       const h = a.height > 0 ? hillAt(a, x, z) : 0, r = this.rankOf(a);
       if (h > th + 1e-4 || (Math.abs(h - th) <= 1e-4 && r > tr)) { th = h; tr = r; top = a; }
     }
@@ -208,8 +212,22 @@ export class World {
       const v = this.views.get(e._id), was = !!(v && v.hill), ob = kind === 'areas' && v ? v.box2 : null;
       this._build(kind, e);
       if (kind === 'areas' && (was || e.height > 0)) this.restick();    // تغيّر التلّ: ما فوقه يتبع سطحه
-      if (kind === 'areas') this._roadsNear(e, ob);
+      if (kind === 'areas' && !fast) this._roadsNear(e, ob);           // أثناء السحب (fast) تُؤجَّل الطرق المجاورة إلى نهايته
     }
+  }
+  /** يعيد بناء عدّة عناصر معاً (تحريك المحدَّد أو تدويره): أثناء السحب تُبنى هي وحدها، وفي النهاية (final) تُعاد الطرق كلها مرّة واحدة */
+  refreshMany(items, final = false) {
+    let lay = false, hill = false;
+    for (const { e, kind } of items) {
+      if (kind === 'roads') { this._shape(e); if (!final) this._build('roads', e); lay = true; continue; }
+      const v = this.views.get(e._id); if (v && v.hill) hill = true;
+      this._build(kind, e);
+      if (kind === 'areas') {
+        lay = true; if (e.height > 0) hill = true;
+        if (final) { const R = Math.hypot(e.size[0], e.size[1]) / 2 + 6, w = this.views.get(e._id); if (w) w.box2 = [e.pos[0] - R, e.pos[1] - R, e.pos[0] + R, e.pos[1] + R]; }
+      }
+    }
+    if (final && lay) this.refreshAllRoads(); else if (lay || hill) this.restick();
   }
   refreshAllRoads() { for (const r of this.map.roads) this._shape(r); for (const r of this.map.roads) this._build('roads', r); this.restick(); }
   refreshEnv() { this.env.apply(this.map.world); for (const r of this.map.roads) if (!r.edge) this._build('roads', r); }

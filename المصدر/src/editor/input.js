@@ -1,6 +1,6 @@
 // الإدخال: الماوس واللمس ولوحة المفاتيح → الكاميرا أو الأداة الفعّالة
 import { ed } from './core.js';
-import { rig, rayAt, planeHit, groundHit } from './view.js';
+import { rig, rayAt, planeHit, groundHit, pick } from './view.js';
 
 const P = new Map();
 let g = null; // الحركة الجارية: tool | pan | orbit | pinch
@@ -47,6 +47,8 @@ export function initInput() {
     if (e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && e.altKey))) { g = { kind: 'orbit', st, lx: e.clientX, ly: e.clientY }; cv.style.cursor = 'grabbing'; return; }
     if (e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && ed.keys.Space))) { e.preventDefault(); g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY) }; cv.style.cursor = 'grabbing'; return; }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Ctrl مع النقر على عنصر، من أي أداة رسم: ننتقل إلى «تحريك» ليُضاف العنصر إلى المحدَّد
+    if ((e.ctrlKey || e.metaKey) && ed.setTool && !['select', 'paint', 'erase'].includes(ed.tool) && pick(rayAt(e.clientX, e.clientY))) ed.setTool('select');
     const t = tool(), r = t && t.down ? t.down(mkEvent(e, st)) : 'pan';
     if (r === 'pan') g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY), viaTool: true };
     else g = { kind: 'tool', st };
