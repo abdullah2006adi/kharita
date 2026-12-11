@@ -83,11 +83,11 @@ export class Env {
     ground.receiveShadow = true; ground.userData.ground = true; ground.name = 'ground'; g.add(ground); this.ground = ground;
     // ما خلف الحدود
     const outName = GROUNDS[world.outside] ? world.outside : (GROUNDS[world.ground] ? world.ground : 'grass');
-    const O = GROUNDS[outName], ot = outName === world.ground ? t : O.tile * 3, B = 4500;   // الأرض نفسها: لا يظهر مربّع في الوسط
-    mb = new MeshBuilder();
-    mb.quad([-B, 0, B], [B, 0, B], [B, 0, -B], [-B, 0, -B], null, [[-B / ot, B / ot], [B / ot, B / ot], [B / ot, -B / ot], [-B / ot, -B / ot]]);
+    const O = GROUNDS[outName], ot = outName === world.ground ? t : O.tile * 3;   // الأرض نفسها: لا يظهر مربّع في الوسط
     const outHex = outName === world.ground && world.groundColor ? world.groundColor : O.color;
-    const out = new THREE.Mesh(mb.geometry(), surfaceMat(O.tex, outHex, 0, groundOpts(O))); out.position.y = -0.06; out.receiveShadow = false; out.userData.ground = true; out.name = 'outside'; g.add(out);
+    // الفراغ مفتوح: أرض واسعة تتبع الكاميرا أينما ذهبت (إحداثيات خامتها من موضعها في العالم فلا تقفز)
+    const out = new THREE.Mesh(this._outGeo(0, 0, ot), surfaceMat(O.tex, outHex, 0, groundOpts(O))); out.position.y = -0.06; out.receiveShadow = false; out.userData.ground = true; out.name = 'outside'; g.add(out);
+    this.outside = out; this._ot = ot; this._oc = [0, 0];
     // السور
     this.colliders = [];
     if (world.border === 'wall') {
@@ -157,9 +157,20 @@ export class Env {
     this.stars.geometry.setDrawRange(0, k / 3); this.stars.geometry.attributes.position.needsUpdate = true;
   }
 
+  /** مربّع الأرض الواسعة حول (cx,cz): نصف ضلعه 4500 م، وإحداثيات خامته من موضعه في العالم */
+  _outGeo(cx, cz, ot) {
+    const B = 4500, mb = new MeshBuilder(), x0 = cx - B, x1 = cx + B, z0 = cz - B, z1 = cz + B;
+    mb.quad([x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0], null, [[x0 / ot, z1 / ot], [x1 / ot, z1 / ot], [x1 / ot, z0 / ot], [x0 / ot, z0 / ot]]);
+    return mb.geometry();
+  }
   /** يُنادى كل إطار: السماء تتبع الكاميرا، والظل يتبع نقطة الاهتمام، والماء يتحرّك */
   update(dt, camera, focus, radius = 60) {
     this.sky.position.copy(camera.position); this.stars.position.copy(camera.position);
+    const of = focus || camera.position;
+    if (this.outside && (Math.abs(of.x - this._oc[0]) > 1500 || Math.abs(of.z - this._oc[1]) > 1500)) {   // ابتعدت الكاميرا: تنتقل الأرض الواسعة معها
+      const cx = Math.round(of.x / 500) * 500, cz = Math.round(of.z / 500) * 500;
+      this.outside.geometry.dispose(); this.outside.geometry = this._outGeo(cx, cz, this._ot); this._oc = [cx, cz];
+    }
     const st = skyTextures(), u = this.skyMat.uniforms; u.uReady.value = st.pano.userData.ready && (u.uPhoto.value > 0.5 || st.cloud.userData.ready) ? 1 : 0;
     if (this.stars.visible) this._stars();
     const f = focus || camera.position, sc = this.sun.shadow.camera;

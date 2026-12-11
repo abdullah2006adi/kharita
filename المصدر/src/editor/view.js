@@ -1,7 +1,7 @@
 // العرض: المشهد، الكاميرا السهلة، حلقة الرسم، والتقاط العناصر تحت المؤشّر
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { World, clamp, pathCurve, hillH, hillAt } from '../kit/index.js';
+import { World, clamp, pathCurve, hillH, hillAt, contentBounds } from '../kit/index.js';
 import { ed } from './core.js';
 
 const _rc = new THREE.Raycaster(), _v2 = new THREE.Vector2(), _v = new THREE.Vector3();
@@ -18,10 +18,10 @@ export const rig = {
     if (instant) { this.target.copy(g.target); this.yaw = g.yaw; this.pitch = g.pitch; this.dist = g.dist; this.apply(); }
     ed.invalidate();
   },
-  limit() {
-    const g = this.g, s = ed.map ? ed.map.world.size : [400, 400];
+  limit() {                                     // الفراغ مفتوح: تصل الكاميرا إلى أي مكان
+    const g = this.g;
     g.pitch = clamp(g.pitch, 0.12, 1.53); g.dist = clamp(g.dist, 4, 2600);
-    g.target.x = clamp(g.target.x, -s[0] / 2 - 300, s[0] / 2 + 300); g.target.z = clamp(g.target.z, -s[1] / 2 - 300, s[1] / 2 + 300);
+    g.target.x = clamp(g.target.x, -60000, 60000); g.target.z = clamp(g.target.z, -60000, 60000);
     g.target.y = clamp(g.target.y, 0, 200);
   },
   apply() {
@@ -48,6 +48,7 @@ export const rig = {
   frame(box, instant) {
     const s = ed.map.world.size;
     let cx = 0, cz = 0, w = s[0], d = s[1];
+    if (!box) box = contentBounds(ed.map);       // «أظهر الخريطة كلها»: كل ما رُسم فيها
     if (box) { cx = (box.x0 + box.x1) / 2; cz = (box.z0 + box.z1) / 2; w = Math.max(10, box.x1 - box.x0); d = Math.max(10, box.z1 - box.z0); }
     const asp = ed.camera.aspect || 1.6, t = Math.tan(25 * Math.PI / 180);
     const dist = Math.max(w / 2 / (t * asp), d / 2 / t * Math.max(0.55, Math.sin(this.g.pitch))) * 1.22;

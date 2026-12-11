@@ -3,7 +3,7 @@ import { ed, PALETTE } from './core.js';
 import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr } from './actions.js';
+import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList } from './actions.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
@@ -43,13 +43,6 @@ function styToRoad(v, r, isDefaults) {
 /** يطبّق ستايلاً على مساحة (أو على إعدادات أداة المساحة) */
 function styToArea(v, a) { const k = v.slice(2); if (v[0] === 'r') { presetToArea(k, a); a.shape = 'rect'; } else { a.type = k; delete a.road; delete a.color; } if (!isWater(a)) { delete a.depth; delete a.waves; } }
 const isWater = (a) => a.type === 'water' && !a.road;
-/** طبقات الطرق والمساحات معاً، من الأسفل إلى الأعلى (كما يرسمها العالم) */
-function layerList() {
-  const m = ed.map, L = [];
-  m.areas.forEach((a, i) => L.push([a, Number.isFinite(a.z) ? a.z : i, 0, i]));
-  m.roads.forEach((r, i) => L.push([r, Number.isFinite(r.z) ? r.z : 1e6 + i, 1, i]));
-  return L.sort((p, q) => p[1] - q[1] || p[2] - q[2] || p[3] - q[3]).map((p) => p[0]);
-}
 function layerBox(o) {
   if (o.points) { const sh = ed.world.shapeOf(o); if (sh) return [sh.box.x0, sh.box.z0, sh.box.x1, sh.box.z1]; }
   const R = Math.hypot(o.size[0], o.size[1]) / 2; return [o.pos[0] - R, o.pos[1] - R, o.pos[0] + R, o.pos[1] + R];

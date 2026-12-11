@@ -210,7 +210,7 @@ function drive(dt) {
     else if (both) S.slope += (raw - S.slope) * Math.min(1, dt * 14);
     S.vy = vf * (both ? raw : S.slope);                  // السرعة العمودية من ميل الأرض تحت السيارة الآن، لا من الميل الممهَّد المتأخر (وإلا قفزت عند قمّة الجسر)
   } else { S.y = free; S.vy -= G * dt; S.ground = false; }
-  const ws = ed.map.world.size; if (S.y < -30 || Math.abs(S.x) > ws[0] / 2 + 400 || Math.abs(S.z) > ws[1] / 2 + 400) spawn();
+  if (S.y < -30) spawn();                               // الفراغ مفتوح: لا تعود السيارة إلى البداية مهما ابتعدت
   const tp = S.ground ? -Math.atan(S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
   S.pitch += (tp - S.pitch) * Math.min(1, dt * (S.ground ? 12 : 3));
   // الميل الجانبي مع الأرض: فوق سفح التلّ تميل السيارة مع المنحدر

@@ -203,3 +203,25 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 .cmenu .cm{height:42px;padding:0 16px;border-radius:10px;background:#eef1f6;font-size:15px;font-weight:800;display:flex;align-items:center;gap:7px}
 .cmenu .cm:hover{background:var(--acc);color:#fff}
 .cmenu .cm span{display:flex;width:20px;height:20px}
+
+/* ---------- نافذة الطبقات (فوق أزرار الكاميرا) ---------- */
+#layers{position:fixed;inset-inline-end:12px;bottom:172px;width:214px;background:var(--card);border-radius:var(--r);box-shadow:var(--sh);z-index:10;display:flex;flex-direction:column;max-height:calc(100% - 262px);overflow:hidden}
+.lhead{display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:800;font-size:15px;width:100%;flex:none}
+.lhead>span{display:grid;flex:none}
+.lhead small{margin-inline-start:auto;background:#eef1f6;border-radius:999px;padding:0 8px;font-size:12px;color:var(--mut);font-weight:800}
+.lcar{color:var(--mut)}
+.lempty{padding:0 14px 12px;color:var(--mut);font-size:13px;font-weight:600}
+.llist{overflow-y:auto;padding:0 6px 8px;position:relative;scrollbar-width:thin}
+.lrow{display:flex;align-items:center;gap:7px;padding:5px 6px;border-radius:10px;cursor:pointer;touch-action:none;-webkit-user-select:none;user-select:none;font-weight:700;font-size:13.5px}
+.lrow:hover{background:#f3f5f9}
+.lrow.on{background:#fff0e6;box-shadow:inset 0 0 0 1.5px var(--acc)}
+.lrow.drag{opacity:.4}
+.lgrip{color:#a3acb9;cursor:grab;display:grid;font-size:14px;flex:none}
+.lthumb{width:26px;height:26px;border-radius:7px;object-fit:cover;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.12)}
+.lname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lkind{color:var(--mut);font-size:11px;font-weight:700;flex:none}
+.ldrop{position:absolute;inset-inline:8px;height:3px;border-radius:2px;background:var(--acc);pointer-events:none;top:0}
+body.has-layers #bottom{left:calc(50% + 68px);max-width:calc(100% - 340px)}
+body.has-layers .chips.many{max-width:min(1000px,calc(100vw - 380px))}
+body.playing #layers{display:none!important}
+@media(max-width:720px){#layers{bottom:auto;top:372px;inset-inline-end:8px;width:180px;max-height:calc(100% - 500px);z-index:12}body.has-layers #bottom{left:auto;max-width:calc(100% - 84px)}}

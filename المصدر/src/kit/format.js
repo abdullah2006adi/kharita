@@ -125,7 +125,7 @@ export function normalizeMap(raw) {
   for (const k in raw) if (!(k in m) && k !== 'about') m[k] = raw[k]; // مفاتيح غير معروفة تبقى كما هي
   const w = raw.world || {};
   m.world = { ...w };
-  m.world.size = vec(w.size, 2, DEFAULTS.world.size).map((v) => Math.max(40, Math.min(4000, v)));
+  m.world.size = vec(w.size, 2, DEFAULTS.world.size).map((v) => Math.max(40, Math.min(MAX_WORLD, v)));
   m.world.ground = GROUNDS[w.ground] ? w.ground : DEFAULTS.world.ground;
   m.world.border = BORDERS[w.border] ? w.border : DEFAULTS.world.border;
   m.world.sky = SKIES[w.sky] ? w.sky : DEFAULTS.world.sky;
@@ -259,6 +259,29 @@ export function serializeMap(map, opts = {}) {
 
 /** لقطة داخلية للتراجع والحفظ التلقائي (تحتفظ بالمعرّفات) */
 export function snapshot(map) { return JSON.stringify(map); }
+
+/** أقصى حجم للعالم بالمتر (الفراغ في المحرّر مفتوح، وهذا ما يُكتب في الملف) */
+export const MAX_WORLD = 20000;
+/** الصندوق المحيط بكل ما في الخريطة { x0, z0, x1, z1 }، أو null إن كانت فارغة */
+export function contentBounds(m) {
+  let b = null;
+  const P = (x, z, r = 0) => { if (!b) b = { x0: x - r, z0: z - r, x1: x + r, z1: z + r }; else { b.x0 = Math.min(b.x0, x - r); b.z0 = Math.min(b.z0, z - r); b.x1 = Math.max(b.x1, x + r); b.z1 = Math.max(b.z1, z + r); } };
+  for (const r of m.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2);
+  for (const a of m.areas || []) P(a.pos[0], a.pos[1], Math.hypot(a.size[0], a.size[1]) / 2);
+  for (const o of m.buildings || []) P(o.pos[0], o.pos[o.pos.length - 1], Math.hypot(o.size[0], o.size[2]) / 2);
+  for (const w of m.walls || []) { P(w.from[0], w.from[1]); P(w.to[0], w.to[1]); }
+  for (const o of m.objects || []) P(o.pos[0], o.pos[o.pos.length - 1], 3);
+  for (const k of m.markers || []) { if (k.points) for (const p of k.points) P(p[0], p[2]); else if (k.pos) P(k.pos[0], k.pos[k.pos.length - 1], 3); }
+  return b;
+}
+/** يكبّر world.size (ولا يصغّره) ليحيط بكل ما في الخريطة مع هامش، فتبقى صحيحة في اللعبتين. يعيد true إن تغيّر */
+export function fitWorldSize(m, margin = 30) {
+  const b = contentBounds(m); if (!b) return false;
+  const need = (h) => Math.min(MAX_WORLD, Math.ceil((2 * (h + margin)) / 50) * 50), s = m.world.size;
+  const nx = Math.max(s[0], need(Math.max(-b.x0, b.x1))), nz = Math.max(s[1], need(Math.max(-b.z0, b.z1)));
+  if (nx === s[0] && nz === s[1]) return false;
+  m.world.size = [nx, nz]; return true;
+}
 export function restore(str) {
   const m = JSON.parse(str), seen = new Set();
   // المعرّفات المحفوظة من جلسة سابقة: يتقدّم العدّاد بعدها، وإلا أخذ العنصر الجديد معرّف عنصر قديم فاختلطا

@@ -1,5 +1,5 @@
 // التراجع والإعادة: لقطات نصية خفيفة من الخريطة (حتى 200 خطوة)
-import { snapshot, restore } from '../kit/index.js';
+import { snapshot, restore, fitWorldSize } from '../kit/index.js';
 import { ed } from './core.js';
 
 const H = { stack: [], idx: -1, max: 200 };
@@ -7,6 +7,7 @@ const H = { stack: [], idx: -1, max: 200 };
 export function resetHistory() { H.stack = [snapshot(ed.map)]; H.idx = 0; ed.emit('history'); }
 /** يثبّت التعديل الحالي كخطوة. يعيد false إن لم يتغيّر شيء */
 export function commit() {
+  if (fitWorldSize(ed.map)) ed.world.refreshEnv();      // ما رُسم خارج الحدود القديمة: تتّسع الخريطة لتحيط به (الفراغ مفتوح)
   const s = snapshot(ed.map);
   if (s === H.stack[H.idx]) return false;
   H.stack.length = H.idx + 1; H.stack.push(s);

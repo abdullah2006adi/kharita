@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ed, snap } from './core.js';
 import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
-import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr } from './actions.js';
+import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked } from './actions.js';
 import { revert } from './history.js';
 import { ROAD_TYPES, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG } from '../kit/index.js';
 import { toast, tip } from './dom.js';
@@ -24,39 +24,46 @@ function perp(p, a, b) { // بُعد النقطة p عن الخط a→b
   const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz); if (L < 1e-6) return dist2(p, a);
   return Math.abs((p[0] - a[0]) * dz - (p[1] - a[1]) * dx) / L;
 }
-const movable = (kind) => kind === 'objects' || kind === 'buildings' || kind === 'walls' || kind === 'markers';
 
 // ---------------- التحديد والتحريك ----------------
+/** يبدأ سحب عدّة عناصر (أو طريق أو مساحة وحدها) معاً: تتحرك كلها بالمقدار نفسه على الأرض */
+function startItems(st, ev, L) {
+  const p0 = st.p0 || planeHit(ev.ray, 0); if (!p0) return false;
+  Object.assign(st, { mode: 'items', p0, dx: 0, dz: 0, items: L.slice(), base: L.map((g) => ({ e: g.e, kind: g.kind, o: poseOf(g.e) })) });
+  return true;
+}
 const selectTool = {
   id: 'select', name: 'تحريك', icon: 'hand-pointing', st: null,
   hint() {
     if (ed.group.length) return 'المحدَّد: ' + countAr(ed.group.length) + ' · اسحب أحدها لتحريكها معاً، والدائرة البنفسجية لتدويرها · Ctrl مع النقر يضيف عنصراً أو يزيله';
     return ed.sel ? 'اسحب العنصر لتحريكه، واسحب الدوائر حوله لتدويره أو تكبيره أو رفعه · Ctrl مع النقر يحدّد أكثر من عنصر'
-      : 'اضغط أي عنصر لتحديده، ومع Ctrl تحدّد أكثر من عنصر (Ctrl+A للكل) · اسحب الأرض للتنقّل · الزر الأيمن للتدوير · العجلة للتقريب';
+      : 'اسحب أي عنصر لتحريكه، ومع Ctrl تحدّد أكثر من عنصر (Ctrl+A للكل) · للتنقّل اسحب مكاناً فارغاً أو بزر العجلة · الزر الأيمن للتدوير';
   },
   down(ev) {
     const hit = pick(ev.ray); this.st = { hit, ctrl: ev.ctrl };
-    if (!hit || ev.ctrl) return 'pan';            // Ctrl مع النقر: يُضاف العنصر إلى المحدَّد أو يُزال منه عند الإفلات
+    if (!hit) return 'pan';
+    if (ev.ctrl) { this.st.p0 = planeHit(ev.ray, 0); return; }   // Ctrl: النقر يضيف العنصر أو يزيله، والسحب يحرّكه مع المحدَّد
     const { e, kind } = hit;
-    if (ed.group.length && inGroup(e)) {          // سحب أحد المحدَّدات: تتحرك كلها معاً
-      const p0 = planeHit(ev.ray, 0); if (!p0) return 'pan';
-      Object.assign(this.st, { mode: 'group', p0, dx: 0, dz: 0, base: ed.group.map((g) => ({ e: g.e, kind: g.kind, o: poseOf(g.e) })) });
-      return;
-    }
+    if (ed.group.length && inGroup(e)) { if (!startItems(this.st, ev, ed.group)) return 'pan'; return; }   // سحب أحد المحدَّدات: تتحرك كلها معاً
     if (e.points && kind === 'markers') { select(e, kind, hit.index === undefined ? -1 : hit.index); return 'pan'; }
-    if (kind === 'roads' || (kind === 'areas' && ed.sel !== e)) return 'pan';
     select(e, kind);
+    if (kind === 'roads' || kind === 'areas') { if (!startItems(this.st, ev, [{ e, kind }])) return 'pan'; return; }   // الطريق والمساحة تتحرك بسحبها مباشرة
     const f = ed.world.frame(e), sticky = (kind === 'objects' || kind === 'markers') && e.pos.length === 2, y = f ? f.y : 0;
     const p0 = sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, y); if (!p0) return 'pan';
     Object.assign(this.st, { mode: 'move', sticky, y, p0, orig: kind === 'walls' ? [e.from.slice(), e.to.slice()] : [e.pos[0], e.pos[e.pos.length - 1]] });
   },
   move(ev) {
     const st = this.st; if (!st || !ev.moved) return;
-    if (st.mode === 'group') {
+    if (st.ctrl && !st.mode) {                     // Ctrl مع السحب: يُضاف العنصر إلى المحدَّد ثم يتحرك المحدَّد كله
+      if (!st.hit) return;
+      if (st.hit.e !== ed.sel && !inGroup(st.hit.e)) toggleSelect(st.hit.e, st.hit.kind);
+      if (!startItems(st, ev, picked())) { st.mode = 'none'; return; }
+    }
+    if (st.mode === 'items') {
       const p = planeHit(ev.ray, 0); if (!p) return;
       const dx = snap(p.x - st.p0.x), dz = snap(p.z - st.p0.z); if (dx === st.dx && dz === st.dz) return;
       st.dx = dx; st.dz = dz; for (const b of st.base) { setPose(b.e, b.o); shift(b.e, b.kind, dx, dz); }
-      ed.canvas.style.cursor = 'grabbing'; touchGroup(false); return;
+      ed.canvas.style.cursor = 'grabbing'; touchGroup(false, st.items); return;
     }
     if (st.mode !== 'move') return;
     const e = ed.sel, kind = ed.selKind, p = st.sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, st.y); if (!p || !e) return;
@@ -69,18 +76,22 @@ const selectTool = {
   },
   up(ev) {
     const st = this.st; this.st = null; if (!st) return;
-    if (st.mode === 'group') { if (ev.moved) { touchGroup(true); commit(); } else select(st.hit.e, st.hit.kind); hint(); return; }
+    if (st.mode === 'items') {
+      if (ev.moved && (st.dx || st.dz)) { touchGroup(true, st.items); commit(); }
+      else if (!ev.moved && !st.ctrl && ed.group.length && st.hit) select(st.hit.e, st.hit.kind);   // نقرة على أحد المحدَّدات: يُحدَّد وحده
+      hint(); return;
+    }
     if (st.mode === 'move') { if (ev.moved) commit(); return; }
     if (ev.moved) return;
     if (st.ctrl) { if (st.hit) toggleSelect(st.hit.e, st.hit.kind); hint(); return; }
     if (st.hit) select(st.hit.e, st.hit.kind, st.hit.index === undefined ? -1 : st.hit.index); else deselect(); hint();
   },
-  cancel() { this.st = null; revert(); },
+  cancel() { const st = this.st; this.st = null; if (st && st.mode) revert(); },
   hover(ev) {
     ed.lastGround = ev.ground;
     const hit = pick(ev.ray), mine = hit && (hit.e === ed.sel || inGroup(hit.e));
     placeBox(ed.hoverBox, hit && !mine && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null);
-    ed.canvas.style.cursor = hit ? (ev.ctrl ? 'copy' : movable(hit.kind) || mine ? 'grab' : 'pointer') : '';
+    ed.canvas.style.cursor = hit ? (ev.ctrl ? 'copy' : 'grab') : '';
     ed.invalidate();
   },
   exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },

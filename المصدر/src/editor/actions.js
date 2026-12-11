@@ -31,6 +31,13 @@ export function toggleSelect(e, kind) {
 }
 /** Ctrl+A: كل ما في الخريطة. يعيد عدد العناصر */
 export function selectAll() { const L = []; for (const k of KINDS) for (const e of ed.map[k]) L.push({ e, kind: k }); setGroup(L); return L.length; }
+/** طبقات الطرق والمساحات معاً، من الأسفل إلى الأعلى (كما يرسمها العالم) */
+export function layerList() {
+  const m = ed.map, L = [];
+  m.areas.forEach((a, i) => L.push([a, Number.isFinite(a.z) ? a.z : i, 0, i]));
+  m.roads.forEach((r, i) => L.push([r, Number.isFinite(r.z) ? r.z : 1e6 + i, 1, i]));
+  return L.sort((p, q) => p[1] - q[1] || p[2] - q[2] || p[3] - q[3]).map((p) => p[0]);
+}
 /** الصندوق المحيط بالعنصر على الأرض [x0, z0, x1, z1] */
 export function boundsOf(e, kind) {
   if (kind === 'roads') { const sh = ed.world.shapeOf(e); if (sh) return [sh.box.x0, sh.box.z0, sh.box.x1, sh.box.z1]; }
