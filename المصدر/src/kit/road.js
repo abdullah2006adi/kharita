@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
-import { surfaceMat, vertexMat, lineMat, groundOpts, layerY } from './materials.js';
+import { surfaceMat, vertexMat, lineMat, groundOpts, layerY, layerOrder } from './materials.js';
 import { waterMaterial } from './water.js';
 import { WATER_DEPTH, waterBank } from './terrain.js';
 
@@ -245,17 +245,19 @@ export function buildRoad(shape, ctx = {}) {
   const Fe = Math.min(4.5, Math.max(1.2, hw * 0.6)), inn = Math.max(0, hw - Fe), out = hw + Fe * 1.3;
   const cols = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw], nc = cols.length;
   const pos = new Float32Array(rows * nc * 3), uv = new Float32Array(rows * nc * 2), idx = [];
-  const aE = soft ? new Float32Array(rows * nc * 4) : null, aS = soft ? new Float32Array(rows * nc) : null;
+  const aE = soft ? new Float32Array(rows * nc * 4) : null, aS = soft ? new Float32Array(rows * nc) : null, aPw = new Float32Array(rows * nc * 3);
+  // وزن إحداثيات العالم للخامة: 1 على المستوي (ومنه داخل المنعطف الحادّ حيث لا يصلح إحداثي الطريق)، و0 على المنحدر الحادّ
+  const flatW = (i) => { const a = closed ? (i - 1 + N) % N : Math.max(0, i - 1), b = closed ? (i + 1) % N : Math.min(N - 1, i + 1), ds = Math.hypot(x[b] - x[a], z[b] - z[a]); const t = Math.min(1, Math.max(0, ((ds > 1e-6 ? Math.abs(y[b] - y[a]) / ds : 0) - 0.15) / 0.2)); return 1 - t * t * (3 - 2 * t); };
   const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && (y[i] >= 0.08 || !side) ? Math.max(-hw, Math.min(hw, o)) : o; };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
   const colP = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offsetCurve(shape, offs); });
   for (let r = 0; r < rows; r++) {
     const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
-    const endD = closed ? 1e4 : Math.min(sv, shape.total - sv);
+    const endD = closed ? 1e4 : Math.min(sv, shape.total - sv), fw = flatW(i);
     for (let c = 0; c < nc; c++) {
       const o = cols[c], k = r * nc + c, side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0;
       const oo = offOf(i, o);
       pos.set([colP[c][2 * i], yy, colP[c][2 * i + 1]], k * 3);
-      uv.set([(hw - oo) / tile, v], k * 2);
+      uv.set([(hw - oo) / tile, v], k * 2); aPw.set([colP[c][2 * i] / tile, colP[c][2 * i + 1] / tile, fw], k * 3);
       if (soft) { aE.set([oo, hw, sv, endD], k * 4); aS[k] = ground * side; }
     }
     if (r < rows - 1) for (let c = 0; c < nc - 1; c++) { const a = r * nc + c, b = a + nc; idx.push(a, a + 1, b, a + 1, b + 1, b); }
@@ -263,12 +265,14 @@ export function buildRoad(shape, ctx = {}) {
   const sg = new THREE.BufferGeometry();
   sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   if (soft) { sg.setAttribute('aE', new THREE.BufferAttribute(aE, 4)); sg.setAttribute('aSoft', new THREE.BufferAttribute(aS, 1)); }
+  if (!wet) sg.setAttribute('aPw', new THREE.BufferAttribute(aPw, 3));
   sg.setIndex(idx); sg.computeVertexNormals();
-  const sx = soft && !wet ? { soft: true, ruts: !paved } : null;
+  const sx = { pw: true, ...(soft && !wet ? { soft: true, ruts: !paved } : null) };
   // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
   const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4 })
     : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx, layer: rank }) : surfaceMat(T.tex, shape.road.color || T.color, 2, { ...(sx || {}), layer: rank }));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
+  if (soft || wet) surf.renderOrder = layerOrder(rank);              // الشفاف يُرسم بترتيب طبقته: لا يحجب طرفُ طريقٍ الطريقَ الذي تحته عند التقاطع
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
   if (T.marks && width >= 5 && (!G || /^asphalt/.test(shape.road.ground))) {   // الخطوط على الأسفلت فقط
@@ -321,28 +325,41 @@ export function buildRoad(shape, ctx = {}) {
     }
   }
   if (!closed) for (const i of [0, N - 1]) if (y[i] > 0.08) mb.quad(L(i, bot(i)), L(i, y[i] + yo), R(i, y[i] + yo), R(i, bot(i)), C_SIDE);
-  // أعمدة الجسر
-  shape.pillars.length = 0;
+  // أعمدة الجسر: رأس العمود (العارضة) تحت سطح الجسر مباشرةً ويميل بميله (فلا يتدلّى تحته ولا يبرز منه)، والعمود يصعد من الأرض إلى العارضة
+  shape.pillars.length = 0; shape.caps = [];
+  const prism = (b, t, col) => {                                         // جسم بثمانية رؤوس: b أسفل وt أعلى، كلٌّ أربع نقاط بالترتيب حول الجسم
+    mb.quad(t[0], t[1], t[2], t[3], col); mb.quad(b[3], b[2], b[1], b[0], col);
+    for (let k = 0; k < 4; k++) { const k2 = (k + 1) % 4; mb.quad(b[k], b[k2], t[k2], t[k], col); }
+  };
   let last = -Infinity;
   for (let i = 0; i < N; i++) {
     if (!deck(i)) { if (i && deck(i - 1)) last = -Infinity; continue; }
     if (last === -Infinity) { last = s[i] - 8; }
     if (s[i] - last < 16) continue;
     last = s[i];
-    // في المنحدر الحادّ يكون السطح أمام العمود وخلفه أخفض من نقطته: الرأس والعارضة تحت أخفض سطحٍ فوقهما فلا يبرزان منه
-    const ylo = (dist) => { let m = y[i]; for (let j = i - 1; j >= 0 && s[i] - s[j] <= dist + 2; j--) m = Math.min(m, y[j]); for (let j = i + 1; j < N && s[j] - s[i] <= dist + 2; j++) m = Math.min(m, y[j]); return m; };
-    const ang = Math.atan2(-nz[i], nx[i]), top = ylo(0.8) - DECK_T, beam = ylo(1.0) - DECK_T;
-    if (Math.min(top, beam) - 0.45 < 0.6) continue;                  // لا مكان لعمود هنا
+    const ia = closed ? (i - 1 + N) % N : Math.max(0, i - 1), ib = closed ? (i + 1) % N : Math.min(N - 1, i + 1);
+    const dA = Math.hypot(x[i] - x[ia], z[i] - z[ia]), dB = Math.hypot(x[ib] - x[i], z[ib] - z[i]);
+    const kA = dA > 1e-6 ? (y[i] - y[ia]) / dA : 0, kB = dB > 1e-6 ? (y[ib] - y[i]) / dB : kA;   // ميل السطح قبل النقطة وبعدها
+    const under = (a) => y[i] - DECK_T - 0.02 + (a < 0 ? kA : kB) * a;                          // بطن السطح على بعد a على طول الطريق
+    const tx = -nz[i], tz = nx[i], CD = 0.75, CH = 0.5, PD = 0.6;
+    if (under(-CD) - CH < 1.0 || under(CD) - CH < 1.0) continue;                                  // لا مكان لعمود هنا
     const offs = width >= 16 ? [-hw * 0.55, hw * 0.55] : [0];
     let any = false;
     for (const off of offs) {
       const pc = oc(off), px = pc[2 * i], pz = pc[2 * i + 1];      // داخل سطح الجسر حتى في المنعطف الحادّ
       if (other(px, pz, 0, shape)) continue;
-      mb.box(px, 0, pz, 1.2, Math.min(top, beam) - 0.45, 1.2, ang, C_PILLAR);
-      shape.pillars.push({ x: px, z: pz, r: 0.8, y0: 0, y1: top });
+      const P = (l, a, yy) => [px + nx[i] * l + tx * a, yy, pz + nz[i] * l + tz * a], h = 0.6;
+      prism([P(-h, -PD, 0), P(h, -PD, 0), P(h, PD, 0), P(-h, PD, 0)], [P(-h, -PD, under(-PD) - CH), P(h, -PD, under(-PD) - CH), P(h, PD, under(PD) - CH), P(-h, PD, under(PD) - CH)], C_PILLAR);
+      shape.pillars.push({ x: px, z: pz, r: 0.8, y0: 0, y1: Math.min(under(-PD), under(PD)) - CH });
       any = true;
     }
-    if (any) mb.box(x[i], beam - 0.45, z[i], width * 0.78, 0.45, 1.5, ang, C_PILLAR);
+    if (any) {
+      const half = width * 0.39, A = oc(half), B = oc(-half), ax = A[2 * i], az = A[2 * i + 1], bx = B[2 * i], bz = B[2 * i + 1];
+      const C = (qx, qz, a, yy) => [qx + tx * a, yy, qz + tz * a];
+      prism([C(ax, az, -CD, under(-CD) - CH), C(bx, bz, -CD, under(-CD) - CH), C(bx, bz, CD, under(CD) - CH), C(ax, az, CD, under(CD) - CH)],
+        [C(ax, az, -CD, under(-CD)), C(bx, bz, -CD, under(-CD)), C(bx, bz, CD, under(CD)), C(ax, az, CD, under(CD))], C_PILLAR);
+      shape.caps.push({ cx: (ax + bx) / 2, cz: (az + bz) / 2, hw: Math.hypot(ax - bx, az - bz) / 2, hd: CD, rot: Math.atan2(-nz[i], nx[i]), y0: Math.min(under(-CD), under(CD)) - CH, y1: Math.max(under(-CD), under(CD)) });
+    }
   }
   if (!mb.empty) {
     const m = new THREE.Mesh(mb.geometry(), vertexMat(THREE.DoubleSide));

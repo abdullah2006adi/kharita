@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { MeshBuilder, DEG, color, shade } from './util.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
 import { straightMarks } from './road.js';
-import { surfaceMat, groundOpts, layerY } from './materials.js';
+import { surfaceMat, groundOpts, layerY, layerOrder } from './materials.js';
 import { hillH, hillGeometry, waterMax, waterBeach, WATER_OUT, WAVE_AMP } from './terrain.js';
 import { waterMaterial } from './water.js';
 
@@ -119,7 +119,7 @@ function buildWater(a, index) {
   } else mb.quad([-hw - m, 0, hd + m], [hw + m, 0, hd + m], [hw + m, 0, -hd - m], [-hw - m, 0, -hd - m], null, [[0, 0], [1, 0], [1, 1], [0, 1]]);
   const mesh = new THREE.Mesh(mb.geometry(), waterMaterial({ hw, hd, depth: waterMax(a), beach: waterBeach(a), shape: a.shape === 'circle' ? 1 : 0, waves, color: a.color, layer: index }));
   mesh.position.set(a.pos[0], layerY(index), a.pos[1]);
-  mesh.rotation.y = (a.rot || 0) * DEG; mesh.renderOrder = 1; mesh.userData.water = true;
+  mesh.rotation.y = (a.rot || 0) * DEG; mesh.renderOrder = layerOrder(index); mesh.userData.water = true;
   return mesh;
 }
 

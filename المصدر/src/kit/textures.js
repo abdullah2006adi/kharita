@@ -6,7 +6,7 @@ function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.h
 function rng(seed) { let s = seed % 2147483647; if (s <= 0) s += 2147483646; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 function tex(c) {
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16;   // الأرض البعيدة تبقى حادّة (لا تتغبّش بزاوية النظر المائلة)
   return t;
 }
 const g255 = (v) => { v = Math.max(0, Math.min(255, v | 0)); return `rgb(${v},${v},${v})`; };
@@ -174,7 +174,7 @@ export function onPhotoLoad(fn) { _photoWait.add(fn); }
 export function photoReady(name) { for (const f of _photoWait) f(name); }
 function photo(name) {
   const img = new Image(), t = new THREE.Texture(img);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16;
   img.onload = () => { t.needsUpdate = true; for (const f of _photoWait) f(name); };
   img.src = PHOTOS[name];
   return t;

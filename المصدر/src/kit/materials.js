@@ -38,18 +38,21 @@ export const LAYERS = 60;
 const rk = (r) => Math.min(Math.max(0, r | 0), LAYERS);
 export const layerUnits = (r) => -(4 + 3 * rk(r));
 export const layerY = (r) => 0.012 + rk(r) * 0.002;
+/** ترتيب رسم الطبقة الشفافة (طريق بأطراف ناعمة، ماء): الأدنى أولاً، فلا يحجب طرفُ طبقةٍ عليا ما تحتها ولا العكس */
+export const layerOrder = (r) => -1000 + rk(r);
 export const areaUnits = layerUnits;
 export const MARKER_UNITS = -190, DECAL_UNITS = -196;
 /** سطح بخامة مكرّرة ولون (أرض، طريق، مساحة، جدار). offset: 1 مساحة (extra.layer ترتيبها) · 2 طريق */
 export function surfaceMat(texName, hex, offset = 0, extra) {
   const key = `s|${texName}|${hex}|${offset}|${extra ? JSON.stringify(extra) : ''}`;
   return get(key, () => {
-    const { bright, exact, soft, ruts, st, layer, ...rest } = extra || {};
+    const { bright, exact, soft, ruts, st, layer, pw, back, ...rest } = extra || {};
     const m = new THREE.MeshLambertMaterial({ map: texName ? getTexture(texName) : null, color: color(hex).clone(), ...rest });
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
-    if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st); }
+    if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st, !!pw); } else if (pw && m.map) planarLook(m);
     if (soft) softLook(m, !!ruts);
     if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
+    if (back) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 8; }   // أرض ما خلف الحدود: تحت أرض العالم دائماً
     return m;
   });
 }
@@ -61,13 +64,14 @@ export function surfaceMat(texName, hex, offset = 0, extra) {
  * st = [مدى الدوران بالراديان، ضلع الرقعة بوحدة البلاطة، حدّة المزج، تعرّج الحدود، تفاوت المقياس]
  */
 const ST_DEFAULT = [6.2832, 0.55, 2.5, 0.3, 0.14, 0.38];
-function photoLook(m, exact, st) {
+function photoLook(m, exact, st, pw) {
   const [ROT, EDGE, GAM, WARP, SCV, MAC] = ST_DEFAULT.map((d, i) => Number(st && st[i] != null ? st[i] : d).toFixed(4));
   m.color.multiplyScalar(1.1);
-  m.customProgramCacheKey = () => 'photo-stoch2' + (exact ? '-exact' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
+  m.customProgramCacheKey = () => 'photo-stoch2' + (exact ? '-exact' : '') + (pw ? '-pw' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
   m.onBeforeCompile = (sh, renderer) => {
     const inv = exact && m.toneMapped && renderer && renderer.toneMapping === THREE.ACESFilmicToneMapping;   // المعكوس خاصّ بمنحنى ACES
     const grad = !renderer || renderer.capabilities.isWebGL2 || renderer.extensions.has('EXT_shader_texture_lod');
+    if (pw) pwVertex(sh);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${inv ? INV_GLSL : ''}
 vec3 kH3(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
@@ -78,9 +82,8 @@ vec3 kPatch(sampler2D t, vec2 v, vec2 uv, vec2 dx, vec2 dy) {      // رقعة: 
   float a = (h.z - 0.5) * ${ROT}, c = cos(a), s = sin(a), k = 1.0 + (g.x - 0.5) * ${SCV};
   mat2 R = mat2(c, s, -s, c) * k;
   return ${grad ? 'texture2DGradEXT(t, R * uv + h.xy, R * dx, R * dy)' : 'texture2D(t, R * uv + h.xy)'}.rgb;
-}`)
-      .replace('#include <map_fragment>', `#ifdef USE_MAP
-  vec2 kUv = vMapUv, kDx = dFdx(kUv), kDy = dFdy(kUv);
+}
+vec3 kPhoto(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) {     // لون الصورة عند kUv: مزج ثلاث رقع يحفظ التباين
   vec2 kQ = (kUv + (kN3(kUv * 1.3 + 3.1).xy - 0.5) * ${WARP}) / ${EDGE};
   vec2 kSk = vec2(kQ.x - 0.57735027 * kQ.y, 1.15470054 * kQ.y), kB = floor(kSk);
   vec3 kT = vec3(fract(kSk), 0.0); kT.z = 1.0 - kT.x - kT.y;
@@ -88,14 +91,42 @@ vec3 kPatch(sampler2D t, vec2 v, vec2 uv, vec2 dx, vec2 dy) {      // رقعة: 
   if (kT.z > 0.0) { kWt = vec3(kT.z, kT.y, kT.x); kV1 = kB; kV2 = kB + vec2(0.0, 1.0); kV3 = kB + vec2(1.0, 0.0); }
   else { kWt = vec3(-kT.z, 1.0 - kT.y, 1.0 - kT.x); kV1 = kB + vec2(1.0, 1.0); kV2 = kB + vec2(1.0, 0.0); kV3 = kB + vec2(0.0, 1.0); }
   kWt = pow(kWt, vec3(${GAM})); kWt /= kWt.x + kWt.y + kWt.z;
+  vec3 kC = kWt.x * kPatch(t, kV1, kUv, kDx, kDy) + kWt.y * kPatch(t, kV2, kUv, kDx, kDy) + kWt.z * kPatch(t, kV3, kUv, kDx, kDy);
+  return max(kMean + (kC - kMean) * inversesqrt(dot(kWt, kWt)), 0.0);
+}
+float kMacro(vec2 u) { return kN3(u * 0.05 + 7.0).x * 0.58 + kN3(mat2(0.8, 0.6, -0.6, 0.8) * u * 0.19 + 19.0).y * 0.42; }`)
+      .replace('#include <map_fragment>', `#ifdef USE_MAP
+  vec2 kUv = vMapUv, kDx = dFdx(kUv), kDy = dFdy(kUv);
   vec3 kMean = texture2D(map, kUv, 12.0).rgb;                       // متوسط الصورة (أصغر مستوياتها)
-  vec3 kC = kWt.x * kPatch(map, kV1, kUv, kDx, kDy) + kWt.y * kPatch(map, kV2, kUv, kDx, kDy) + kWt.z * kPatch(map, kV3, kUv, kDx, kDy);
-  kC = max(kMean + (kC - kMean) * inversesqrt(dot(kWt, kWt)), 0.0);   // مزج يحفظ التباين
+${pw ? `  // السطح المستوي يأخذ الخامة بإحداثيات العالم (فلا تتمطّط داخل المنعطف الحادّ)، والمنحدر بإحداثيات الطريق (فلا تتمطّط على ميله)، وبينهما مزج
+  vec2 kUv2 = vPw.xy, kDx2 = dFdx(kUv2), kDy2 = dFdy(kUv2); float kW = clamp(vPw.z, 0.0, 1.0);
+  vec3 kC = kW > 0.995 ? kPhoto(map, kUv2, kDx2, kDy2, kMean) : (kW < 0.005 ? kPhoto(map, kUv, kDx, kDy, kMean) : mix(kPhoto(map, kUv, kDx, kDy, kMean), kPhoto(map, kUv2, kDx2, kDy2, kMean), kW));
+  float kV = mix(kMacro(kUv), kMacro(kUv2), kW);` : `  vec3 kC = kPhoto(map, kUv, kDx, kDy, kMean);
+  float kV = kMacro(kUv);`}
   vec4 sampledDiffuseColor = vec4(kC, 1.0);
   ${inv ? `sampledDiffuseColor.rgb = kInvTone(min(sampledDiffuseColor.rgb, 1.0)) * vec3(${EXACT_REF.join(', ')});` : ''}
   // تفاوت واسع هادئ لا يتكرر (كما في الأرض الحقيقية: بقاع أغمق قليلاً وأخرى أفتح)، ومتوسطه 1 فلا يتغير اللون العام
-  float kV = kN3(vMapUv * 0.05 + 7.0).x * 0.58 + kN3(mat2(0.8, 0.6, -0.6, 0.8) * vMapUv * 0.19 + 19.0).y * 0.42;
   sampledDiffuseColor.rgb *= 1.0 + ${MAC} * (kV - 0.5);
+  diffuseColor *= sampledDiffuseColor;
+#endif
+/*KSOFT*/`);
+  };
+}
+/** سمة aPw = (u, v بإحداثيات العالم، وزنها): تُمرَّر إلى الشيدر كـ vPw (بتحويل الخامة نفسه) */
+function pwVertex(sh) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aPw; varying vec3 vPw;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_MAP\nvPw = vec3((mapTransform * vec3(aPw.xy, 1.0)).xy, aPw.z);\n#else\nvPw = aPw;\n#endif');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPw;');
+}
+/** خامة عادية (غير الصور) على سطح طريق: إحداثيات العالم على المستوي وإحداثيات الطريق على المنحدر */
+function planarLook(m) {
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+  m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-pwp';
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    pwVertex(sh);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = mix(texture2D(map, vMapUv), texture2D(map, vPw.xy), clamp(vPw.z, 0.0, 1.0));
   diffuseColor *= sampledDiffuseColor;
 #endif
 /*KSOFT*/`);
@@ -112,22 +143,26 @@ function softLook(m, ruts) {
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-soft' + (ruts ? 'R' : '');
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aE; attribute float aSoft; varying vec4 vE; varying float vSoft;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvE = aE; vSoft = aSoft;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aE; attribute float aSoft; varying vec4 vE; varying float vSoft; varying vec2 vSW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvE = aE; vSoft = aSoft; vSW = (modelMatrix * vec4(position, 1.0)).xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec4 vE; varying float vSoft;
+varying vec4 vE; varying float vSoft; varying vec2 vSW;
 float sH(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5453); }
 float sN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(sH(i), sH(i + vec2(1.0, 0.0)), f.x), mix(sH(i + vec2(0.0, 1.0)), sH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
       .replace(sh.fragmentShader.includes('/*KSOFT*/') ? '/*KSOFT*/' : '#include <map_fragment>', `${sh.fragmentShader.includes('/*KSOFT*/') ? '' : '#include <map_fragment>'}
 {
-  float lat = vE.x, hw = vE.y, s = vE.z, F = clamp(hw * 0.6, 1.2, 4.5), side = lat >= 0.0 ? 1.0 : -1.0;
+  float lat = vE.x, hw = vE.y, F = clamp(hw * 0.6, 1.2, 4.5), side = lat >= 0.0 ? 1.0 : -1.0;
+  // الضجيج بإحداثيات العالم (لا بالمسافة على الطريق): لا يتمطّط خطوطاً داخل المنعطف الحادّ
+  vec2 W = vSW;
+  // حجم البكسل بالمتر: التفاصيل الأدقّ منه تُطفأ تدريجياً فلا ترتجف الحافة من بعيد
+  float px = max(length(fwidth(W)), 1e-4), k1 = 1.0 - smoothstep(0.12, 0.5, px), k2 = 1.0 - smoothstep(0.03, 0.12, px), k3 = 1.0 - smoothstep(0.012, 0.045, px);
   // حافة متعرّجة: تموّج كبير بطيء + صغير سريع، مختلف على كل جانب
-  float wob = (sN(vec2(s * 0.16, side * 7.0)) - 0.5) * F * 1.25 + (sN(vec2(s * 0.9, side * 3.0 + 11.0)) - 0.5) * F * 0.55;
+  float wob = (sN(W * 0.16 + side * 7.0) - 0.5) * F * 1.25 + (sN(W * 0.9 + side * 3.0 + 11.0) - 0.5) * F * 0.55 * k1;
   float d = abs(lat) - hw - wob;
   float a = 1.0 - smoothstep(-F * 1.05, F * 0.85, d);
-  float blot = sN(vec2(s, lat) * 0.85) * 0.65 + sN(vec2(s, lat) * 2.6) * 0.35;           // بقع: رمل الأرض يزحف على الطريق والعكس
-  float g = sN(vec2(s, lat) * 6.0) * 0.6 + sH(floor(vec2(s, lat) * 24.0)) * 0.4;         // حبيبات متناثرة عند الحافة
+  float blot = sN(W * 0.85) * 0.65 + mix(0.5, sN(W * 2.6), k1) * 0.35;                   // بقع: رمل الأرض يزحف على الطريق والعكس
+  float g = mix(0.5, sN(W * 6.0), k2) * 0.6 + mix(0.5, sH(floor(W * 24.0)), k3) * 0.4;   // حبيبات متناثرة عند الحافة
   float mid = 1.0 - abs(a * 2.0 - 1.0);
   a = smoothstep(0.08, 0.92, a + (blot - 0.5) * 1.0 * mid + (g - 0.5) * 0.4 * mid);
   float e = vE.w + (sN(vec2(lat * 0.5, 3.0)) - 0.5) * F;                                  // ذوبان نهايتي الطريق
@@ -137,9 +172,10 @@ float sN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   for (int k = 0; k < 2; k++) {
     if (float(k) >= pairs) break;
     float c = pairs > 1.5 ? (k == 0 ? hw * 0.48 : -hw * 0.48) : 0.0;
-    c += (sN(vec2(s * 0.07, float(k) * 5.0)) - 0.5) * 0.7;
-    for (int t = 0; t < 2; t++) { float o = c + (t == 0 ? 0.85 : -0.85); rr *= 1.0 - 0.2 * (1.0 - smoothstep(0.08, 0.45, abs(lat - o))) * (0.75 + 0.5 * sN(vec2(s * 0.6, o))); }
+    c += (sN(W * 0.07 + float(k) * 5.0) - 0.5) * 0.7;
+    for (int t = 0; t < 2; t++) { float o = c + (t == 0 ? 0.85 : -0.85); rr *= 1.0 - 0.2 * (1.0 - smoothstep(0.08, 0.45, abs(lat - o))) * (0.75 + 0.5 * sN(W * 0.6 + o)); }
   }
+  rr = mix(1.0, rr, 1.0 - smoothstep(0.15, 0.6, px));
   diffuseColor.rgb *= mix(1.0, rr, vSoft);` : ''}
   diffuseColor.a *= mix(1.0, a, vSoft);
 }`);

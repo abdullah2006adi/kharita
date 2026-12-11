@@ -11,10 +11,10 @@ import { WATER_U } from './water.js';
 // السماء صورة حقيقية: بانوراما 360° مركّبة من صور المستخدم الأربع (تغطي القبّة كلها)، تُعرض في «نهار» كما هي تماماً.
 // وفي الغروب والليل والغائم، وعند اختيار لون للسماء: تُلوَّن السماء بتدرّج النمط، وتبقى الغيوم نفسها (من قناة الغيم) بألوان تناسبه.
 export const SKY = {
-  day: { photo: true, top: [0.07, 0.36, 0.86], mid: [0.25, 0.55, 0.93], hor: [0.80, 0.89, 0.98], fog: 0xcfe4fb, near: 450, far: 2300, hs: 0xd6ebff, hg: 0x56643f, hemi: 0.75, sun: 0xfff4e2, sunI: 2.6, dir: [-0.45, 0.75, -0.5], cl: [[1, 1, 1], [0.60, 0.65, 0.73]], cop: 1, exposure: 1 },
-  sunset: { top: [0.13, 0.20, 0.46], mid: [0.86, 0.47, 0.36], hor: [1.0, 0.78, 0.50], fog: 0xf2b98f, near: 300, far: 2000, hs: 0xffd9bd, hg: 0x7a6558, hemi: 1.0, amb: 0.5, sun: 0xffb070, sunI: 2.6, dir: [-0.72, 0.42, -0.35], cl: [[1.0, 0.80, 0.60], [0.46, 0.33, 0.42]], cop: 0.97, exposure: 1.05 },
-  night: { top: [0.01, 0.015, 0.04], mid: [0.04, 0.055, 0.12], hor: [0.07, 0.09, 0.17], fog: 0x0a1020, near: 200, far: 1500, hs: 0x8597cc, hg: 0x2a3040, hemi: 0.95, amb: 0.5, sun: 0xb8c8ff, sunI: 1.1, dir: [0.4, 0.7, 0.3], cl: [[0.17, 0.20, 0.30], [0.035, 0.045, 0.085]], cop: 0.92, exposure: 1.1, stars: true },
-  cloudy: { top: [0.50, 0.56, 0.63], mid: [0.66, 0.70, 0.75], hor: [0.83, 0.85, 0.87], fog: 0xcdd4da, near: 220, far: 1500, hs: 0xe8eef5, hg: 0x5f6458, hemi: 1.05, sun: 0xffffff, sunI: 1.1, dir: [-0.3, 0.85, -0.3], cl: [[0.90, 0.92, 0.94], [0.52, 0.55, 0.60]], cop: 1, veil: 0.4, exposure: 1 },
+  day: { photo: true, top: [0.07, 0.36, 0.86], mid: [0.25, 0.55, 0.93], hor: [0.80, 0.89, 0.98], fog: 0xcfe4fb, vis: 7000, hs: 0xd6ebff, hg: 0x56643f, hemi: 0.75, sun: 0xfff4e2, sunI: 2.6, dir: [-0.45, 0.75, -0.5], cl: [[1, 1, 1], [0.60, 0.65, 0.73]], cop: 1, exposure: 1 },
+  sunset: { top: [0.13, 0.20, 0.46], mid: [0.86, 0.47, 0.36], hor: [1.0, 0.78, 0.50], fog: 0xf2b98f, vis: 5500, hs: 0xffd9bd, hg: 0x7a6558, hemi: 1.0, amb: 0.5, sun: 0xffb070, sunI: 2.6, dir: [-0.72, 0.42, -0.35], cl: [[1.0, 0.80, 0.60], [0.46, 0.33, 0.42]], cop: 0.97, exposure: 1.05 },
+  night: { top: [0.01, 0.015, 0.04], mid: [0.04, 0.055, 0.12], hor: [0.07, 0.09, 0.17], fog: 0x0a1020, vis: 3200, hs: 0x8597cc, hg: 0x2a3040, hemi: 0.95, amb: 0.5, sun: 0xb8c8ff, sunI: 1.1, dir: [0.4, 0.7, 0.3], cl: [[0.17, 0.20, 0.30], [0.035, 0.045, 0.085]], cop: 0.92, exposure: 1.1, stars: true },
+  cloudy: { top: [0.50, 0.56, 0.63], mid: [0.66, 0.70, 0.75], hor: [0.83, 0.85, 0.87], fog: 0xcdd4da, vis: 3800, hs: 0xe8eef5, hg: 0x5f6458, hemi: 1.05, sun: 0xffffff, sunI: 1.1, dir: [-0.3, 0.85, -0.3], cl: [[0.90, 0.92, 0.94], [0.52, 0.55, 0.60]], cop: 1, veil: 0.4, exposure: 1 },
 };
 
 // صورتا السماء تُحمَّلان مرة واحدة ويتشاركهما كل عالم
@@ -44,6 +44,16 @@ function skyTextures() {
 }
 const SKY_FRAG = SKY_GLSL + '\nvarying vec3 vP;\nvoid main() { gl_FragColor = vec4(kSky(normalize(vP)), 1.0); }';
 
+/** مربّعات أرض لا يزيد ضلعها على cell تغطّي [x0,x1]×[z0,z1]، وإحداثيات خامتها من موضعها في العالم (المثلثات الصغيرة أدقّ عمقاً) */
+function tiles(mb, x0, z0, x1, z1, t, cell) {
+  if (x1 - x0 < 0.01 || z1 - z0 < 0.01) return;
+  const nx = Math.max(1, Math.ceil((x1 - x0) / cell)), nz = Math.max(1, Math.ceil((z1 - z0) / cell));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const a = x0 + (x1 - x0) * i / nx, b = x0 + (x1 - x0) * (i + 1) / nx, c = z0 + (z1 - z0) * j / nz, d = z0 + (z1 - z0) * (j + 1) / nz;
+    mb.quad([a, 0, d], [b, 0, d], [b, 0, c], [a, 0, c], null, [[a / t, d / t], [b / t, d / t], [b / t, c / t], [a / t, c / t]]);
+  }
+}
+
 export class Env {
   constructor(scene) {
     this.scene = scene; this.group = new THREE.Group(); this.group.name = 'env'; scene.add(this.group);
@@ -67,7 +77,8 @@ export class Env {
     this.sun = new THREE.DirectionalLight(0xfff4e2, 2.6); this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.bias = -0.0005; this.sun.shadow.normalBias = 0.03;
     scene.add(this.sun, this.sun.target);
     this.sunDir = new THREE.Vector3(-0.45, 0.75, -0.5).normalize();
-    scene.fog = new THREE.Fog(0xcfe4fb, 450, 2300);
+    // ضباب المسافة الطبيعي: يزداد أُسّياً مع البعد (خفيف قريباً، يكثف نحو الأفق) — vis: البعد الذي يبلغ فيه نحو الثلثين
+    scene.fog = new THREE.FogExp2(0xcfe4fb, 1 / 7000);
     this.exposure = 1; this.colliders = []; this.size = [400, 400];
   }
 
@@ -78,7 +89,7 @@ export class Env {
     const [sx, sz] = world.size, hx = sx / 2, hz = sz / 2; this.size = [sx, sz];
     const G = GROUNDS[world.ground] || GROUNDS.grass, t = G.tile;
     let mb = new MeshBuilder();
-    mb.quad([-hx, 0, hz], [hx, 0, hz], [hx, 0, -hz], [-hx, 0, -hz], null, [[-hx / t, hz / t], [hx / t, hz / t], [hx / t, -hz / t], [-hx / t, -hz / t]]);
+    tiles(mb, -hx, -hz, hx, hz, t, 1000);
     const ground = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, world.groundColor || G.color, 0, groundOpts(G)));
     ground.receiveShadow = true; ground.userData.ground = true; ground.name = 'ground'; g.add(ground); this.ground = ground;
     // ما خلف الحدود
@@ -86,7 +97,8 @@ export class Env {
     const O = GROUNDS[outName], ot = outName === world.ground ? t : O.tile * 3;   // الأرض نفسها: لا يظهر مربّع في الوسط
     const outHex = outName === world.ground && world.groundColor ? world.groundColor : O.color;
     // الفراغ مفتوح: أرض واسعة تتبع الكاميرا أينما ذهبت (إحداثيات خامتها من موضعها في العالم فلا تقفز)
-    const out = new THREE.Mesh(this._outGeo(0, 0, ot), surfaceMat(O.tex, outHex, 0, groundOpts(O))); out.position.y = -0.06; out.receiveShadow = false; out.userData.ground = true; out.name = 'outside'; g.add(out);
+    // إطار حول أرض العالم لا يغطّيها (فلا تتنازعان على العمق فتظهر خطوط)، ويستقبل الظلال كأي أرض
+    const out = new THREE.Mesh(this._outGeo(0, 0, ot), surfaceMat(O.tex, outHex, 0, { ...(groundOpts(O) || {}), back: true })); out.position.y = -0.06; out.receiveShadow = true; out.userData.ground = true; out.name = 'outside'; g.add(out);
     this.outside = out; this._ot = ot; this._oc = [0, 0];
     // السور
     this.colliders = [];
@@ -133,7 +145,7 @@ export class Env {
     let fogC;
     if (photo) fogC = new THREE.Color().setRGB(...SKY_INFO.haze, THREE.SRGBColorSpace);   // ضباب المسافة = لون أفق الصورة تماماً (الضباب يُمزج بعد منحنى الألوان فيظهر بلونه كما هو)
     else fogC = world.skyColor && world.sky !== 'night' ? new THREE.Color(hor.x, hor.y, hor.z) : new THREE.Color(S.fog);
-    this.scene.fog.color.copy(fogC); this.scene.fog.near = S.near; this.scene.fog.far = S.far; this._fog = { near: S.near, far: S.far };
+    this.scene.fog.color.copy(fogC); this.scene.fog.density = 1 / S.vis; this._fog = { vis: S.vis };
     this.hemi.color.set(S.hs); this.hemi.groundColor.set(S.hg); this.hemi.intensity = S.hemi * L;
     this.amb.intensity = (S.amb === undefined ? 0.3 : S.amb) * L; this.amb.color.set(S.hs);
     this.sun.color.set(S.sun); this.sun.intensity = S.sunI * L;
@@ -141,7 +153,7 @@ export class Env {
     // إضاءة الماء: ضوء الأرض المستوية (شمس × ارتفاعها + سماء)، ولون الشمس وجهتها، والضباب
     const sc = new THREE.Color().copy(this.sun.color).multiplyScalar(this.sun.intensity / Math.PI), ac = new THREE.Color().copy(this.hemi.color).multiplyScalar(this.hemi.intensity / Math.PI).add(new THREE.Color().copy(this.amb.color).multiplyScalar(this.amb.intensity / Math.PI)), up = Math.max(0, this.sunDir.y);   // ÷π: الإضاءة الفيزيائية كما تُضاء الأرض
     WATER_U.uSun.value.copy(this.sunDir); WATER_U.uSunCol.value.set(sc.r, sc.g, sc.b); WATER_U.uAmb.value.set(ac.r, ac.g, ac.b); WATER_U.uLight.value.set(sc.r * up + ac.r, sc.g * up + ac.g, sc.b * up + ac.b);
-    const fo = new THREE.Color(); this.scene.fog.color.getRGB(fo, THREE.SRGBColorSpace); WATER_U.uFogC.value.set(fo.r, fo.g, fo.b); WATER_U.uFog.value.set(S.near, S.far); WATER_U.uExpo.value = S.exposure;
+    const fo = new THREE.Color(); this.scene.fog.color.getRGB(fo, THREE.SRGBColorSpace); WATER_U.uFogC.value.set(fo.r, fo.g, fo.b); WATER_U.uFog.value.set(1 / S.vis, 0); WATER_U.uExpo.value = S.exposure;
   }
 
   /** النجوم التي خلف الغيوم تُخفى (بحسب قناة الغيم ودوران الصورة الحالي) */
@@ -157,10 +169,13 @@ export class Env {
     this.stars.geometry.setDrawRange(0, k / 3); this.stars.geometry.attributes.position.needsUpdate = true;
   }
 
-  /** مربّع الأرض الواسعة حول (cx,cz): نصف ضلعه 15 كم (أبعد مما تراه الكاميرا حتى في أبعد تصغير فلا تظهر حافته)، وإحداثيات خامته من موضعه في العالم */
+  /** مربّع الأرض الواسعة حول (cx,cz): نصف ضلعه 20 كم (أبعد مما تراه الكاميرا حتى في أبعد تصغير فلا تظهر حافته)، وإحداثيات خامته من موضعه في العالم */
   _outGeo(cx, cz, ot) {
-    const B = 15000, mb = new MeshBuilder(), x0 = cx - B, x1 = cx + B, z0 = cz - B, z1 = cz + B;
-    mb.quad([x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0], null, [[x0 / ot, z1 / ot], [x1 / ot, z1 / ot], [x1 / ot, z0 / ot], [x0 / ot, z0 / ot]]);
+    const B = 20000, C = 2500, mb = new MeshBuilder(), X0 = cx - B, X1 = cx + B, Z0 = cz - B, Z1 = cz + B;
+    const hx = this.size[0] / 2 - 1, hz = this.size[1] / 2 - 1;     // الثقب: أرض العالم (يتداخل معها متراً واحداً تحت حافتها فلا يظهر شقّ)
+    const ix0 = Math.max(X0, -hx), ix1 = Math.min(X1, hx), iz0 = Math.max(Z0, -hz), iz1 = Math.min(Z1, hz);
+    if (ix0 >= ix1 || iz0 >= iz1) tiles(mb, X0, Z0, X1, Z1, ot, C);
+    else { tiles(mb, X0, Z0, X1, iz0, ot, C); tiles(mb, X0, iz1, X1, Z1, ot, C); tiles(mb, X0, iz0, ix0, iz1, ot, C); tiles(mb, ix1, iz0, X1, iz1, ot, C); }
     return mb.geometry();
   }
   /** يُنادى كل إطار: السماء تتبع الكاميرا، والظل يتبع نقطة الاهتمام، والماء يتحرّك */
@@ -170,8 +185,8 @@ export class Env {
     // ضباب المسافة يبتعد مع الكاميرا: في التصغير البعيد تبقى الخريطة واضحة، ويبقى الأفق ذائباً في السماء
     const F = this._fog, D = focus ? camera.position.distanceTo(focus) : 0;
     if (F) {
-      const n = Math.max(F.near, D * 1.2), f = Math.max(F.far, D * 3), fog = this.scene.fog;
-      if (Math.abs(fog.near - n) > 0.5 || Math.abs(fog.far - f) > 0.5) { fog.near = n; fog.far = f; WATER_U.uFog.value.set(n, f); }
+      const d = 1 / Math.max(F.vis, D * 2.2), fog = this.scene.fog;
+      if (Math.abs(fog.density - d) > d * 0.005) { fog.density = d; WATER_U.uFog.value.set(d, 0); }
     }
     if (this.outside && (Math.abs(of.x - this._oc[0]) > 1500 || Math.abs(of.z - this._oc[1]) > 1500)) {   // ابتعدت الكاميرا: تنتقل الأرض الواسعة معها
       const cx = Math.round(of.x / 500) * 500, cz = Math.round(of.z / 500) * 500;

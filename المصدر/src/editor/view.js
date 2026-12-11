@@ -29,7 +29,7 @@ export const rig = {
     c.position.set(this.target.x + this.dist * Math.sin(this.yaw) * cp, this.target.y + this.dist * Math.sin(this.pitch), this.target.z + this.dist * Math.cos(this.yaw) * cp);
     if (ed.world && ed.world.map) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }   // لا تدخل الكاميرا في جوف التلّ
     c.lookAt(this.target);
-    const near = clamp(Math.max(this.dist * 0.02, this.dist * 0.06 - 20), 0.3, 250), far = Math.max(7000, this.dist * 3.5 + 1500);   // في التصغير البعيد: نرى أبعد، ودقّة العمق تبقى كافية
+    const near = clamp(Math.max(this.dist * 0.02, this.dist * 0.06 - 20), 0.3, 250), far = Math.max(16000, this.dist * 3.5 + 1500);   // في التصغير البعيد: نرى أبعد، ودقّة العمق تبقى كافية
     if (Math.abs(c.near - near) > 0.01 || Math.abs(c.far - far) > 1) { c.near = near; c.far = far; c.updateProjectionMatrix(); }
     c.updateMatrixWorld();
   },
@@ -64,7 +64,7 @@ export function initView(host) {
   host.appendChild(renderer.domElement); ed.canvas = renderer.domElement;
   const scene = ed.scene = new THREE.Scene();
   try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) { /* بدون انعكاسات */ }
-  ed.camera = new THREE.PerspectiveCamera(50, 1, 1, 7000);
+  ed.camera = new THREE.PerspectiveCamera(50, 1, 1, 16000);
   ed.world = new World(scene, { markers: true });
   ed.world.env.sun.castShadow = true;
   ed.helpers = new THREE.Group(); scene.add(ed.helpers);

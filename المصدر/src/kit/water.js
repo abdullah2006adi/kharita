@@ -9,7 +9,7 @@ import { WATER_OUT, WAVE_AMP } from './terrain.js';
 const V3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
 /** قيم مشتركة بين كل مساحات الماء؛ البيئة (Env) تملؤها: الوقت والإضاءة والضباب، وقيم السماء نفسها لينعكس عليه ما في السماء */
 export const WATER_U = {
-  uTime: { value: 0 }, uExpo: { value: 1 }, uSun: V3(0.4, 0.8, 0.45), uSunCol: V3(2.6, 2.5, 2.3), uAmb: V3(1, 1, 1), uLight: V3(2.9, 2.9, 2.9), uFogC: V3(0.62, 0.67, 0.74), uFog: { value: new THREE.Vector2(450, 2300) }, uWaterTex: { value: null },
+  uTime: { value: 0 }, uExpo: { value: 1 }, uSun: V3(0.4, 0.8, 0.45), uSunCol: V3(2.6, 2.5, 2.3), uAmb: V3(1, 1, 1), uLight: V3(2.9, 2.9, 2.9), uFogC: V3(0.62, 0.67, 0.74), uFog: { value: new THREE.Vector2(1 / 7000, 0) }, uWaterTex: { value: null },
   uTop: V3(0.1, 0.3, 0.6), uMid: V3(0.3, 0.5, 0.8), uHor: V3(0.7, 0.8, 0.9), uLit: V3(1, 1, 1), uShade: V3(0.6, 0.65, 0.73), uPano: { value: null }, uCloud: { value: null }, uRot: { value: 0 }, uPhoto: { value: 0 }, uReady: { value: 0 }, uCop: { value: 1 }, uVeil: { value: 0 },
 };
 
@@ -184,7 +184,7 @@ void main() {
   gl_FragColor = vec4(Cpm / max(alpha, 0.02), 1.0);
   #include <tonemapping_fragment>
   #include <${CS}_fragment>
-  vec3 o = mix(gl_FragColor.rgb, uFogC, smoothstep(uFog.x, uFog.y, dist));
+  vec3 o = mix(gl_FragColor.rgb, uFogC, 1.0 - exp(-uFog.x * uFog.x * dist * dist));   // الضباب الأُسّي نفسه
   gl_FragColor = vec4(o * alpha, alpha);
 }`;
 

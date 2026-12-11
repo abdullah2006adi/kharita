@@ -37,7 +37,11 @@ export class Physics {
       else if (def.hitRadius) addCircle(px, pz, def.hitRadius * Math.max(sx, sz), py, py + info.box.max.y * sy, extra);
       else boxAt(info.box, extra);
     }
-    for (const r of map.roads) { const sh = w.shapeOf(r); if (sh) for (const p of sh.pillars) addCircle(p.x, p.z, p.r, p.y0, p.y1, { under: sh }); }   // أعمدة تحت سطح الطريق نفسه
+    for (const r of map.roads) {                                   // أعمدة الجسر وعوارضها: تحت سطح الطريق نفسه (تصدّ من يمرّ تحته لا من يسير فوقه)
+      const sh = w.shapeOf(r); if (!sh) continue;
+      for (const p of sh.pillars) addCircle(p.x, p.z, p.r, p.y0, p.y1, { under: sh });
+      for (const c of sh.caps || []) addBox(c.cx, c.cz, c.hw, c.hd, c.rot, c.y0, c.y1, { under: sh });
+    }
     if (w.env.hasBorder) {
       const [sx, sz] = map.world.size, hx = sx / 2, hz = sz / 2, T = 3;
       addBox(0, hz + T, hx + 2 * T, T, 0, -5, 60, { border: true }); addBox(0, -hz - T, hx + 2 * T, T, 0, -5, 60, { border: true });
@@ -63,7 +67,7 @@ export class Physics {
     let best = this.world.groundY(x, z, yMax);
     const cell = this.grid.at(x, z);
     if (cell) for (let i = 0; i < cell.length; i++) {
-      const it = cell[i]; if (it.gone || it.border || (car && it.push)) continue;
+      const it = cell[i]; if (it.gone || it.border || it.under || (car && it.push)) continue;   // أعمدة الجسر وعوارضها تحت سطحه: ليست أرضاً يُوقف عليها
       if (!this._inside(it, x, z)) continue;
       const top = this._top(it, x, z); if (top <= yMax && top > best) best = top;
     }

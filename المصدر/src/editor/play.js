@@ -61,7 +61,7 @@ export function startPlay(mode) {
   P.car = addX(buildPrefab('car', { color: '#ff6a13' })); P.car.rotation.order = 'YXZ'; P.car.visible = mode === 'drive';
   P.fx = new GroundFx(ed.scene, { quality: () => [1, 0.85, 0.65, 0.5][ed.quality | 0] || 0.5, heightAt: nearGround }); P.fx.setLight(ed.world.env); P.sp = []; P.fm = [];   // تطاير الرمل وآثار الإطارات
   spawn(); buildHud();
-  ed.camera.near = 0.15; ed.camera.far = 7000; ed.camera.updateProjectionMatrix();
+  ed.camera.near = 0.15; ed.camera.far = 16000; ed.camera.updateProjectionMatrix();   // يرى حتى يذوب الأفق كله في الضباب
   if (mode === 'walk' && !ed.touch) lock();
   ed.emit('play'); ed.invalidate();
 }
