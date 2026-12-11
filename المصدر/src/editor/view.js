@@ -29,8 +29,8 @@ export const rig = {
     c.position.set(this.target.x + this.dist * Math.sin(this.yaw) * cp, this.target.y + this.dist * Math.sin(this.pitch), this.target.z + this.dist * Math.cos(this.yaw) * cp);
     if (ed.world && ed.world.map) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }   // لا تدخل الكاميرا في جوف التلّ
     c.lookAt(this.target);
-    const near = clamp(this.dist * 0.02, 0.3, 4);
-    if (Math.abs(c.near - near) > 0.01) { c.near = near; c.updateProjectionMatrix(); }
+    const near = clamp(Math.max(this.dist * 0.02, this.dist * 0.06 - 20), 0.3, 250), far = Math.max(7000, this.dist * 3.5 + 1500);   // في التصغير البعيد: نرى أبعد، ودقّة العمق تبقى كافية
+    if (Math.abs(c.near - near) > 0.01 || Math.abs(c.far - far) > 1) { c.near = near; c.far = far; c.updateProjectionMatrix(); }
     c.updateMatrixWorld();
   },
   /** يقرّب الحالة من الهدف بنعومة. يعيد true إن تحرّكت الكاميرا */

@@ -30,6 +30,7 @@ function grabMove(g0, x, y) { const c = planeHit(rayAt(x, y), rig.target.y); if 
 export function initInput() {
   const cv = ed.canvas;
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  for (const t of ['mousedown', 'auxclick']) cv.addEventListener(t, (e) => { if (e.button === 1) e.preventDefault(); });   // زر العجلة لا يفتح التمرير التلقائي
   cv.addEventListener('pointerdown', (e) => {
     if (ed.playing) return;
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
@@ -44,8 +45,9 @@ export function initInput() {
     }
     if (P.size !== 1) return;
     const st = { sx: e.clientX, sy: e.clientY, moved: false };
-    if (e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && e.altKey))) { g = { kind: 'orbit', st, lx: e.clientX, ly: e.clientY }; cv.style.cursor = 'grabbing'; return; }
-    if (e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && ed.keys.Space))) { e.preventDefault(); g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY) }; cv.style.cursor = 'grabbing'; return; }
+    // الضغط على زر العجلة (لا لفّها) أو Alt مع الأيسر: إمالة وتدوير · الزر الأيمن أو المسافة مع الأيسر: تنقّل
+    if (e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && e.altKey))) { e.preventDefault(); g = { kind: 'orbit', st, lx: e.clientX, ly: e.clientY }; cv.style.cursor = 'grabbing'; return; }
+    if (e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && ed.keys.Space))) { e.preventDefault(); g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY) }; cv.style.cursor = 'grabbing'; return; }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     // Ctrl مع النقر على عنصر، من أي أداة رسم: ننتقل إلى «تحريك» ليُضاف العنصر إلى المحدَّد
     if ((e.ctrlKey || e.metaKey) && ed.setTool && !['select', 'paint', 'erase'].includes(ed.tool) && pick(rayAt(e.clientX, e.clientY))) ed.setTool('select');

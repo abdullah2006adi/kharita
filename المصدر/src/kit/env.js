@@ -133,7 +133,7 @@ export class Env {
     let fogC;
     if (photo) fogC = new THREE.Color().setRGB(...SKY_INFO.haze, THREE.SRGBColorSpace);   // ضباب المسافة = لون أفق الصورة تماماً (الضباب يُمزج بعد منحنى الألوان فيظهر بلونه كما هو)
     else fogC = world.skyColor && world.sky !== 'night' ? new THREE.Color(hor.x, hor.y, hor.z) : new THREE.Color(S.fog);
-    this.scene.fog.color.copy(fogC); this.scene.fog.near = S.near; this.scene.fog.far = S.far;
+    this.scene.fog.color.copy(fogC); this.scene.fog.near = S.near; this.scene.fog.far = S.far; this._fog = { near: S.near, far: S.far };
     this.hemi.color.set(S.hs); this.hemi.groundColor.set(S.hg); this.hemi.intensity = S.hemi * L;
     this.amb.intensity = (S.amb === undefined ? 0.3 : S.amb) * L; this.amb.color.set(S.hs);
     this.sun.color.set(S.sun); this.sun.intensity = S.sunI * L;
@@ -157,9 +157,9 @@ export class Env {
     this.stars.geometry.setDrawRange(0, k / 3); this.stars.geometry.attributes.position.needsUpdate = true;
   }
 
-  /** مربّع الأرض الواسعة حول (cx,cz): نصف ضلعه 4500 م، وإحداثيات خامته من موضعه في العالم */
+  /** مربّع الأرض الواسعة حول (cx,cz): نصف ضلعه 15 كم (أبعد مما تراه الكاميرا حتى في أبعد تصغير فلا تظهر حافته)، وإحداثيات خامته من موضعه في العالم */
   _outGeo(cx, cz, ot) {
-    const B = 4500, mb = new MeshBuilder(), x0 = cx - B, x1 = cx + B, z0 = cz - B, z1 = cz + B;
+    const B = 15000, mb = new MeshBuilder(), x0 = cx - B, x1 = cx + B, z0 = cz - B, z1 = cz + B;
     mb.quad([x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [x0, 0, z0], null, [[x0 / ot, z1 / ot], [x1 / ot, z1 / ot], [x1 / ot, z0 / ot], [x0 / ot, z0 / ot]]);
     return mb.geometry();
   }
@@ -167,6 +167,12 @@ export class Env {
   update(dt, camera, focus, radius = 60) {
     this.sky.position.copy(camera.position); this.stars.position.copy(camera.position);
     const of = focus || camera.position;
+    // ضباب المسافة يبتعد مع الكاميرا: في التصغير البعيد تبقى الخريطة واضحة، ويبقى الأفق ذائباً في السماء
+    const F = this._fog, D = focus ? camera.position.distanceTo(focus) : 0;
+    if (F) {
+      const n = Math.max(F.near, D * 1.2), f = Math.max(F.far, D * 3), fog = this.scene.fog;
+      if (Math.abs(fog.near - n) > 0.5 || Math.abs(fog.far - f) > 0.5) { fog.near = n; fog.far = f; WATER_U.uFog.value.set(n, f); }
+    }
     if (this.outside && (Math.abs(of.x - this._oc[0]) > 1500 || Math.abs(of.z - this._oc[1]) > 1500)) {   // ابتعدت الكاميرا: تنتقل الأرض الواسعة معها
       const cx = Math.round(of.x / 500) * 500, cz = Math.round(of.z / 500) * 500;
       this.outside.geometry.dispose(); this.outside.geometry = this._outGeo(cx, cz, this._ot); this._oc = [cx, cz];
