@@ -202,13 +202,17 @@ function drive(dt) {
     S.yr += (ty - S.yr) * Math.min(1, dt * H.turn);
     const g = hb ? H.hb : H.grip / (1 + Math.abs(vl) * H.fall * (K.fwd ? 1.6 : 1)), before = Math.abs(vl);
     vl *= Math.exp(-g * dt); if (!hb && vf > 2) vf += (before - Math.abs(vl)) * 0.18;
-  } else S.yr *= Math.pow(0.4, dt);
+  } else {
+    S.yr *= Math.pow(0.4, dt);
+    // في الطيران: لا دفع للعجلات، ومقاومة الهواء على السرعة كلها (أفقية وعمودية) بقدر مربّعها
+    const k = 0.5 * 1.225 * C.cda / C.m * Math.hypot(vf, vl, S.vy) * dt; vf /= 1 + k; vl /= 1 + k; S.vy /= 1 + k;
+  }
   S.vx = fx * vf + lx * vl; S.vz = fz * vf + lz * vl;
   const onRoad = S.ground ? (S.onRoad = ed.world.roadUnder(S.x, S.z, S.y)) : S.onRoad;   // الطريق الذي تسير عليه السيارة (وفي الطيران: آخر طريق كانت عليه، فلا يصدّها منحدره)
   S.h += S.yr * dt; S.x += S.vx * dt; S.z += S.vz * dt;
   // الاصطدام: دائرتان أمامية وخلفية كما في اللعبة (والطريق الذي تسير عليه السيارة لا يصدّها منحدره، فتصعد الجسر)
   for (const sg of [1, -1]) {
-    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.y, r: 1.05, h: 1.4, step: 0.45, car: true, on: onRoad }, ax = a.x, az = a.z;
+    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.ground ? S.y + 1.25 * sg * clamp(S.slope, -3, 3) : S.y, r: 1.05, h: 1.4, step: 0.45, car: true, on: onRoad }, ax = a.x, az = a.z;   // على المنحدر: ارتفاع السيارة عند الدائرة نفسها
     const hit = ph.collide(a, onPush); if (!hit) continue;
     S.x += a.x - ax; S.z += a.z - az;
     if (hit.depth > 0.011) {
@@ -229,7 +233,9 @@ function drive(dt) {
   const D = [-2.2, -L2, 0, L2, 2.2], Gs = [];
   const se = S.ground ? S.slope : clamp(S.vy / Math.max(hs, 1), -4, 4);     // ميل الأرض المتوقَّع (في الطيران: اتجاه الحركة)
   for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6, e + 1 + step)); }
-  const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]));   // فوق هوّة عند حافة: لا تُحسب
+  // فوق هوّة عند حافة لا تُحسب العيّنة: ولا ما هبط فجأة تحت خطّ الميل الحالي (طرف منحدر القفز: العجلتان الأماميتان خرجتا منه
+  // والخلفيتان تحملان السيارة حتى تغادره، لا «منحدر نازل» وهميّ إلى الأرض البعيدة تحته)
+  const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]) && g > gC + se * D[i] - (0.6 + 1.2 * Math.abs(D[i])));
   const okF = ok[3], okB = ok[1];
   const gy = okF && okB ? Math.max(gC, (gF + gB) / 2) : gC;   // فوق القمّة الحادّة ترتكز السيارة عليها
   const sNow = clamp(okF && okB ? (gF - gB) / C.L : okF ? (gF - gC) / L2 : okB ? (gC - gB) / L2 : 0, -4, 4);
@@ -252,9 +258,10 @@ function drive(dt) {
     if (!S.ground) { u = vfh * csN + S.vy * snN; S.land = true; }   // الهبوط: تبقى مركّبة السرعة على طول السطح وتضيع العمودية عليه (الصدمة)
     else {                                                      // على الأرض: السرعة على طول السطح نفسها، واتجاهها مع الميل الجديد
       u = vfh / cs0;
-      // انعطاف الأرض نحو الأعلى (أسفل منحدر): التعليق يمتصّ حتى 2.5g، وما زاد صدمةٌ تأخذ من السرعة (لا تقفز السيارة على الجدار)
-      const dth = (Math.atan(sNow) - Math.atan(S.slope)) * Math.sign(u);
-      if (dth > 0) { const ex = Math.abs(u) * Math.sin(dth) - 2.5 * GR * dt; if (ex > 0) u = Math.sign(u) * Math.max(0, Math.abs(u) * Math.cos(dth) - 0.8 * ex); }
+      // انعطاف الأرض نحو الأعلى: المنحنى السلس (نصف قطره 6 م فأكثر، كمنحدر القفز) تتبعه السيارة بلا خسارة — قوّته عمودية على الحركة؛
+      // أما الزاوية الحادّة (أسفل جدار أو منحدر مفاجئ) فيرتطم بها المصدّ: التعليق يمتصّ حتى 2.5g، وما زاد صدمةٌ تأخذ من السرعة
+      const dth = (Math.atan(sNow) - Math.atan(S.slope)) * Math.sign(u), au = Math.abs(u);
+      if (dth > 0) { const ex = au * Math.sin(dth) - Math.max(2.5 * GR, au * au / 6) * dt; if (ex > 0) u = Math.sign(u) * Math.max(0, au * Math.cos(dth) - 0.8 * ex); }
     }
     const vlh = S.vx * lx + S.vz * lz; vfh = u * csN;
     S.vx = fx * vfh + lx * vlh; S.vz = fz * vfh + lz * vlh;

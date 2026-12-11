@@ -1,7 +1,7 @@
 // الاصطدام والأرضية: يُبنى من الخريطة مرة واحدة ثم تسأله اللعبة كل إطار
 import { Grid, clamp, DEG } from './util.js';
 import { getPrefab, prefabInfo } from './prefabs.js';
-import { getModel } from './models.js';
+import { getModel, modelSurface } from './models.js';
 import { wallFrame } from './solids.js';
 import { DECK_H, DECK_T, RAIL_H, RAIL_T } from './road.js';
 
@@ -17,6 +17,17 @@ export class Physics {
       const it = { t: 'box', cx, cz, hw, hd, s, c, y0, y1, top: 'flat', ...extra };
       items.push(it); grid.insert(it, cx - ex, cz - ez, cx + ex, cz + ez); return it;
     };
+    // المجسّم المستورد: سطحه الحقيقي (لا صندوقه) — يُسار فوقه ويُصعد منحدره، ولا تصدّ إلا حوافّه المرتفعة وأرجله
+    const addSurf = (o, ob, H) => {
+      const rot = ob.rotation.y, s = Math.sin(rot), c = Math.cos(rot), sx = ob.scale.x, sy = ob.scale.y, sz = ob.scale.z, px = ob.position.x, py = ob.position.y, pz = ob.position.z;
+      const it = { t: 'surf', cx: px, cz: pz, s, c, sx, sy, sz, py, H, y0: py + H.ymin * sy, y1: py + H.ymax * sy, top: 'surf', ref: o };
+      let X0 = Infinity, Z0 = Infinity, X1 = -Infinity, Z1 = -Infinity;
+      for (const lx of [H.x0, H.x0 + (H.nx - 1) * H.cs]) for (const lz of [H.z0, H.z0 + (H.nz - 1) * H.cs]) {
+        const LX = lx * sx, LZ = lz * sz, wx = px + LX * c + LZ * s, wz = pz - LX * s + LZ * c;
+        X0 = Math.min(X0, wx); X1 = Math.max(X1, wx); Z0 = Math.min(Z0, wz); Z1 = Math.max(Z1, wz);
+      }
+      items.push(it); grid.insert(it, X0, Z0, X1, Z1); return it;
+    };
     const addCircle = (cx, cz, r, y0, y1, extra) => { const it = { t: 'circle', cx, cz, r, y0, y1, top: 'flat', ...extra }; items.push(it); grid.insert(it, cx - r, cz - r, cx + r, cz + r); return it; };
     for (const b of map.buildings) {
       const y0 = b.pos.length === 3 ? b.pos[1] : w.footY('buildings', b), x = b.pos[0], z = b.pos[b.pos.length - 1], [bw, bh, bd] = b.size;
@@ -29,7 +40,7 @@ export class Physics {
       const ob = v.obj, rot = ob.rotation.y, sx = ob.scale.x, sy = ob.scale.y, sz = ob.scale.z, px = ob.position.x, py = ob.position.y, pz = ob.position.z;
       const s = Math.sin(rot), c = Math.cos(rot);
       const boxAt = (b, extra) => { const lx = (b.min.x + b.max.x) / 2 * sx, lz = (b.min.z + b.max.z) / 2 * sz; return addBox(px + lx * c + lz * s, pz - lx * s + lz * c, (b.max.x - b.min.x) / 2 * sx, (b.max.z - b.min.z) / 2 * sz, rot, py + b.min.y * sy, py + b.max.y * sy, extra); };
-      if (o.type.startsWith('model:')) { const m = getModel(o.type.slice(6)); boxAt(m ? m.box : ob.userData.box, { ref: o }); continue; }
+      if (o.type.startsWith('model:')) { const nm = o.type.slice(6), m = getModel(nm), H = m && !ob.userData.missing ? modelSurface(nm) : null; if (H) addSurf(o, ob, H); else boxAt(m ? m.box : ob.userData.box, { ref: o }); continue; }
       const def = getPrefab(o.type), info = prefabInfo(o.type); if (!def || !info) continue;
       const hit = def.hit || 'solid'; if (hit === 'none') continue;
       const extra = { ref: o, push: hit === 'push', top: def.surface === 'wedge' ? 'wedge' : 'flat', floor: !!def.surface };
@@ -50,12 +61,61 @@ export class Physics {
     this.shapes = map.roads.map((r) => w.shapeOf(r)).filter(Boolean);
   }
 
+  /** ارتفاع سطح المجسّم المستورد عند (x,z) في العالم، أو null خارجه (تداخل خطّي بين عقد الشبكة الموجودة) */
+  _surfTop(it, x, z) {
+    const H = it.H, dx = x - it.cx, dz = z - it.cz, lx = (dx * it.c - dz * it.s) / it.sx, lz = (dx * it.s + dz * it.c) / it.sz;
+    const fx = (lx - H.x0) / H.cs, fz = (lz - H.z0) / H.cs;
+    if (fx < -0.5 || fz < -0.5 || fx > H.nx - 0.5 || fz > H.nz - 0.5) return null;
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j;
+    let sum = 0, ws = 0;
+    for (let q = 0; q < 4; q++) {
+      const a = i + (q & 1), b = j + (q >> 1), wt = ((q & 1) ? u : 1 - u) * ((q >> 1) ? w : 1 - w);
+      if (wt <= 0 || a < 0 || b < 0 || a >= H.nx || b >= H.nz) continue;
+      const t = H.top[b * H.nx + a]; if (Number.isNaN(t)) continue;
+      sum += t * wt; ws += wt;
+    }
+    return ws < 0.25 ? null : it.py + (sum / ws) * it.sy;
+  }
+  /** دفع الجسم a خارج ما يصدّه من المجسّم المستورد: فوق سطحه لا تصدّه إلا حافّة ترتفع أكثر مما يصعد،
+   *  وتحت جزءٍ مرتفع منه (يمرّ تحته) تصدّه أرجله وما ينزل إلى مستواه، وخارجه تصدّه حوافّه */
+  _surfPush(it, a) {
+    const H = it.H, dx = a.x - it.cx, dz = a.z - it.cz, lx = (dx * it.c - dz * it.s) / it.sx, lz = (dx * it.s + dz * it.c) / it.sz;
+    const rl = a.r / Math.min(it.sx, it.sz);
+    const i0 = Math.max(0, Math.ceil((lx - rl - H.x0) / H.cs)), i1 = Math.min(H.nx - 1, Math.floor((lx + rl - H.x0) / H.cs));
+    const j0 = Math.max(0, Math.ceil((lz - rl - H.z0) / H.cs)), j1 = Math.min(H.nz - 1, Math.floor((lz + rl - H.z0) / H.cs));
+    if (i0 > i1 || j0 > j1) return null;
+    const ct = this._surfTop(it, a.x, a.z), under = ct != null && ct > a.y + a.h;
+    const base = ct != null && !under ? Math.max(a.y, ct) : a.y, yS = base + a.step, yH = base + a.h;   // فوق سطحه: يُقاس من السطح تحته فعلاً (منحنى المنحدر يسبق تقدير ارتفاع السيارة)
+    let best = null;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const k = j * H.nx + i, t = H.top[k]; if (Number.isNaN(t)) continue;
+      const top = it.py + t * it.sy, bot = it.py + H.bot[k] * it.sy;
+      if (top <= yS || bot >= yH) continue;
+      if (!under) {                                            // الحافّة المواجهة للجسم وحدها تصدّ: الفرق بين العقدة وجارتها من جهته
+        const vx = lx - (H.x0 + i * H.cs), vz = lz - (H.z0 + j * H.cs), m = Math.max(Math.abs(vx), Math.abs(vz)) || 1;
+        const a2 = i + Math.round(vx / m), b2 = j + Math.round(vz / m), q = a2 >= 0 && b2 >= 0 && a2 < H.nx && b2 < H.nz ? H.top[b2 * H.nx + a2] : NaN;
+        if ((Number.isNaN(q) ? top - base : (t - q) * it.sy) < 0.3) continue;   // منحدر متّصل يُصعد (والحافّة البعيدة لا تصدّ من يأتيها من فوق السطح)
+      }
+      const LX = (H.x0 + i * H.cs) * it.sx, LZ = (H.z0 + j * H.cs) * it.sz, wx = it.cx + LX * it.c + LZ * it.s, wz = it.cz - LX * it.s + LZ * it.c;
+      const ex = a.x - wx, ez = a.z - wz, d = Math.hypot(ex, ez); if (d >= a.r) continue;
+      const pen = a.r - d;
+      if (!best || pen > best.push) {
+        let nx, nz;
+        if (d > 1e-4) { nx = ex / d; nz = ez / d; } else { const q = Math.hypot(dx, dz) || 1; nx = dx / q; nz = dz / q; }
+        best = { nx, nz, push: pen };
+      }
+    }
+    return best;
+  }
+
   _top(it, x, z) {
+    if (it.t === 'surf') { const t = this._surfTop(it, x, z); return t == null ? -Infinity : t; }
     if (it.top !== 'wedge') return it.y1;
     const dx = x - it.cx, dz = z - it.cz, lz = dx * it.s + dz * it.c; // المحور المحلي z
     return it.y0 + clamp((lz + it.hd) / (2 * it.hd), 0, 1) * (it.y1 - it.y0);
   }
   _inside(it, x, z) {
+    if (it.t === 'surf') return this._surfTop(it, x, z) != null;
     const dx = x - it.cx, dz = z - it.cz;
     if (it.t === 'circle') return dx * dx + dz * dz <= it.r * it.r;
     const lx = dx * it.c - dz * it.s, lz = dx * it.s + dz * it.c;
@@ -68,6 +128,7 @@ export class Physics {
     const cell = this.grid.at(x, z);
     if (cell) for (let i = 0; i < cell.length; i++) {
       const it = cell[i]; if (it.gone || it.border || it.under || (car && it.push)) continue;   // أعمدة الجسر وعوارضها تحت سطحه: ليست أرضاً يُوقف عليها
+      if (it.t === 'surf') { const t = this._surfTop(it, x, z); if (t != null && t <= yMax && t > best) best = t; continue; }
       if (!this._inside(it, x, z)) continue;
       const top = this._top(it, x, z); if (top <= yMax && top > best) best = top;
     }
@@ -89,7 +150,8 @@ export class Physics {
         if (it.under && a.on === it.under && a.y > 1) return;     // من يسير فوق الجسر لا تصدمه أعمدته التي تحته (في المنحدر الحادّ يكون أخفض من رأس العمود القريب)
         const dx = a.x - it.cx, dz = a.z - it.cz;
         let nx, nz, push;
-        if (it.t === 'circle') {
+        if (it.t === 'surf') { const r = this._surfPush(it, a); if (!r) return; nx = r.nx; nz = r.nz; push = r.push; }
+        else if (it.t === 'circle') {
           const d = Math.hypot(dx, dz), R = a.r + it.r; if (d >= R) return;
           if (it.y1 <= a.y + a.step) return;
           if (d > 1e-6) { nx = dx / d; nz = dz / d; } else { nx = 1; nz = 0; } push = R - d;
