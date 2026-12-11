@@ -6,6 +6,7 @@ import { initHandles } from './handles.js';
 import { initTools } from './tools.js';
 import { initUI } from './ui.js';
 import { initLayers } from './layers.js';
+import { initPickStart } from './pickstart.js';
 import { initPlay, startPlay, stopPlay, _debug } from './play.js';
 import { initAutosave, saveNow, welcomeDialog } from './dialogs.js';
 import { loadMap } from './actions.js';
@@ -24,7 +25,7 @@ async function boot() {
   }
   // أجسام إضافية مكتوبة في الصفحة نفسها (انظر الوسم extra-library أعلى الملف)
   try { const x = JSON.parse($('extra-library').textContent || '{}'); for (const k in x) if (x[k] && Array.isArray(x[k].parts)) registerPrefab(k, { ...x[k], fixed: true }, false); } catch (e) { console.warn('extra-library: JSON غير سليم', e); }
-  initTools(); initInput(); initHandles(); initPlay(); initUI(); initLayers();
+  initTools(); initInput(); initHandles(); initPlay(); initUI(); initLayers(); initPickStart();
   ed.map = newMap(); loadMap(ed.map);
   await loadStoredModels();
   try { const d = await store.get('kv', 'defaults'); if (d) for (const k in d) { if (d[k] && typeof d[k] === 'object' && ed.defaults[k] && typeof ed.defaults[k] === 'object') Object.assign(ed.defaults[k], d[k]); else if (k in ed.defaults) ed.defaults[k] = d[k]; } } catch (e) { /* */ }

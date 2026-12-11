@@ -302,13 +302,15 @@ export function initUI() {
   $('file').addEventListener('change', (e) => { if (e.target.files.length) importFiles(e.target.files, null); e.target.value = ''; });
 }
 
+let pickFirst = false;                     // «من مكان أختاره»: يبقى كما تركه المستخدم
 function playMenu() {
   const old = document.querySelector('.pop'); if (old) { old.remove(); return; }
   const b = $('playbtn').getBoundingClientRect();
-  const go = (mode) => { pop.remove(); startPlay(mode); };
+  const go = (mode) => { pop.remove(); if (pickFirst) ed.emit('pickstart', mode); else startPlay(mode); };
+  const pf = el('button', { class: 'pickopt' + (pickFirst ? ' on' : ''), onclick: () => { pickFirst = !pickFirst; pf.classList.toggle('on', pickFirst); } }, el('span', { html: icon('map-pin') }), el('div', {}, el('b', { text: 'من مكان أختاره في الخريطة' }), el('small', { text: 'فعّله ثم اختر القيادة أو المشي، ثم انقر المكان' })));
   const pop = el('div', { class: 'pop', style: `top:${b.bottom + 8}px;left:${Math.max(8, b.left + b.width / 2 - 150)}px` },
     el('button', { class: 'bigopt', onclick: () => go('drive') }, el('span', { html: icon('car') }), el('b', { text: 'قيادة سيارة' }), el('small', { text: 'مثل «تفحيط الأسئلة»' })),
-    el('button', { class: 'bigopt', onclick: () => go('walk') }, el('span', { html: icon('person-simple-walk') }), el('b', { text: 'مشي بمنظور اللاعب' }), el('small', { text: 'مثل «قنّاص الإجابات»' })));
+    el('button', { class: 'bigopt', onclick: () => go('walk') }, el('span', { html: icon('person-simple-walk') }), el('b', { text: 'مشي بمنظور اللاعب' }), el('small', { text: 'مثل «قنّاص الإجابات»' })), pf);
   document.body.append(pop);
   setTimeout(() => addEventListener('pointerdown', function h(e) { if (!pop.contains(e.target)) { pop.remove(); } removeEventListener('pointerdown', h); }), 0);
 }

@@ -21,24 +21,26 @@ function surf(key) {
 }
 const KM = { ArrowUp: 'fwd', KeyW: 'fwd', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'brake', ShiftLeft: 'run', ShiftRight: 'run' };
 const BOARD_COLORS = ['#1f6fe0', '#7b3fe4', '#0f9d74', '#e0482f'];
-const P = { mode: null, phys: null, extras: [], boards: [], planes: [], flying: [], pushed: new Set(), K: {}, joy: { x: 0, y: 0 }, S: null, W: null, car: null, saved: null, locked: false };
+const P = { mode: null, phys: null, extras: [], boards: [], planes: [], flying: [], pushed: new Set(), K: {}, joy: { x: 0, y: 0 }, S: null, W: null, car: null, saved: null, locked: false, custom: null };
 const _v = new THREE.Vector3(), _t = new THREE.Vector3();
 
 function startPose() {
+  if (P.custom) return P.custom;                                   // مكان البدء الذي اختاره المستخدم بالنقر
   const st = ed.map.markers.find((m) => m.type === 'start' && m.pos);
   if (st) return { x: st.pos[0], z: st.pos[st.pos.length - 1], h: (st.dir || 0) * DEG };
   return { x: rig.target.x, z: rig.target.z, h: rig.yaw + Math.PI };
 }
 function spawn() {
-  const p = startPose(), y = P.phys.floorY(p.x, p.z, 400);
+  const p = startPose(), y = P.phys.floorY(p.x, p.z, p.y != null ? p.y + 1.5 : 400);   // المكان المختار تحت جسر: الطريق نفسه لا الجسر فوقه
   if (P.mode === 'drive') {
     P.S = { x: p.x, y, z: p.z, vx: 0, vz: 0, vy: 0, h: p.h, yr: 0, steer: 0, slope: 0, pitch: 0, ground: true, camH: p.h };
     ed.camera.position.set(p.x - Math.sin(p.h) * 9, y + 3.2, p.z - Math.cos(p.h) * 9);
   } else P.W = { x: p.x, y, z: p.z, vx: 0, vz: 0, vy: 0, yaw: p.h, pitch: -0.05, ground: true, eye: y + 1.62 };
 }
 
-export function startPlay(mode) {
+export function startPlay(mode, at) {
   if (ed.playing) return;
+  P.custom = at || null;
   const t = ed.tools[ed.tool]; if (t && t.exit) t.exit();
   if (document.activeElement) document.activeElement.blur();
   ed.playing = true; P.mode = mode; document.body.classList.add('playing');
@@ -91,7 +93,8 @@ function buildHud() {
     el('div', { class: 'ptop' },
       el('button', { class: 'playbtn back', title: 'رجوع للتعديل (Esc)', onclick: stopPlay }, el('span', { html: icon('pencil-simple') }), el('b', { text: 'رجوع للتعديل' })),
       el('button', { class: 'tbtn wide', title: 'بدّل بين القيادة والمشي', onclick: () => { const m = drive ? 'walk' : 'drive'; switchMode(m); } }, el('span', { html: icon(drive ? 'person-simple-walk' : 'car') }), el('b', { text: drive ? 'انزل وامشِ' : 'اركب السيارة' })),
-      el('button', { class: 'tbtn wide', title: 'ارجع إلى نقطة البداية (R)', onclick: spawn }, el('span', { html: icon('flag') }), el('b', { text: 'البداية' }))),
+      el('button', { class: 'tbtn wide', title: P.custom ? 'ارجع إلى مكان البدء الذي اخترته (R)' : 'ارجع إلى نقطة البداية (R)', onclick: spawn }, el('span', { html: icon('flag') }), el('b', { text: 'البداية' })),
+      el('button', { class: 'tbtn wide', id: 'pickstartbtn', title: 'اختر مكاناً في الخريطة وابدأ منه', onclick: () => { const m = P.mode; stopPlay(); ed.emit('pickstart', m); } }, el('span', { html: icon('map-pin') }), el('b', { text: 'مكان البدء' }))),
     el('div', { id: 'pspeed', class: 'pspeed' }),
     el('div', { class: 'pkeys', text: drive ? 'الأسهم أو WASD للقيادة · المسافة للتفحيط · R للبداية · Esc للرجوع' : 'WASD للمشي · الماوس للنظر · المسافة للقفز · Shift للجري · Esc للرجوع' }));
   if (drive) h.append(el('div', { class: 'pad' }, el('div', {}, hold('left', '◀'), hold('right', '▶')), el('div', {}, hold('brake', 'تفحيط', 'hb'), hold('back', '▼'), hold('fwd', '▲'))));

@@ -16,6 +16,7 @@ export function roadProps(D) {
   return r;
 }
 import { wallSnap, roadTip } from './handles.js';
+import { eraseTool } from './erase.js';
 
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mPerPx = () => rig.dist * 0.93 / Math.max(300, innerHeight);
@@ -387,14 +388,6 @@ const paintTool = {
     e.color = c; touch(e, kind); commit();
   },
   hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null); ed.canvas.style.cursor = 'crosshair'; ed.invalidate(); },
-  exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
-};
-const eraseTool = {
-  id: 'erase', name: 'ممحاة', icon: 'eraser',
-  hint() { return 'اضغط أي عنصر لمسحه (يمكنك التراجع دائماً)'; },
-  down() { return 'pan'; },
-  up(ev) { if (ev.moved) return; const hit = pick(ev.ray); if (!hit) return; remove(hit.e, hit.kind); commit(); placeBox(ed.hoverBox, null); },
-  hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null); ed.canvas.style.cursor = hit ? 'pointer' : ''; ed.invalidate(); },
   exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
 };
 

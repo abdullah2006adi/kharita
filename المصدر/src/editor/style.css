@@ -161,6 +161,10 @@ input[type=range]{width:170px;height:36px;accent-color:var(--acc)}
 .keys p{margin:0;font-size:13.5px;line-height:1.9}
 .pop{position:fixed;z-index:40;width:300px;background:#fff;border-radius:20px;box-shadow:0 14px 40px rgba(0,0,0,.3);padding:10px;display:flex;gap:10px}
 .pop .bigopt{min-height:120px;padding:8px}
+.pop{flex-wrap:wrap}
+.pickopt{flex:1 1 100%;display:flex;align-items:center;gap:10px;border-radius:14px;background:#f3f5f9;border:2.5px solid transparent;padding:8px 12px;text-align:start;color:#3a4352}
+.pickopt>span{font-size:24px;display:grid;color:var(--blue);flex:none}.pickopt b{display:block;font-size:14.5px}.pickopt small{display:block;color:#6b7280;font-size:12px;line-height:1.5}
+.pickopt.on{border-color:var(--acc);background:#fff4ec}.pickopt.on>span{color:var(--acc)}
 
 /* ---------- وضع التجربة ---------- */
 #play{display:none}
