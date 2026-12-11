@@ -6,7 +6,19 @@ import { $, el, icon, clear, toast } from './dom.js';
 import { Physics, GroundFx, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject } from '../kit/index.js';
 
 const G = 20;                                            // الجاذبية (كما تحسّها الألعاب)
-const CAR = { acc: 20, top: 60, grip: 6.8, hb: 0.9, fall: 0.09, turn: 7, yawMax: 2.4 }; // ضبط «كامارو» من لعبة التفحيط
+const CAR = { grip: 6.8, hb: 0.9, fall: 0.09, turn: 7, yawMax: 2.4 };   // التوجيه والانزلاق الجانبي (ضبط «كامارو» من لعبة التفحيط)
+const GR = 9.81;                                         // الجاذبية الأرضية الحقيقية (للسيارة)
+// السيارة بأرقام حقيقية نحو «كامارو»: الكتلة 1650 كغ، قدرة المحرّك 340 كيلوواط، تماسك الإطارات، مقاومة الهواء، أقصى سرعة 216 كم/س
+const CARP = { m: 1650, P: 340e3, top: 60, cda: 0.75, mu: 0.78, brake: 0.95, rev: 12, L: 2.7 };
+/** تماسك السطح ومقاومة التدحرج عليه: [التماسك، معامل التدحرج] */
+function surf(key) {
+  if (/^(road:asphalt|road:sidewalk|asphalt|concrete|white)/.test(key)) return [1, 0.013];
+  if (/dirt/.test(key)) return [0.75, 0.035];
+  if (/grass/.test(key)) return [0.66, 0.045];
+  if (/sand/.test(key)) return [0.7, 0.06];               // رمل الصحراء المتماسك
+  if (key === 'water') return [0.5, 0.02];
+  return [0.85, 0.03];
+}
 const KM = { ArrowUp: 'fwd', KeyW: 'fwd', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'brake', ShiftLeft: 'run', ShiftRight: 'run' };
 const BOARD_COLORS = ['#1f6fe0', '#7b3fe4', '#0f9d74', '#e0482f'];
 const P = { mode: null, phys: null, extras: [], boards: [], planes: [], flying: [], pushed: new Set(), K: {}, joy: { x: 0, y: 0 }, S: null, W: null, car: null, saved: null, locked: false };
@@ -158,18 +170,27 @@ function sandFx(dt, wasGround, vyIn) {
   if (!wasGround && S.ground && vyIn < -3) fx.burst(ed.world.surfaceAt(S.x, S.z, S.y, _si), S.x, S.y, S.z, clamp(-vyIn / 9, 0.5, 1.6), _si.color);   // هبوط من قفزة
 }
 function drive(dt) {
-  const S = P.S, K = P.K, H = CAR, ph = P.phys, wasGround = S.ground, vyIn = S.vy;
+  const S = P.S, K = P.K, H = CAR, C = CARP, ph = P.phys, wasGround = S.ground, vyIn = S.vy;
   const fx = Math.sin(S.h), fz = Math.cos(S.h), lx = Math.cos(S.h), lz = -Math.sin(S.h);
   let vf = S.vx * fx + S.vz * fz, vl = S.vx * lx + S.vz * lz; const sp = Math.abs(vf);
   const wd = S.ground ? ed.world.waterAt(S.x, S.z, S.y) : 0, wf = clamp(wd / 0.8, 0, 1);   // الماء يثقل الحركة بقدر عمقه
+  const cs0 = 1 / Math.hypot(1, S.slope);                // ميل الأرض تحت السيارة في الإطار السابق
   if (S.ground) {
-    if (K.fwd) { if (vf < -0.5) vf += 30 * dt; else vf += H.acc * (1 - 0.45 * wf) * Math.max(0.08, 1 - (vf / H.top) ** 2) * dt; }
-    if (K.back) { if (vf > 0.5) vf -= 32 * dt; else vf = Math.max(vf - 9 * dt, -13); }
-    if (!K.fwd && !K.back) { vf *= Math.pow(0.78, dt); if (Math.abs(vf) < 0.3 && Math.abs(S.slope) < 0.04) vf = 0; }
-    vf -= vf * Math.abs(vf) * 0.00025 * dt * 60;
-    if (wf > 0) { const k = Math.exp(-(0.4 + wf) * wf * (1 + Math.abs(vf) * 0.02) * dt); vf *= k; vl *= k; }   // مقاومة الماء
-    vf -= 9.8 * S.slope * 0.55 * dt;                     // الطلعة تبطّئ والنزلة تسرّع
-    const hb = K.brake && sp > 3; if (hb) vf *= Math.pow(0.62, dt);
+    // الحركة على طول السطح بقوانين نيوتن: دفع المحرّك (محدود بقدرته وبتماسك الإطارات) والفرامل ومقاومة التدحرج والهواء،
+    // ومركّبة الجاذبية على المنحدر: الطلعة تأخذ من السرعة بقدر ميلها، والنزلة تزيدها، والقوة التي تمسك الإطارات تقلّ كلما اشتدّ الميل
+    const sn0 = S.slope * cs0; let u = vf / cs0;
+    const [grip, crr] = surf(ed.world.surfaceAt(S.x, S.z, S.y)), N = C.m * GR * cs0, trac = C.mu * grip * N * (1 - 0.45 * wf);
+    let push = 0, res = crr * N + 0.5 * 1.225 * C.cda * u * u;
+    if (K.fwd) { if (u < -0.5) res += C.brake * grip * N; else if (u < C.top) push += Math.min(C.P / Math.max(u, 3), trac); }
+    if (K.back) { if (u > 0.5) res += C.brake * grip * N; else if (u > -C.rev) push -= Math.min(C.P * 0.35 / Math.max(-u, 3), trac); }
+    if (!K.fwd && !K.back) res += 0.045 * C.m * GR;      // كبح المحرّك حين ترفع قدمك
+    if (K.brake && sp > 3) res += 0.55 * grip * N;       // فرملة اليد: العجلتان الخلفيتان تنزلقان
+    u += (push - C.m * GR * sn0) / C.m * dt;             // المحرّك والجاذبية
+    const r = res / C.m * dt; u = Math.abs(u) <= r ? 0 : u - Math.sign(u) * r;   // المقاومة تبطئ ولا تعكس الاتجاه
+    if (!K.fwd && !K.back && Math.abs(u) < 0.35 && Math.abs(S.slope) < 0.55 * grip) u = 0;   // السائق يثبّتها بالفرامل حيث تقدر الإطارات على المنحدر
+    if (wf > 0) { const k = Math.exp(-(0.4 + wf) * wf * (1 + Math.abs(u) * 0.02) * dt); u *= k; vl *= k; }   // مقاومة الماء
+    vf = u * cs0;
+    const hb = K.brake && sp > 3;
     const want = ((K.left ? 1 : 0) - (K.right ? 1 : 0)) / (1 + sp * 0.045);
     S.steer += (want - S.steer) * Math.min(1, dt * (want === 0 ? 7 : 4.5));
     let ty = vf * Math.tan(S.steer * 0.6) / 2.8;
@@ -180,7 +201,7 @@ function drive(dt) {
     vl *= Math.exp(-g * dt); if (!hb && vf > 2) vf += (before - Math.abs(vl)) * 0.18;
   } else S.yr *= Math.pow(0.4, dt);
   S.vx = fx * vf + lx * vl; S.vz = fz * vf + lz * vl;
-  const onRoad = S.ground ? ed.world.roadUnder(S.x, S.z, S.y) : null;       // الطريق الذي تقف عليه السيارة قبل أن تتحرك في هذا الإطار
+  const onRoad = S.ground ? (S.onRoad = ed.world.roadUnder(S.x, S.z, S.y)) : S.onRoad;   // الطريق الذي تسير عليه السيارة (وفي الطيران: آخر طريق كانت عليه، فلا يصدّها منحدره)
   S.h += S.yr * dt; S.x += S.vx * dt; S.z += S.vz * dt;
   // الاصطدام: دائرتان أمامية وخلفية كما في اللعبة (والطريق الذي تسير عليه السيارة لا يصدّها منحدره، فتصعد الجسر)
   for (const sg of [1, -1]) {
@@ -196,23 +217,53 @@ function drive(dt) {
       }
     }
   }
-  // الارتفاع: التصاق بالسطح، وطيران عند القمم ونهايات المنحدرات
-  const reach = S.y + 0.6 + Math.hypot(S.vx, S.vz) * dt * 1.3;       // على منحدر الطريق: ما تصعده السيارة في هذا الإطار مهما سرعت أو بطؤ الجهاز
-  const gr = S.ground ? ed.world.groundY(S.x, S.z, reach) : -1e9, gy = Math.max(ph.floorY(S.x, S.z, S.y + 0.6, true), gr), free = S.y + S.vy * dt - 0.5 * G * dt * dt;
-  // على الطرق والتلال تبقى العجلات على الأرض عند القمّة (كما يمتصّها التعليق)، ولا تطير السيارة إلا عن حافة حقيقية أو منحدر قفز
-  const hold = S.ground ? 0.12 + (gr >= gy - 0.01 ? Math.min(0.9, Math.hypot(S.vx, S.vz) * dt * 0.9) : 0) : 0.002;
-  const yF = Math.max(ph.floorY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.1, true), ed.world.groundY(S.x + fx * 1.4, S.z + fz * 1.4, S.y + 1.8)), yB = Math.max(ph.floorY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.1, true), ed.world.groundY(S.x - fx * 1.4, S.z - fz * 1.4, S.y + 1.8));
-  if (gy >= free - hold) {                               // السيارة تلتصق بالنزلات الناعمة ولا تطير إلا عند الحواف
-    const landed = !S.ground, both = yF > gy - 0.7 && yB > gy - 0.7;
-    const dY = yF - yB, raw = clamp(Math.sign(dY) * Math.max(0, Math.abs(dY) - 0.12) / 2.8, -0.9, 0.9);   // فروق الأرصفة الصغيرة لا تُحسب ميلاً (بلا قفزة مفاجئة في الميل)
-    S.y = gy; S.ground = true;
-    if (landed) S.slope = both ? raw : 0;                 // عند الهبوط نأخذ ميل الأرض الفعلي فوراً
-    else if (both) S.slope += (raw - S.slope) * Math.min(1, dt * 14);
-    S.vy = vf * (both ? raw : S.slope);                  // السرعة العمودية من ميل الأرض تحت السيارة الآن، لا من الميل الممهَّد المتأخر (وإلا قفزت عند قمّة الجسر)
-  } else { S.y = free; S.vy -= G * dt; S.ground = false; }
+  // الارتفاع والميل من العجلتين الأماميتين والخلفيتين (قاعدة العجلات 2.7 م): السيارة تتبع الأرض ما دامت الجاذبية تكفي لإبقائها عليها،
+  // وتطير حين تنحني الأرض تحتها أسرع مما تجذبها الجاذبية (فوق قمّة حادّة بسرعة كبيرة) أو عند حافة حقيقية، ثم تهبط بقوانين السقوط
+  const hs = Math.hypot(S.vx, S.vz), L2 = C.L / 2, up = Math.max(0, S.slope), step = hs * dt * (1.3 + up);
+  const gAt = (x, z, yo, yr) => Math.max(ph.floorY(x, z, yo, true), ed.world.groundY(x, z, S.ground ? yr : S.y + 0.6 + hs * dt * 3));   // الطائرة تلتقط الطريق الذي ترتفع أرضه إليها
+  // الأرض تحت السيارة في خمس نقاط على طولها: المصدّان والعجلتان والوسط. الحركة من العجلتين (قاعدة العجلات 2.7 م)،
+  // وهيئة السيارة المرسومة جسمٌ صلب يستقرّ على أعلاها (عند أسفل منحدر حادّ يرتكز المصدّ فلا يدخل في الأرض)
+  const D = [-2.2, -L2, 0, L2, 2.2], Gs = [];
+  const se = S.ground ? S.slope : clamp(S.vy / Math.max(hs, 1), -4, 4);     // ميل الأرض المتوقَّع (في الطيران: اتجاه الحركة)
+  for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6, e + 1 + step)); }
+  const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]));   // فوق هوّة عند حافة: لا تُحسب
+  const okF = ok[3], okB = ok[1];
+  const gy = okF && okB ? Math.max(gC, (gF + gB) / 2) : gC;   // فوق القمّة الحادّة ترتكز السيارة عليها
+  const sNow = clamp(okF && okB ? (gF - gB) / C.L : okF ? (gF - gC) / L2 : okB ? (gC - gB) / L2 : 0, -4, 4);
+  const kap = okF && okB ? (gF - 2 * gC + gB) / (L2 * L2) : 0;   // انحناء الأرض تحت السيارة (سالب فوق القمّة)
+  let showY = gy, showS = sNow, best = Infinity;                // خطّ الارتكاز: يمرّ بنقطتين ولا تعلوه نقطة أخرى، وأدناها
+  for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
+    if (!ok[i] || !ok[j]) continue;
+    const sl = (Gs[j] - Gs[i]) / (D[j] - D[i]), y0 = Gs[i] - sl * D[i];
+    let fit = true; for (let k = 0; k < 5; k++) if (ok[k] && Gs[k] > y0 + sl * D[k] + 1e-3) { fit = false; break; }
+    if (fit && y0 < best) { best = y0; showY = Math.max(gy, y0); showS = clamp(sl, -4, 4); }
+  }
+  const free = S.y + S.vy * dt - 0.5 * GR * dt * dt;
+  const stay = !S.ground ? free <= gy + 0.002                  // هبوط
+    : hs * hs * -kap > GR * 1.1 ? false                         // القمّة أشدّ انحناءً مما تقدر عليه الجاذبية: تطير (والتعليق يمدّ العجلات قليلاً قبل ذلك)
+      : free - gy <= 0.06;                                      // تبقى على الأرض (والتعليق يمتصّ النزول الصغير)، وما زاد حافةٌ تسقط منها
+  if (_debug.trace) _debug.trace.push([+S.x.toFixed(2), +S.y.toFixed(2), +S.vy.toFixed(2), +S.slope.toFixed(2), +gC.toFixed(2), +gF.toFixed(2), +gB.toFixed(2), +free.toFixed(2), +kap.toFixed(3), +sNow.toFixed(2), stay ? 1 : 0, +hs.toFixed(1)]);
+  if (stay) {
+    const csN = 1 / Math.hypot(1, sNow), snN = sNow * csN;
+    let vfh = S.vx * fx + S.vz * fz, u;
+    if (!S.ground) { u = vfh * csN + S.vy * snN; S.land = true; }   // الهبوط: تبقى مركّبة السرعة على طول السطح وتضيع العمودية عليه (الصدمة)
+    else {                                                      // على الأرض: السرعة على طول السطح نفسها، واتجاهها مع الميل الجديد
+      u = vfh / cs0;
+      // انعطاف الأرض نحو الأعلى (أسفل منحدر): التعليق يمتصّ حتى 2.5g، وما زاد صدمةٌ تأخذ من السرعة (لا تقفز السيارة على الجدار)
+      const dth = (Math.atan(sNow) - Math.atan(S.slope)) * Math.sign(u);
+      if (dth > 0) { const ex = Math.abs(u) * Math.sin(dth) - 2.5 * GR * dt; if (ex > 0) u = Math.sign(u) * Math.max(0, Math.abs(u) * Math.cos(dth) - 0.8 * ex); }
+    }
+    const vlh = S.vx * lx + S.vz * lz; vfh = u * csN;
+    S.vx = fx * vfh + lx * vlh; S.vz = fz * vfh + lz * vlh;
+    S.y = gy; S.ground = true; S.slope = sNow; S.vy = u * snN;
+  } else { S.y = free; S.vy -= GR * dt; S.ground = false; }
+  S.showY = showY; S.showS = showS; S.near = !S.ground && S.y - showY < 1.6;   // طائرة قرب الأرض (عن حافة القمّة): تميل معها
   if (S.y < -30) spawn();                               // الفراغ مفتوح: لا تعود السيارة إلى البداية مهما ابتعدت
-  const tp = S.ground ? -Math.atan(S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
-  S.pitch += (tp - S.pitch) * Math.min(1, dt * (S.ground ? 12 : 3));
+  const tp = S.ground || S.near ? -Math.atan(S.showS ?? S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
+  S.pitch += (tp - S.pitch) * (S.land || S.ground ? 1 : Math.min(1, dt * (S.near ? 14 : 3))); S.land = false;   // على الأرض وعند الهبوط: مع ميلها فوراً
+  // الهيئة المرسومة لا تدخل في الأرض أبداً: تُرفع حتى تكون النقاط الخمس كلها فوق ما تحتها
+  const bs = -Math.tan(S.pitch); let dispY = S.ground || S.near ? Math.max(S.y, showY) : S.y;
+  for (let k = 0; k < 5; k++) if (ok[k]) dispY = Math.max(dispY, Gs[k] - D[k] * bs);
   // الميل الجانبي مع الأرض: فوق سفح التلّ تميل السيارة مع المنحدر
   const yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true);
   const tr = S.ground && Math.abs(yL - yR) > 0.06 && yL > S.y - 0.7 && yR > S.y - 0.7 ? clamp(Math.atan((yL - yR) / 1.84), -0.6, 0.6) : 0;
@@ -225,7 +276,7 @@ function drive(dt) {
     for (let k = 0; k < 12; k++) { const a = Math.random() * 6.283, r = 1 + Math.random() * 3.5; P.fx.foam(S.x + Math.cos(a) * r, S.y, S.z + Math.sin(a) * r, 1.1 + Math.random() * 1.8, 0.85); }
   }
   if (wd > 0.12) P.wIn = true; else if (wd < 0.05) P.wIn = false;
-  const c = P.car; c.position.set(S.x, S.y - S.sink, S.z); c.rotation.set(S.pitch, S.h, S.roll + clamp(-vl * 0.012, -0.08, 0.08));
+  const c = P.car; c.position.set(S.x, dispY - S.sink, S.z); c.rotation.set(S.pitch, S.h, S.roll + clamp(-vl * 0.012, -0.08, 0.08));
   sandFx(dt, wasGround, vyIn);
   // لوحات الإجابة تطير عند صدمها كما في اللعبة
   for (const b of P.boards) if (b.state === 'up' && Math.hypot(b.x - S.x, b.z - S.z) < 2.9 && Math.abs(b.y - S.y) < 2.5) {
@@ -244,7 +295,7 @@ function drive(dt) {
     cam.position.copy(q(o[0], o[1], o[2])); cam.lookAt(q(o[3] || 0, o[4] === undefined ? 1 : o[4], o[5] || 0)); cam.fov = 58;
   }
   cam.updateProjectionMatrix();
-  const sp2 = $('pspeed'); if (sp2) sp2.textContent = Math.round(v * 3.6) + ' كم/س';
+  const sp2 = $('pspeed'); if (sp2) sp2.textContent = Math.round(Math.hypot(v, S.vy) * 3.6) + ' كم/س';   // السرعة على طول الطريق (في الطلعة والنزلة أيضاً)
   return _v.set(S.x, S.y, S.z);
 }
 
