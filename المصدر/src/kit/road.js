@@ -329,17 +329,20 @@ export function buildRoad(shape, ctx = {}) {
     if (last === -Infinity) { last = s[i] - 8; }
     if (s[i] - last < 16) continue;
     last = s[i];
-    const ang = Math.atan2(-nz[i], nx[i]), top = y[i] - DECK_T;
+    // في المنحدر الحادّ يكون السطح أمام العمود وخلفه أخفض من نقطته: الرأس والعارضة تحت أخفض سطحٍ فوقهما فلا يبرزان منه
+    const ylo = (dist) => { let m = y[i]; for (let j = i - 1; j >= 0 && s[i] - s[j] <= dist + 2; j--) m = Math.min(m, y[j]); for (let j = i + 1; j < N && s[j] - s[i] <= dist + 2; j++) m = Math.min(m, y[j]); return m; };
+    const ang = Math.atan2(-nz[i], nx[i]), top = ylo(0.8) - DECK_T, beam = ylo(1.0) - DECK_T;
+    if (Math.min(top, beam) - 0.45 < 0.6) continue;                  // لا مكان لعمود هنا
     const offs = width >= 16 ? [-hw * 0.55, hw * 0.55] : [0];
     let any = false;
     for (const off of offs) {
       const pc = oc(off), px = pc[2 * i], pz = pc[2 * i + 1];      // داخل سطح الجسر حتى في المنعطف الحادّ
       if (other(px, pz, 0, shape)) continue;
-      mb.box(px, 0, pz, 1.2, top - 0.45, 1.2, ang, C_PILLAR);
+      mb.box(px, 0, pz, 1.2, Math.min(top, beam) - 0.45, 1.2, ang, C_PILLAR);
       shape.pillars.push({ x: px, z: pz, r: 0.8, y0: 0, y1: top });
       any = true;
     }
-    if (any) mb.box(x[i], top - 0.45, z[i], width * 0.78, 0.45, 1.5, ang, C_PILLAR);
+    if (any) mb.box(x[i], beam - 0.45, z[i], width * 0.78, 0.45, 1.5, ang, C_PILLAR);
   }
   if (!mb.empty) {
     const m = new THREE.Mesh(mb.geometry(), vertexMat(THREE.DoubleSide));

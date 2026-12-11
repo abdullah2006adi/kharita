@@ -37,7 +37,7 @@ export class Physics {
       else if (def.hitRadius) addCircle(px, pz, def.hitRadius * Math.max(sx, sz), py, py + info.box.max.y * sy, extra);
       else boxAt(info.box, extra);
     }
-    for (const r of map.roads) { const sh = w.shapeOf(r); if (sh) for (const p of sh.pillars) addCircle(p.x, p.z, p.r, p.y0, p.y1, {}); }
+    for (const r of map.roads) { const sh = w.shapeOf(r); if (sh) for (const p of sh.pillars) addCircle(p.x, p.z, p.r, p.y0, p.y1, { under: sh }); }   // أعمدة تحت سطح الطريق نفسه
     if (w.env.hasBorder) {
       const [sx, sz] = map.world.size, hx = sx / 2, hz = sz / 2, T = 3;
       addBox(0, hz + T, hx + 2 * T, T, 0, -5, 60, { border: true }); addBox(0, -hz - T, hx + 2 * T, T, 0, -5, 60, { border: true });
@@ -82,6 +82,7 @@ export class Physics {
       this.grid.each(a.x - a.r, a.z - a.r, a.x + a.r, a.z + a.r, (it) => {
         if (it.gone || it._p === this._stamp) return; it._p = this._stamp;
         if (a.y + a.h <= it.y0 || a.y >= it.y1) return;
+        if (it.under && a.on === it.under && a.y > 1) return;     // من يسير فوق الجسر لا تصدمه أعمدته التي تحته (في المنحدر الحادّ يكون أخفض من رأس العمود القريب)
         const dx = a.x - it.cx, dz = a.z - it.cz;
         let nx, nz, push;
         if (it.t === 'circle') {
