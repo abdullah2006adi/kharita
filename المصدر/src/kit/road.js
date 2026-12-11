@@ -234,7 +234,7 @@ export function buildRoad(shape, ctx = {}) {
   sg.setIndex(idx); sg.computeVertexNormals();
   const sx = soft && !wet ? { soft: true, ruts: !paved } : null;
   // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
-  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0 })
+  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4 })
     : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx, layer: rank }) : surfaceMat(T.tex, shape.road.color || T.color, 2, { ...(sx || {}), layer: rank }));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
 

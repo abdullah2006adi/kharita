@@ -148,7 +148,7 @@ function sandFx(dt, wasGround, vyIn) {
     else fx.track(i, hard && skid > 0.05, x, wy, z, f0, f1, 1, skid);
     const pw = i < 2 ? rear : front, ox = wx > 0 ? l0 : -l0, oz = wx > 0 ? l1 : -l1;
     if (key === 'water' && S.ground) {                    // الماء يطشّ من حول العجلة بقدر السرعة والعمق
-      const wdw = ed.world.waterAt(x, z, S.y), pw2 = (clamp((kmh - 3) / 35, 0, 1.7) * (i < 2 ? 1 : 0.8) + drift * 0.6) * (0.35 + 0.65 * Math.min(1, wdw / 0.5));
+      const wdw = ed.world.waterAt(x, z, S.y), pw2 = (clamp((kmh - 2) / 18, 0, 1.7) * (i < 2 ? 1 : 0.85) + drift * 0.6) * (0.35 + 0.65 * Math.min(1, wdw / 0.5));
       if (wdw > 0.02) {
         fx.splash(i, x, wy, z, bx, bz, pw2, S.vx, S.vz, dt, ox, oz);
         P.fm[i] = (P.fm[i] || 0) + dt * (kmh > 3 ? 2 + kmh * 0.09 : 0);       // زبد أبيض يتخلّف وراء العجلة على سطح الماء
@@ -188,7 +188,7 @@ function drive(dt) {
     u += (push - C.m * GR * sn0) / C.m * dt;             // المحرّك والجاذبية
     const r = res / C.m * dt; u = Math.abs(u) <= r ? 0 : u - Math.sign(u) * r;   // المقاومة تبطئ ولا تعكس الاتجاه
     if (!K.fwd && !K.back && Math.abs(u) < 0.35 && Math.abs(S.slope) < 0.55 * grip) u = 0;   // السائق يثبّتها بالفرامل حيث تقدر الإطارات على المنحدر
-    if (wf > 0) { const k = Math.exp(-(0.4 + wf) * wf * (1 + Math.abs(u) * 0.02) * dt); u *= k; vl *= k; }   // مقاومة الماء
+    if (wf > 0) { const kq = 0.1 * wf; u /= 1 + (kq * Math.abs(u) + 0.25 * wf) * dt; vl /= 1 + (2 * kq * Math.abs(vl) + 0.5 * wf) * dt; }   // مقاومة الماء: تزداد مع مربّع السرعة وعمق الماء
     vf = u * cs0;
     const hb = K.brake && sp > 3;
     const want = ((K.left ? 1 : 0) - (K.right ? 1 : 0)) / (1 + sp * 0.045);

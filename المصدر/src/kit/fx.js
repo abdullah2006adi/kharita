@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { GROUNDS } from './format.js';
 import { invTone, DECAL_UNITS, INV_GLSL } from './materials.js';
 import { FX_DUST, FX_SPLASH, FX_SPLASH_AR } from './fx.gen.js';
+import { foamTexture } from './water.js';
 
 const MAXP = 3600;                                       // أقصى عدد للجسيمات الحيّة
 const COVER = 22;                                        // ميزانية مساحة نفثات السحابة على الشاشة (بعدد مرات تغطية الشاشة)
@@ -106,7 +107,7 @@ void main(){
 // وعلى جانبيه حافتان مرتفعتان من الرمل المزاح غير منتظمتين. يُضاء كسطح حقيقي: الجدار المقابل للشمس يلمع، والآخر في الظل ويلقي ظله على القاع.
 // يُرسم بلون الرمل نفسه فوق الأرض (مزج عادي مضروب مسبقاً)، وأثر المطاط على الإسفلت تعتيم فقط.
 const T_FRAG = `
-uniform sampler2D uNoise; uniform vec3 uSun; uniform vec3 uLight;
+uniform sampler2D uNoise; uniform sampler2D uFoam; uniform vec3 uSun; uniform vec3 uLight;
 varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll;
 float hgt(float u, float v) {                                   // الارتفاع عبر الأثر بوحدة عمق المجرى (u: 0 حافة · 1 الحافة الأخرى، v: بالمتر على طول الأثر)
   float x = abs(u - 0.5), n = texture2D(uNoise, vec2(u * 0.3, v * 0.37)).g - 0.5, m = texture2D(uNoise, vec2(u * 0.11 + 0.5, v * 0.09)).r;
@@ -117,12 +118,14 @@ float hgt(float u, float v) {                                   // الارتف�
 }
 void main(){
   float u = vUv.x, v = vUv.y, a; vec3 col = vec3(0.0);
-  if (vKind > 2.5) {                                            // زبد أبيض على سطح الماء: شبكة رغوة متخرّقة، تتفكك ثقوبها وتتسع حتى تتلاشى
+  if (vKind > 2.5) {                                            // زبد الماء الهائج خلف العجلات: شبكة خيوط بيضاء متشابكة، تتخرّق وترقّ حتى تتلاشى
     vec2 q = vUv * 2.0 - 1.0; float r = length(q), age = clamp(1.0 - vFade, 0.0, 1.0);
-    float n = texture2D(uNoise, vUv * 0.45 + vec2(vRoll * 0.37, vRoll * 0.71)).g, n2 = texture2D(uNoise, vUv * 1.9 + vRoll * 1.3).r, n3 = texture2D(uNoise, vUv * 4.7 - vRoll).g;
-    float lace = smoothstep(0.36 + 0.22 * age, 0.6 + 0.2 * age, n * 0.55 + n2 * 0.3 + n3 * 0.15 + (1.0 - r) * 0.35);
-    a = lace * smoothstep(1.0, 0.5, r) * vAc.x * min(1.0, vFade * 1.6);
-    col = vec3(0.86, 0.9, 0.92) * uLight * (0.85 + 0.25 * n3);
+    vec2 fu = vUv * 0.55 + vec2(vRoll * 0.37, vRoll * 0.71);
+    vec4 ft = texture2D(uFoam, fu); float w = mix(0.2, 0.05, age), n = texture2D(uNoise, vUv * 0.6 + vRoll).g;
+    float lace = max(smoothstep(w, w * 0.3, ft.r), 0.7 * smoothstep(w * 0.75, w * 0.22, ft.g)) + smoothstep(0.5, 0.9, ft.a) * 0.5 * (1.0 - age);
+    float core = smoothstep(0.75, 0.1, r + n * 0.25) * (1.0 - age) * 0.55;          // الماء المخضوض في وسطها أبيض كثيف أول الأمر
+    a = clamp(max(lace, core), 0.0, 1.0) * smoothstep(1.0, 0.55, r + (n - 0.5) * 0.3) * vAc.x * min(1.0, vFade * 1.6);
+    col = vec3(0.86, 0.9, 0.92) * uLight * (0.88 + 0.2 * n);
   } else if (vKind > 1.5) {                                     // بقعة تراب نثرته العجلات على الإسفلت المجاور: حبيبات متفرقة غير منتظمة بلون التراب
     vec2 q = vUv * 2.0 - 1.0; float r = length(q);
     float n = texture2D(uNoise, vUv * 0.5 + vec2(vRoll * 7.0, vRoll * 3.0)).g, n2 = texture2D(uNoise, vUv * 2.3 + vRoll * 11.0).r;
@@ -231,7 +234,7 @@ export class GroundFx {
     tg.setAttribute('position', this.tPos); tg.setAttribute('aUv', this.tUv); tg.setAttribute('aSer', this.tSer); tg.setAttribute('aAc', this.tAc); tg.setAttribute('aCol', this.tCol);
     const idx = new Uint16Array(MAXT * 6); for (let i = 0; i < MAXT; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     tg.setIndex(new THREE.BufferAttribute(idx, 1));
-    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uTime: { value: 0 }, uNoise: { value: this.noise }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) }, uLight: { value: new THREE.Vector3(1, 1, 1) } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uTime: { value: 0 }, uNoise: { value: this.noise }, uFoam: { value: foamTexture() }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) }, uLight: { value: new THREE.Vector3(1, 1, 1) } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: DECAL_UNITS });
     // الخامة في مصفوفة لتُرسم القطع على مجموعتين: الأقدم ثم الأحدث، فيعلو الأثر الجديد القديم عند التقاطع
     this.tracks = new THREE.Mesh(tg, [this.tMat]); this.tracks.frustumCulled = false; this.tracks.renderOrder = 3; this.tracks.name = 'tyre-tracks';
@@ -331,22 +334,23 @@ export class GroundFx {
   splash(slot, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0, small = false) {
     if (power <= 0.02) return;
     const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), v = Math.min(45, Math.hypot(cvx, cvz)), c = WATER_C;
-    const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]), sx = bz, sz = -bx;
+    const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]);
     this._cx = cvx; this._cz = cvz;
-    A[0] += dt * (50 + 5 * v) * p * q * (small ? 0.5 : 1);           // قطرات
+    // 1) هيجان الماء تحت العجلة: ماء أبيض مخضوض يحيط بها ويبقى قربها (لا قطرات بيضاء متطايرة)
+    A[0] += dt * (small ? 3 : 12 + 0.8 * v) * Math.min(1.5, p) * q;
     while (A[0] >= 1) {
-      A[0]--; const f = U(0.2, 0.75), kb = U(0.8, 5.5) * (0.4 + 0.6 * pp), ku = U(1.8, 6.5) * (0.5 + 0.5 * pp) * (small ? 0.5 : 1) + v * U(0.02, 0.09), ks = U(-2.6, 2.6) * (1 + v * 0.03), ko = U(0, 3) * (0.4 + 0.6 * pp);
-      this._emit(0, x + sx * U(-0.25, 0.25), y + 0.04, z + sz * U(-0.25, 0.25), bx * kb + sx * ks + ox * ko + cvx * f, ku, bz * kb + sz * ks + oz * ko + cvz * f, 1.8, U(0.018, 0.05), 0, c, U(0.95, 1.25), 0.95, 0.2, 9.8, y, Math.random() * dt);
+      A[0]--; const big = small ? U(0.2, 0.32) : (0.55 + 0.04 * v) * (0.6 + 0.45 * pp) * U(0.8, 1.2), ko = U(0.15, 0.7), kb = U(-0.3, 0.9), f = U(0.75, 0.95);   // خارج العجلة وخلفها، لا تحت هيكل السيارة
+      this._spray(pick(SPRAY_LOW), x + ox * ko + bx * kb, y, z + oz * ko + bz * kb, bx * U(0.2, 1.2) + ox * U(0.4, 1.6) + cvx * f, 0, bz * U(0.2, 1.2) + oz * U(0.4, 1.6) + cvz * f, U(0.35, 0.6), big * 0.3, big * 0.58, U(0.82, 0.97) * Math.min(1, 0.55 + 0.45 * pp), Math.random() * dt);
     }
-    A[1] += dt * (small ? 1.2 : 0.7 + 0.2 * v) * Math.min(1.5, p) * q;   // الرذاذ المصوَّر: يندفع من حول العجلة إلى الخارج والخلف، يعلو مع السرعة
+    // 2) الرذاذ المصوَّر: مراوح وستائر ماء تندفع من حول العجلة إلى الخارج والخلف، تعلو وتكثر مع السرعة
+    A[1] += dt * (small ? 1.2 : 2.6 + 0.5 * v) * Math.min(1.5, p) * q;
     while (A[1] >= 1) {
-      A[1]--; const big = small ? U(0.22, 0.4) : (0.35 + 0.055 * v) * (0.55 + 0.5 * pp) * U(0.8, 1.2), low = Math.random() < 0.35, f = U(0.35, 0.7), ko = U(0.6, 2.6) * (0.4 + 0.6 * pp);
-      const cell = low ? pick(SPRAY_LOW) : Math.random() < 0.15 ? pick(SPRAY_DROPS) : pick(SPRAY_TALL);
-      this._spray(cell, x + ox * U(0.1, 0.5), y, z + oz * U(0.1, 0.5), bx * U(0.5, 2.5) + ox * ko + cvx * f, 0, bz * U(0.5, 2.5) + oz * ko + cvz * f, U(0.5, 0.85), big * (low ? 0.3 : 0.25), big * (low ? 0.6 : 1), U(0.75, 0.95) * Math.min(1, 0.45 + 0.55 * pp), Math.random() * dt);
+      A[1]--; const big = small ? U(0.22, 0.4) : (0.35 + 0.085 * v) * (0.55 + 0.5 * pp) * U(0.8, 1.2), low = Math.random() < 0.3, f = U(0.35, 0.7), ko = U(0.6, 2.6) * (0.4 + 0.6 * pp);
+      this._spray(low ? pick(SPRAY_LOW) : pick(SPRAY_TALL), x + ox * U(0.1, 0.5), y, z + oz * U(0.1, 0.5), bx * U(0.5, 2.5) + ox * ko + cvx * f, 0, bz * U(0.5, 2.5) + oz * ko + cvz * f, U(0.5, 0.85), big * (low ? 0.3 : 0.25), big * (low ? 0.6 : 1), U(0.8, 0.95) * Math.min(1, 0.45 + 0.55 * pp), Math.random() * dt);
     }
     A[2] += dt * (v - 8) * 0.12 * Math.min(1.6, p) * q * (1 - this._over);   // ضباب رقيق فوق الرذاذ عند السرعة
     while (A[2] >= 1) {
-      A[2]--; const f = U(0.4, 0.8);
+      A[2]--; const f = U(0.4, 0.8), sx = bz, sz = -bx;
       this._emit(2, x + sx * U(-0.3, 0.3), y + 0.3, z + sz * U(-0.3, 0.3), bx * U(0.3, 1.5) + ox * U(0, 1.2) + cvx * f, U(0.3, 1.2), bz * U(0.3, 1.5) + oz * U(0, 1.2) + cvz * f, U(0.9, 1.6), U(0.4, 0.7), U(1.1, 2.0) * (0.6 + 0.4 * pp), c, U(0.98, 1.06), U(0.08, 0.15) * Math.min(1, 0.4 + 0.6 * pp), 1.8, 0.8, y, Math.random() * dt);
     }
   }
@@ -358,13 +362,9 @@ export class GroundFx {
       const a = a0 + (k / n) * 6.283 + U(-0.3, 0.3), cx = Math.cos(a), cz = Math.sin(a), r = U(0.8, 2.0), h = U(0.9, 1.7) * (0.6 + 0.5 * st);
       this._spray(pick(SPRAY_TALL), x + cx * r, y, z + cz * r, cx * U(1, 3) * st + cvx * 0.5, 0, cz * U(1, 3) * st + cvz * 0.5, U(0.8, 1.3), h * 0.3, h, U(0.85, 1));
     }
-    for (let k = 0; k < Math.round(3 * st); k++) {                                  // ماء أبيض منخفض ينتشر حولها
+    for (let k = 0; k < Math.round(5 * st); k++) {                                  // ماء أبيض منخفض ينتشر حولها
       const a = Math.random() * 6.283, h = U(0.5, 0.9) * (0.6 + 0.4 * st);
       this._spray(pick(SPRAY_LOW), x + Math.cos(a) * U(1, 2.5), y, z + Math.sin(a) * U(1, 2.5), Math.cos(a) * U(2, 4) + cvx * 0.4, 0, Math.sin(a) * U(2, 4) + cvz * 0.4, U(1.1, 1.6), h * 0.4, h, U(0.8, 0.95));
-    }
-    for (let i = 0, m = Math.round(140 * st * q); i < m; i++) {                    // قطرات
-      const a = Math.random() * 6.283, cx = Math.cos(a), cz = Math.sin(a), k = U(1.5, 6.5) * st, up = U(3, 9) * Math.sqrt(st);
-      this._emit(0, x + cx * U(0.3, 1.2), y + 0.05, z + cz * U(0.3, 1.2), cx * k + cvx * U(0.3, 0.75), up, cz * k + cvz * U(0.3, 0.75), 2.2, U(0.02, 0.06), 0, c, U(0.95, 1.25), 0.95, 0.15, 9.8, y);
     }
     for (let i = 0; i < Math.round(4 * st * q); i++) { const a = Math.random() * 6.283; this._emit(2, x + Math.cos(a), y + 0.4, z + Math.sin(a), Math.cos(a) * 1.2 + cvx * 0.4, U(0.4, 1.2), Math.sin(a) * 1.2 + cvz * 0.4, U(1, 1.6), U(0.6, 0.9), U(1.6, 2.6), c, 1, U(0.1, 0.18), 1.8, 0.8, y); }
   }
