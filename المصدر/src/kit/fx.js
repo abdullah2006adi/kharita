@@ -92,66 +92,86 @@ void main(){
   #include <tonemapping_fragment>
   #include <${CS}>
 }`;
-// آثار الإطارات. aSer = (الرقم التسلسلي، القوة، النوع: 0 أخدود في الرمل · 1 أثر مطاط أسود على الإسفلت · 2 بقعة تراب منثور على سطح صلب)
-// aAc = اتجاه العرض (من اليسار إلى اليمين) في الأرض · aCol = لون الرمل الذي حُفر فيه الأخدود
-const T_VERT = `
+// آثار الإطارات. aSer = (الرقم التسلسلي، القوة، النوع: 0 أخدود في الرمل · 1 أثر مطاط أسود على الإسفلت · 2 بقعة تراب منثور على سطح صلب · 3 زبد الماء)
+// aAc = اتجاه العرض في الأرض مضروباً في عرض الأثر بالمتر (للأخدود والمطاط) · aCol = لون الرمل الذي حُفر فيه الأخدود
+// تُرسم بخامة الأرض نفسها (لامبرت): تأخذ ضوء الشمس والسماء وظلال الجسور والمباني وضباب المسافة كالأرض تماماً،
+// وانخفاض الأخدود وحافتاه يُضاءان بالشمس الحقيقية من خلال ميل السطح (لا لون مرسوم)
+const T_VDECL = `
 attribute vec2 aUv; attribute vec3 aSer; attribute vec2 aAc; attribute vec3 aCol;
 uniform float uHead; uniform float uMax; uniform float uTime;
-varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll;
-void main(){
-  vUv = aUv; vKind = aSer.z; vAc = aAc; vCol = aCol; vRoll = aSer.y;      // في الأخدود: aSer.y = مقدار الدحرجة (1 سير · 0 انزلاق جانبي)
-  vFade = (aSer.z > 2.5 ? 1.0 - smoothstep(1.5, 7.0, uTime - aSer.y) : aSer.z > 0.5 && aSer.z < 1.5 ? aSer.y : 1.0) * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));   // الزبد يتلاشى بالوقت
-  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
-}`;
-// الأخدود في الرمل كما في صور الصحراء: مجرى غائر بعرض الإطار، رمله مرصوص أملس أغمق قليلاً (تختفي تموّجات الأرض داخله) وفيه طبعة نقشة الإطار،
-// وعلى جانبيه حافتان مرتفعتان من الرمل المزاح غير منتظمتين. يُضاء كسطح حقيقي: الجدار المقابل للشمس يلمع، والآخر في الظل ويلقي ظله على القاع.
-// يُرسم بلون الرمل نفسه فوق الأرض (مزج عادي مضروب مسبقاً)، وأثر المطاط على الإسفلت تعتيم فقط.
-const T_FRAG = `
-uniform sampler2D uNoise; uniform sampler2D uFoam; uniform vec3 uSun; uniform vec3 uLight;
-varying vec2 vUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll;
-float hgt(float u, float v) {                                   // الارتفاع عبر الأثر بوحدة عمق المجرى (u: 0 حافة · 1 الحافة الأخرى، v: بالمتر على طول الأثر)
-  float x = abs(u - 0.5), n = texture2D(uNoise, vec2(u * 0.3, v * 0.37)).g - 0.5, m = texture2D(uNoise, vec2(u * 0.11 + 0.5, v * 0.09)).r;
-  float groove = -smoothstep(0.35 + 0.04 * n, 0.22 + 0.02 * n, x);
-  float berm = (0.12 + 0.36 * m) * exp(-pow((x - 0.395 - 0.03 * (m - 0.5)) / 0.06, 2.0));
-  float lug = smoothstep(0.25, 0.75, abs(fract(v * 6.5 + x * 2.6) * 2.0 - 1.0));            // نقشة الإطار: أضلاع مائلة على شكل ٧ من الجانبين
-  return groove + berm + 0.3 * lug * smoothstep(0.27, 0.2, x) * vRoll + n * 0.2;
+varying vec2 vTUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll; varying vec3 vWN;`;
+const T_VMAIN = `
+  vTUv = aUv; vKind = aSer.z; vAc = aAc; vCol = aCol; vRoll = aSer.y; vWN = normal;      // في الأخدود: aSer.y = مقدار الدحرجة (1 سير · 0 انزلاق جانبي)
+  vFade = (aSer.z > 2.5 ? 1.0 - smoothstep(1.5, 7.0, uTime - aSer.y) : aSer.z > 0.5 && aSer.z < 1.5 ? aSer.y : 1.0) * (1.0 - smoothstep(uMax * 0.8, uMax * 0.97, uHead - aSer.x));`;
+const T_FDECL = `
+uniform sampler2D uNoise; uniform sampler2D uFoam; uniform vec3 uSun;
+varying vec2 vTUv; varying float vFade; varying float vKind; varying vec2 vAc; varying vec3 vCol; varying float vRoll; varying vec3 vWN;
+// ارتفاع سطح الأخدود بالمتر: u من 0 إلى 1 عبر الأثر (عرضه W)، v بالمتر على طوله. مجرى بعرض الإطار عمقه 2–5 سم (أعمق مع الانزلاق ودوران العجلات)
+// جداره متكسّر غير مستقيم، وعلى جانبيه رمل مزاح كتلٌ غير منتظمة، وفي قاعه طبعة النقشة ليّنةً متقطّعة (الرمل الجاف ينهار فيها)
+float tWob(float u, float v) {                                  // تعرّج الجدار والحافة: لكل جانب تعرّجه
+  float sd = step(0.5, u);
+  return 0.055 * (texture2D(uNoise, vec2(0.13 + 0.41 * sd, v * 0.06)).g - 0.5) + 0.03 * (texture2D(uNoise, vec2(0.67 + 0.29 * sd, v * 0.26)).g - 0.5);
 }
-void main(){
-  float u = vUv.x, v = vUv.y, a; vec3 col = vec3(0.0);
+float tH(float u, float v, float lugA) {
+  float x = abs(u - 0.5), xe = x + tWob(u, v);
+  float n1 = texture2D(uNoise, vec2(u * 0.3, v * 0.23)).g - 0.5;
+  float depth = 0.04 * (1.0 + 0.45 * n1) * (1.0 + 0.6 * (1.0 - vRoll));
+  float rut = -depth * smoothstep(0.35, 0.19, xe);
+  float n2 = texture2D(uNoise, vec2(u * 0.21 + 0.3, v * 0.2)).g, n3 = texture2D(uNoise, vec2(u * 0.7 + 0.5, v * 0.55)).g;
+  float berm = (0.003 + 0.02 * n2 * n2 + 0.006 * n3) * exp(-pow((xe - 0.39 - 0.03 * (n3 - 0.5)) / 0.075, 2.0));
+  float ch = fract(v * 12.0 + x * 3.0), lug = smoothstep(0.02, 0.38, ch) * smoothstep(0.92, 0.58, ch);   // نقشة على شكل «V» بخطوة 8 سم
+  float patchy = (0.35 + 0.65 * smoothstep(0.3, 0.72, texture2D(uNoise, vec2(v * 0.11, u * 0.2 + 0.7)).b)) * (0.75 + 0.6 * (texture2D(uNoise, vec2(u * 0.5 + 0.1, v * 0.4)).g - 0.5));
+  float tread = (lug - 0.5) * 0.015 * lugA * clamp(patchy, 0.0, 1.0) * smoothstep(0.28, 0.15, xe);
+  float grain = (texture2D(uNoise, vec2(u * 1.5, v * 0.9)).g - 0.5) * 0.007 * lugA;
+  return rut + berm + tread + grain;
+}`;
+const T_FCOLOR = `
+  vec3 tCol = vec3(0.0); float tA = 0.0; vec2 tSl = vec2(0.0);
+  { float u = vTUv.x, v = vTUv.y;
   if (vKind > 2.5) {                                            // زبد الماء الهائج خلف العجلات: شبكة خيوط بيضاء متشابكة، تتخرّق وترقّ حتى تتلاشى
-    vec2 q = vUv * 2.0 - 1.0; float r = length(q), age = clamp(1.0 - vFade, 0.0, 1.0);
-    vec2 fu = vUv * 0.55 + vec2(vRoll * 0.37, vRoll * 0.71);
-    vec4 ft = texture2D(uFoam, fu); float w = mix(0.2, 0.05, age), n = texture2D(uNoise, vUv * 0.6 + vRoll).g;
+    vec2 q = vTUv * 2.0 - 1.0; float r = length(q), age = clamp(1.0 - vFade, 0.0, 1.0);
+    vec2 fu = vTUv * 0.55 + vec2(vRoll * 0.37, vRoll * 0.71);
+    vec4 ft = texture2D(uFoam, fu); float w = mix(0.2, 0.05, age), n = texture2D(uNoise, vTUv * 0.6 + vRoll).g;
     float lace = max(smoothstep(w, w * 0.3, ft.r), 0.7 * smoothstep(w * 0.75, w * 0.22, ft.g)) + smoothstep(0.5, 0.9, ft.a) * 0.5 * (1.0 - age);
-    float core = smoothstep(0.75, 0.1, r + n * 0.25) * (1.0 - age) * 0.55;          // الماء المخضوض في وسطها أبيض كثيف أول الأمر
-    a = clamp(max(lace, core), 0.0, 1.0) * smoothstep(1.0, 0.55, r + (n - 0.5) * 0.3) * vAc.x * min(1.0, vFade * 1.6);
-    col = vec3(0.86, 0.9, 0.92) * uLight * (0.88 + 0.2 * n);
-  } else if (vKind > 1.5) {                                     // بقعة تراب نثرته العجلات على الإسفلت المجاور: حبيبات متفرقة غير منتظمة بلون التراب
-    vec2 q = vUv * 2.0 - 1.0; float r = length(q);
-    float n = texture2D(uNoise, vUv * 0.5 + vec2(vRoll * 7.0, vRoll * 3.0)).g, n2 = texture2D(uNoise, vUv * 2.3 + vRoll * 11.0).r;
-    a = smoothstep(1.0, 0.15, r) * (0.3 + 0.7 * smoothstep(0.3, 0.7, n * 0.6 + n2 * 0.4 + (1.0 - r) * 0.25)) * vAc.x * vFade;   // غشاء غبار رقيق وفوقه حبيبات أكثف
-    col = vCol * uLight * (0.9 + 0.2 * n2);
-  } else if (vKind > 0.5) {                                     // إسفلت: أثر مطاط أسود (تعتيم ما تحته)
+    float core = smoothstep(0.75, 0.1, r + n * 0.25) * (1.0 - age) * 0.55;
+    tA = clamp(max(lace, core), 0.0, 1.0) * smoothstep(1.0, 0.55, r + (n - 0.5) * 0.3) * vAc.x * min(1.0, vFade * 1.6);
+    tCol = vec3(0.86, 0.9, 0.92) * (0.88 + 0.2 * n);
+  } else if (vKind > 1.5) {                                     // بقعة تراب نثرته العجلات على الإسفلت المجاور
+    vec2 q = vTUv * 2.0 - 1.0; float r = length(q);
+    float n = texture2D(uNoise, vTUv * 0.5 + vec2(vRoll * 7.0, vRoll * 3.0)).g, n2 = texture2D(uNoise, vTUv * 2.3 + vRoll * 11.0).r;
+    tA = smoothstep(1.0, 0.15, r) * (0.3 + 0.7 * smoothstep(0.3, 0.7, n * 0.6 + n2 * 0.4 + (1.0 - r) * 0.25)) * vAc.x * vFade;
+    tCol = vCol * (0.9 + 0.2 * n2);
+  } else if (vKind > 0.5) {                                     // إسفلت: أثر مطاط أسود
     float e = smoothstep(0.0, 0.22, u) * smoothstep(1.0, 0.78, u);
     float tread = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin((v * 5.5 + abs(u - 0.5) * 1.5) * 6.2832));
-    a = e * (0.32 + 0.1 * tread + 0.12 * texture2D(uNoise, vec2(u * 0.3, v * 0.45)).g) * vFade;
-  } else {
-    float du = 0.025, dv = 0.02, D = 0.2;                       // D: عمق المجرى منسوباً إلى عرض الأثر (نحو 10 سم في أثر عرضه نصف متر)
-    float sx = (hgt(u + du, v) - hgt(u - du, v)) / (2.0 * du) * D, sz = (hgt(u, v + dv) - hgt(u, v - dv)) / (2.0 * dv) * D * 0.5;
-    float la = dot(uSun.xz, vAc), ll = dot(uSun.xz, vec2(vAc.y, -vAc.x)), ly = max(uSun.y, 0.22);
-    float lit = clamp((ly - sx * la - sz * ll) / (ly * sqrt(1.0 + sx * sx + sz * sz)), 0.4, 1.5);
-    float x = abs(u - 0.5), inside = smoothstep(0.34, 0.25, x), g = texture2D(uNoise, vec2(u * 1.7, v * 1.3)).g;
+    tA = e * (0.32 + 0.1 * tread + 0.12 * texture2D(uNoise, vec2(u * 0.3, v * 0.45)).g) * vFade;
+    tCol = vec3(0.03, 0.03, 0.032);
+  } else {                                                      // أخدود في الرمل أو التراب
+    float W = max(length(vAc), 0.05), pv = max(fwidth(v), 1e-4), pa = max(fwidth(u) * W, 1e-4), pix = max(pv, pa);
+    float lugA = vRoll * (1.0 - smoothstep(0.012, 0.03, pix));  // النقشة تُرى عن قرب وفي السير فقط (لا في الانزلاق، ولا ترتجف من بعيد)
+    float relief = 1.0 - smoothstep(0.03, 0.09, pa);             // من بعيد يصير الجدار أدقّ من نقطة الشاشة: يُترك الميل ويبقى اللون وحده، فلا تلمع خطوط
+    float du = 0.02, dv = 0.015;
+    tSl = relief * vec2((tH(u + du, v, lugA) - tH(u - du, v, lugA)) / (2.0 * du * W), (tH(u, v + dv, lugA) - tH(u, v - dv, lugA)) / (2.0 * dv));
+    float x = abs(u - 0.5), xe = x + tWob(u, v), aw = max(0.025, 1.2 * fwidth(u));
+    float inside = smoothstep(0.31 + aw * 0.5, 0.22 - aw * 0.5, xe);
+    float g = texture2D(uNoise, vec2(u * 0.8, v * 0.5)).g, g2 = texture2D(uNoise, vec2(u * 0.25 + 0.4, v * 0.13)).g;
     // ظل الجدار الذي من جهة الشمس على قاع المجرى: يطول كلما انخفضت الشمس
-    float p = (u - 0.5) * sign(la), len = min(0.4, abs(la) / ly * D * 1.1);
-    float shd = smoothstep(0.26 - len - 0.03, 0.26 - len + 0.03, p) * smoothstep(0.34, 0.27, p) * smoothstep(0.0, 0.08, len);
-    col = vCol * uLight * lit * (1.0 - 0.38 * shd) * mix(vec3(1.04), vec3(0.89, 0.865, 0.81), inside) * (0.95 + 0.1 * g);   // قاع المجرى مرصوص أغمق، والحافتان رمل سائب أفتح
-    a = smoothstep(0.5, 0.43, x) * mix(0.6, 0.94, inside) * vFade;
-  }
-  gl_FragColor = vec4(col, a);
-  #include <tonemapping_fragment>
-  #include <${CS}>
-  gl_FragColor.rgb *= gl_FragColor.a;
-}`;
+    vec2 dA = vAc / W; float la = dot(uSun.xz, dA), ly = max(uSun.y, 0.22);
+    float p = (u - 0.5) * sign(la) + tWob(u, v), len = min(0.35, abs(la) / ly * 0.075);
+    float shd = smoothstep(0.26 - len - 0.03, 0.26 - len + 0.03, p) * smoothstep(0.34, 0.27, p) * smoothstep(0.0, 0.05, len);
+    float ao = 1.0 - 0.13 * exp(-pow((xe - 0.235) / 0.06, 2.0)) * inside;                       // قاع المجرى عند أقدام الجدارين يرى سماءً أقل
+    float far = 1.0 - relief;                                                                   // من بعيد: أثر الجدارين معدّلاً في اللون
+    tCol = vCol * mix(1.03, 0.9 - 0.04 * far, inside) * (0.95 + 0.07 * g + 0.04 * g2) * ao * (1.0 - 0.3 * shd * relief - 0.08 * shd * far);
+    float edge = 0.5 - 0.06 * (texture2D(uNoise, vec2(u * 0.6 + 0.2, v * 0.3)).g - 0.5);        // حافة الرمل المزاح متكسّرة
+    tA = smoothstep(edge, edge - max(0.08, aw), xe) * mix(0.5, 0.93, inside) * vFade;
+  } }
+  diffuseColor.rgb = tCol; diffuseColor.a = tA;`;
+const T_FNORMAL = `
+  { vec3 N = normalize(vWN); float W = max(length(vAc), 0.05);
+    vec3 A = vec3(vAc.x, 0.0, vAc.y) / W; A = normalize(A - N * dot(A, N)); vec3 B = cross(N, A);
+    vec3 nw = vKind < 0.5 ? normalize(N - A * tSl.x - B * tSl.y) : N;      // ميل سطح الأخدود يغيّر إضاءته بالشمس الحقيقية
+    normal = normalize((viewMatrix * vec4(nw, 0.0)).xyz); }`;
+const LIVE = 8;                                             // قطع «حيّة» تمدّ كل أثر حتى موضع العجلة الآن (فلا فجوة بين العجلة وأثرها)
 
 const U = (a, b) => a + (b - a) * Math.random();
 const F = (n) => new Float32Array(n);
@@ -228,16 +248,25 @@ export class GroundFx {
     scene.add(this.points);
     // آثار الإطارات
     const tg = new THREE.BufferGeometry();
-    this.tPos = new THREE.BufferAttribute(F(MAXT * 12), 3); this.tUv = new THREE.BufferAttribute(F(MAXT * 8), 2); this.tSer = new THREE.BufferAttribute(F(MAXT * 12), 3); this.tAc = new THREE.BufferAttribute(F(MAXT * 8), 2); this.tCol = new THREE.BufferAttribute(F(MAXT * 12), 3);
-    for (const a of [this.tPos, this.tUv, this.tSer, this.tAc, this.tCol]) a.setUsage(THREE.DynamicDrawUsage);
+    const NQ = MAXT + LIVE;                              // القطع الدائمة، ثم قطعة حيّة لكل عجلة
+    this.tPos = new THREE.BufferAttribute(F(NQ * 12), 3); this.tUv = new THREE.BufferAttribute(F(NQ * 8), 2); this.tSer = new THREE.BufferAttribute(F(NQ * 12), 3); this.tAc = new THREE.BufferAttribute(F(NQ * 8), 2); this.tCol = new THREE.BufferAttribute(F(NQ * 12), 3);
+    this.tNor = new THREE.BufferAttribute(F(NQ * 12), 3);
+    for (const a of [this.tPos, this.tUv, this.tSer, this.tAc, this.tCol, this.tNor]) a.setUsage(THREE.DynamicDrawUsage);
     this.tSer.array.fill(-1e9);                          // (الرقم التسلسلي، القوة) لكل رأس
-    tg.setAttribute('position', this.tPos); tg.setAttribute('aUv', this.tUv); tg.setAttribute('aSer', this.tSer); tg.setAttribute('aAc', this.tAc); tg.setAttribute('aCol', this.tCol);
-    const idx = new Uint16Array(MAXT * 6); for (let i = 0; i < MAXT; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+    tg.setAttribute('position', this.tPos); tg.setAttribute('normal', this.tNor); tg.setAttribute('aUv', this.tUv); tg.setAttribute('aSer', this.tSer); tg.setAttribute('aAc', this.tAc); tg.setAttribute('aCol', this.tCol);
+    const idx = new Uint16Array(NQ * 6); for (let i = 0; i < NQ; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     tg.setIndex(new THREE.BufferAttribute(idx, 1));
-    this.tMat = new THREE.ShaderMaterial({ uniforms: { uHead: { value: 0 }, uMax: { value: MAXT }, uTime: { value: 0 }, uNoise: { value: this.noise }, uFoam: { value: foamTexture() }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) }, uLight: { value: new THREE.Vector3(1, 1, 1) } }, vertexShader: T_VERT, fragmentShader: T_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: DECAL_UNITS });
+    // خامة الأرض نفسها (لامبرت): ضوء الشمس والسماء وظلال الجسور والمباني وضباب المسافة، وشكل الأثر يُحسب في الشيدر
+    this.tU = { uHead: { value: 0 }, uMax: { value: MAXT }, uTime: { value: 0 }, uNoise: { value: this.noise }, uFoam: { value: foamTexture() }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) } };
+    this.tMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: DECAL_UNITS });
+    this.tMat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.tU);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + T_VDECL).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + T_VMAIN);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + T_FDECL).replace('#include <map_fragment>', T_FCOLOR).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + T_FNORMAL);
+    };
+    this.tMat.customProgramCacheKey = () => 'tyre-tracks-lit-2';
     // الخامة في مصفوفة لتُرسم القطع على مجموعتين: الأقدم ثم الأحدث، فيعلو الأثر الجديد القديم عند التقاطع
-    this.tracks = new THREE.Mesh(tg, [this.tMat]); this.tracks.frustumCulled = false; this.tracks.renderOrder = 3; this.tracks.name = 'tyre-tracks';
+    this.tracks = new THREE.Mesh(tg, [this.tMat]); this.tracks.frustumCulled = false; this.tracks.renderOrder = 3; this.tracks.name = 'tyre-tracks'; this.tracks.receiveShadow = true;
     scene.add(this.tracks);
     this.head = 0; this.last = []; this.acc = []; this._cols = {}; this.wind = [0.35, 0.12]; this._cx = 0; this._cz = 0;
     this.sunDir = new THREE.Vector3(0.4, 0.8, 0.45).normalize(); this._cam = null;
@@ -252,11 +281,10 @@ export class GroundFx {
     if (!env) { sun.setRGB(2.4, 2.4, 2.4); amb.setRGB(1, 1, 1); }
     if (env && env.sunDir) this.sunDir.copy(env.sunDir).normalize();
     const up = Math.max(0, this.sunDir.y), U = this.pMat.uniforms;
-    this.tMat.uniforms.uSun.value.copy(this.sunDir);
+    this.tU.uSun.value.copy(this.sunDir);
     U.uLight.value.set(sun.r * up + amb.r, sun.g * up + amb.g, sun.b * up + amb.b).multiplyScalar(k);     // ضوء الأرض المستوية (للحبيبات والآثار)
     // النفثة الحجمية: وجهها المقابل للشمس يأخذ ضوءها كاملاً (فهو أفتح من الأرض المائلة عنها)، وظلّها يبقى له ضوء السماء
     U.uSunL.value.set(sun.r, sun.g, sun.b).multiplyScalar(k * (0.55 + 0.45 * up)); U.uAmbL.value.set(amb.r, amb.g, amb.b).multiplyScalar(k);
-    this.tMat.uniforms.uLight.value.copy(U.uLight.value);
     // رذاذ الماء المصوَّر بلون الصورة في ضوء النهار، ويخفت مع ضوء المشهد (الغروب والليل)
     const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, cur = sun.clone().multiplyScalar(up).add(amb);
     U.uDay.value = env ? Math.min(1.3, Math.max(0.05, lum(cur) / 2.8)) : 1; U.uExpo.value = (env && env.exposure) || 1;
@@ -374,7 +402,7 @@ export class GroundFx {
     const i = this.head % MAXT, an = Math.random() * 6.283, ax = Math.cos(an) * size, az = Math.sin(an) * size, yy = y + 0.035, t = this.clock;
     this.tPos.array.set([x - ax + az, yy, z - az - ax, x + ax + az, yy, z + az - ax, x - ax - az, yy, z - az + ax, x + ax - az, yy, z + az + ax], i * 12);
     this.tUv.array.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8); this.tSer.array.set([this.head, t, 3, this.head, t, 3, this.head, t, 3, this.head, t, 3], i * 12);
-    this.tAc.array.set([strength, 0, strength, 0, strength, 0, strength, 0], i * 8); this.tCol.array.fill(1, i * 12, i * 12 + 12);
+    this.tAc.array.set([strength, 0, strength, 0, strength, 0, strength, 0], i * 8); this.tCol.array.fill(1, i * 12, i * 12 + 12); this._up(i);
     this.head++; this._tDirty = true;
   }
 
@@ -398,28 +426,42 @@ export class GroundFx {
    */
   track(slot, on, x, y, z, fxh, fzh, kind = 0, power = 1, key = 'sand', hex = null) {
     let L = this.last[slot];
-    if (!on) { this.last[slot] = null; return; }
+    if (!on) { this.last[slot] = null; this._noLive(slot); return; }
     if (L && L.kind !== kind) L = null;                     // تغيّر السطح: يبدأ أثر جديد
-    if (!L) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; return; }
+    if (!L) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; this._noLive(slot); return; }
     const dx = x - L.x, dz = z - L.z, d = Math.hypot(dx, dz);
-    if (d < (L.step || 0.3)) return;
-    if (d > 6) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; return; }
+    if (d > 6) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; this._noLive(slot); return; }
+    if (d < 0.02) return;
     const mx = dx / d, mz = dz / d, co = Math.abs(mx * fxh + mz * fzh), si = Math.sqrt(Math.max(0, 1 - co * co));
-    const w = kind ? 0.25 * co + 0.6 * si : 0.54 * co + 0.9 * si;      // الأخدود أعرض من الإطار: مجراه بعرض الإطار وعلى جانبيه حافتا الرمل المزاح
+    const w = kind ? 0.25 * co + 0.6 * si : 0.42 * co + 0.8 * si;      // الأخدود: مجرى بعرض الإطار وعلى جانبيه حافتا الرمل المزاح (وفي الانزلاق الجانبي أعرض)
     // فوق التلال والمنحدرات: كل طرف من الأثر يأخذ ارتفاع الأرض تحته (opts.heightAt)، فيلتصق الأثر بالسفح ولا يغوص فيه ولا يطفو
-    const px = mz * w / 2, pz = -mx * w / 2, hA = this.opts.heightAt, up = 0.035, y0 = L.y === undefined ? y : L.y;
+    const px = mz * w / 2, pz = -mx * w / 2, hA = this.opts.heightAt, up = 0.03, y0 = L.y === undefined ? y : L.y;
     const l1 = [x + px, (hA ? hA(x + px, z + pz, y) : y) + up, z + pz], r1 = [x - px, (hA ? hA(x - px, z - pz, y) : y) + up, z - pz];
     const l0 = L.l || [L.x + px, (hA ? hA(L.x + px, L.z + pz, y0) : y0) + up, L.z + pz], r0 = L.r || [L.x - px, (hA ? hA(L.x - px, L.z - pz, y0) : y0) + up, L.z - pz];
-    const i = this.head % MAXT, P = this.tPos.array, T = this.tUv.array, S = this.tSer.array, v0 = L.v, v1 = L.v + d;
-    P.set(l0, i * 12); P.set(r0, i * 12 + 3); P.set(l1, i * 12 + 6); P.set(r1, i * 12 + 9);
-    const k = kind ? Math.min(1, Math.max(0.15, power)) * Math.min(1, Math.max(0.5, 0.25 / w)) : sm(0.55, 0.95, co), ax = -2 * px / w, az = -2 * pz / w;   // اتجاه العرض: من اليسار إلى اليمين
+    const k = kind ? Math.min(1, Math.max(0.15, power)) * Math.min(1, Math.max(0.5, 0.25 / w)) : sm(0.55, 0.95, co), ax = -2 * px, az = -2 * pz;   // اتجاه العرض مضروباً في العرض
     const c = kind ? _black : this._color(key, hex);
-    T.set([0, v0, 1, v0, 0, v1, 1, v1], i * 8); S.set([this.head, k, kind, this.head, k, kind, this.head, k, kind, this.head, k, kind], i * 12); this.tAc.array.set([ax, az, ax, az, ax, az, ax, az], i * 8);
-    this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12);
-    this.head++; this._tDirty = true;
+    if (d < (L.step || 0.3)) { this._quad(MAXT + (slot % LIVE), l0, r0, l1, r1, L.v, L.v + d, this.head, k, kind, ax, az, c); this._tDirty = true; return; }   // القطعة الحيّة حتى العجلة
+    const i = this.head % MAXT;
+    this._quad(i, l0, r0, l1, r1, L.v, L.v + d, this.head, k, kind, ax, az, c);
+    this.head++; this._tDirty = true; this._noLive(slot);
     const slope = Math.abs(y - y0) > 0.02 * d;                                               // على المنحدر: قطع أقصر لتتبع انحناء الأرض
-    L.x = x; L.y = y; L.z = z; L.l = l1; L.r = r1; L.v = v1; L.step = Math.min(slope ? 0.6 : 1.3, Math.max(0.3, d * 0.9));   // القطع تطول مع السرعة فلا تُستهلك سريعاً
+    L.x = x; L.y = y; L.z = z; L.l = l1; L.r = r1; L.v = L.v + d; L.step = Math.min(slope ? 0.6 : 1.3, Math.max(0.3, d * 0.9));   // القطع تطول مع السرعة فلا تُستهلك سريعاً
   }
+  /** يكتب قطعة أثر في الخانة i: الطرفان (l0,r0) ثم (l1,r1)، والطول من v0 إلى v1، وعمود السطح من رؤوسها */
+  _quad(i, l0, r0, l1, r1, v0, v1, ser, k, kind, ax, az, c) {
+    this.tPos.array.set(l0, i * 12); this.tPos.array.set(r0, i * 12 + 3); this.tPos.array.set(l1, i * 12 + 6); this.tPos.array.set(r1, i * 12 + 9);
+    this.tUv.array.set([0, v0, 1, v0, 0, v1, 1, v1], i * 8);
+    this.tSer.array.set([ser, k, kind, ser, k, kind, ser, k, kind, ser, k, kind], i * 12);
+    this.tAc.array.set([ax, az, ax, az, ax, az, ax, az], i * 8);
+    this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12);
+    const ux = r0[0] - l0[0], uy = r0[1] - l0[1], uz = r0[2] - l0[2], vx = l1[0] - l0[0], vy = l1[1] - l0[1], vz = l1[2] - l0[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const n = Math.hypot(nx, ny, nz) || 1;
+    if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    this.tNor.array.set([nx / n, ny / n, nz / n, nx / n, ny / n, nz / n, nx / n, ny / n, nz / n, nx / n, ny / n, nz / n], i * 12);
+  }
+  _up(i) { this.tNor.array.set([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], i * 12); }
+  /** يخفي القطعة الحيّة لهذه العجلة (رؤوس متطابقة لا تُرى) */
+  _noLive(slot) { const i = MAXT + (slot % LIVE); if (this.tPos.array[i * 12] !== 0 || this.tPos.array[i * 12 + 6] !== 0) { this.tPos.array.fill(0, i * 12, i * 12 + 12); this._tDirty = true; } }
 
   /**
    * بقعة تراب منثور على سطح صلب (حافة الإسفلت المجاور للتراب): تتراكم مع المرور، وتبهت أقدمها حين يمتلئ المخزن.
@@ -429,14 +471,14 @@ export class GroundFx {
     const c = this._color(key, hex), i = this.head % MAXT, an = Math.random() * 6.283, ax = Math.cos(an) * size, az = Math.sin(an) * size, yy = y + 0.03, sd = Math.random();
     this.tPos.array.set([x - ax + az, yy, z - az - ax, x + ax + az, yy, z + az - ax, x - ax - az, yy, z - az + ax, x + ax - az, yy, z + az + ax], i * 12);
     this.tUv.array.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8); this.tSer.array.set([this.head, sd, 2, this.head, sd, 2, this.head, sd, 2, this.head, sd, 2], i * 12);
-    this.tAc.array.set([strength, 0, strength, 0, strength, 0, strength, 0], i * 8); this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12);
+    this.tAc.array.set([strength, 0, strength, 0, strength, 0, strength, 0], i * 8); this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12); this._up(i);
     this.head++; this._tDirty = true;
   }
 
   /** يُنادى كل إطار. focus (اختياري): موضع السيارة، ليُخفَّف الغبار الواقع بينها وبين الكاميرا */
   update(dt, camera, focus) {
     const { x, y, z, vx, vy, vz, age, life, s0, s1, rot, vr, kind, drag, grav, gy } = this;
-    this.clock += Math.min(dt, 0.1); this.tMat.uniforms.uTime.value = this.clock;
+    this.clock += Math.min(dt, 0.1); this.tU.uTime.value = this.clock;
     // حارس الأداء: إن بطؤ الرسم والغبار كثير نخفّف الكثافة ونعجّل تلاشي السحاب، ثم نعيدها تدريجياً
     // (التوقفات العابرة الطويلة، كتبديل النافذة، لا تُحسب بطئاً)
     const now = typeof performance !== 'undefined' ? performance.now() : 0, real = this._tp ? (now - this._tp) / 1000 : dt; this._tp = now;
@@ -504,11 +546,12 @@ export class GroundFx {
     }
     this.points.geometry.instanceCount = this.n; this.points.visible = this.n > 0;
     if (this._tDirty) {
-      this._tDirty = false; this.tPos.needsUpdate = true; this.tUv.needsUpdate = true; this.tSer.needsUpdate = true; this.tAc.needsUpdate = true; this.tCol.needsUpdate = true;
-      const g = this.tracks.geometry, h = this.head % MAXT; g.clearGroups();                 // ترتيب الرسم بالعمر: من الأقدم إلى الأحدث
+      this._tDirty = false; this.tPos.needsUpdate = true; this.tUv.needsUpdate = true; this.tSer.needsUpdate = true; this.tAc.needsUpdate = true; this.tCol.needsUpdate = true; this.tNor.needsUpdate = true;
+      const g = this.tracks.geometry, h = this.head % MAXT; g.clearGroups();                 // ترتيب الرسم بالعمر: من الأقدم إلى الأحدث، ثم القطع الحيّة
       if (this.head > MAXT) { g.addGroup(h * 6, (MAXT - h) * 6, 0); g.addGroup(0, h * 6, 0); } else g.addGroup(0, this.head * 6, 0);
+      g.addGroup(MAXT * 6, LIVE * 6, 0);
     }
-    this.tMat.uniforms.uHead.value = this.head; this.tracks.visible = this.head > 0;
+    this.tU.uHead.value = this.head; this.tracks.visible = this.head > 0 || this.last.some(Boolean);
   }
   _move(from, to) {
     if (from === to) return;
@@ -519,7 +562,7 @@ export class GroundFx {
   clear(tracksToo = true) {
     this.n = 0; this.nd = 0; this._over = 0; this.points.geometry.instanceCount = 0; this.points.visible = false; this.acc = [];
     this._cam = null;
-    if (tracksToo) { this.last = []; this.head = 0; this.tSer.array.fill(-1e9); this.tSer.needsUpdate = true; this.tracks.geometry.clearGroups(); this.tracks.visible = false; }
+    if (tracksToo) { this.last = []; this.head = 0; this.tSer.array.fill(-1e9); this.tSer.needsUpdate = true; this.tPos.array.fill(0, MAXT * 12); this.tPos.needsUpdate = true; this.tracks.geometry.clearGroups(); this.tracks.visible = false; }
   }
   dispose() {
     this.scene.remove(this.points); this.scene.remove(this.tracks);

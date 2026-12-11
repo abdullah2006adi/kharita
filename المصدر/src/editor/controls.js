@@ -69,6 +69,13 @@ export function renderControls(host, specs, done) {
       const inp = el('input', { type: 'text', class: 'txt', value: s.get() || '', placeholder: s.placeholder || '', maxlength: s.max || 40, oninput: (e) => { s.set(e.target.value); done(false); }, onchange: () => done(true) });
       host.append(group(s.label, inp)); continue;
     }
+    if (s.t === 'num') {                                   // خانة رقم واحدة بوحدتها (مثل الوزن بالكيلوغرام) وتحتها مثال
+      const v = s.get(), lo = s.min ?? -Infinity, hi = s.max ?? Infinity;
+      const inp = el('input', { type: 'number', dir: 'ltr', min: s.min, max: s.max, step: s.step || 'any', value: v === null || v === undefined ? '' : r2(v), title: s.title || s.label,
+        onchange: (e) => { const n = parseFloat(e.target.value); if (isFinite(n)) { const c = Math.max(lo, Math.min(hi, n)); s.set(c); e.target.value = r2(c); done(true, true); } else e.target.value = r2(s.get()); } });
+      host.append(group(s.label, el('div', { class: 'numu' }, inp, s.unit ? el('b', { text: s.unit }) : null, s.note ? el('small', { text: s.note }) : null)));
+      continue;
+    }
     if (s.t === 'nums') {
       const box = el('div', { class: 'nums' });
       for (const f of s.fields) {

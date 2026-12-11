@@ -36,6 +36,7 @@ export class Physics {
     }
     for (const wl of map.walls) { const f = wallFrame(wl), y0 = (wl.y || 0) + w.footY('walls', wl); addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); }
     for (const o of map.objects) {
+      if (o.move) continue;                                         // يتزحزح مع قوة الاصطدام: جسم حيّ تحسبه اللعبة، لا عائق ثابت
       const v = w.views.get(o._id); if (!v || !v.obj) continue;
       const ob = v.obj, rot = ob.rotation.y, sx = ob.scale.x, sy = ob.scale.y, sz = ob.scale.z, px = ob.position.x, py = ob.position.y, pz = ob.position.z;
       const s = Math.sin(rot), c = Math.cos(rot);

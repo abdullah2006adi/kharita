@@ -165,7 +165,9 @@ export function normalizeMap(raw) {
   for (const o of raw.objects || []) {
     if (!o || typeof o.type !== 'string') continue;
     const sc = Array.isArray(o.scale) ? vec(o.scale, 3, [1, 1, 1]) : Math.max(0.01, num(o.scale, 1));
-    m.objects.push({ ...o, _id: newId(), pos: pos(o.pos), rot: num(o.rot, 0), scale: sc });
+    const O = { ...o, _id: newId(), pos: pos(o.pos), rot: num(o.rot, 0), scale: sc };
+    if (o.move === true) { O.move = true; O.mass = Math.min(100000, Math.max(0.1, num(o.mass, 50))); } else { delete O.move; delete O.mass; }   // يتزحزح مع قوة الاصطدام، ووزنه بالكيلوغرام
+    m.objects.push(O);
   }
   for (const k of raw.markers || []) {
     if (!k || typeof k.type !== 'string') continue;
@@ -194,7 +196,7 @@ const ORDER = {
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
   walls: ['from', 'to', 'height', 'thick', 'y', 'color', 'style'],
   areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color', 'z'],
-  objects: ['type', 'pos', 'rot', 'scale', 'color', 'text'],
+  objects: ['type', 'pos', 'rot', 'scale', 'color', 'text', 'move', 'mass'],
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
 const SKIP = {
@@ -202,7 +204,7 @@ const SKIP = {
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
   walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain'),
   areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !(v > 0)) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),
-  objects: (k, v) => (k === 'rot' && !v) || (k === 'scale' && v === 1) || (k === 'text' && !v),
+  objects: (k, v) => (k === 'rot' && !v) || (k === 'scale' && v === 1) || (k === 'text' && !v) || (k === 'move' && !v),
   markers: (k, v) => (k === 'dir' && !v) || (k === 'loop' && !v),
 };
 function ent(kind, e) {

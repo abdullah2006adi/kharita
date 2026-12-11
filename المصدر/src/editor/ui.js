@@ -11,6 +11,7 @@ import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPr
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
+import { guessMass } from './bodies.js';
 
 /** أقل عرض مريح لعدد المسارات (3.5 م للمسار + كتفان) */
 const laneWidth = (n) => (n <= 1 ? 8 : n * 7 + 2);
@@ -159,6 +160,12 @@ function selSpecs() {
     if (info && info.texts.length) S.push({ t: 'text', label: 'النص', get: () => (e.text === undefined ? def.text || '' : e.text), set: (v) => { e.text = v; } });
     if (info && (info.tint || info.texts.length)) S.push({ t: 'colors', label: 'اللون', get: () => e.color || def.tint || '', set: (v) => { e.color = v; } });
     if (isModel) S.push({ t: 'colors', label: 'صبغة', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'الأصلي' });
+    if (isModel) {                                         // يتزحزح مع قوة الاصطدام: يُدفع بقدر وزنه ووزن السيارة وسرعتها
+      const box = () => { const v = ed.world.viewOf(e); return v && v.obj ? v.obj.userData.box : null; };
+      S.push({ t: 'toggle', icon: 'cube', label: 'يتزحزح مع قوة الاصطدام', title: 'إذا صدمته السيارة تحرّك بقدر وزنه ووزن السيارة وسرعتها: الخفيف يطير ويتدحرج، والثقيل بالكاد يتزحزح',
+        get: () => !!e.move, set: (v) => { if (v) { e.move = true; if (!(e.mass > 0)) e.mass = guessMass(box(), e.scale); } else { delete e.move; delete e.mass; } } });
+      if (e.move) S.push({ t: 'num', label: 'وزنه', unit: 'كغ', min: 0.1, max: 100000, title: 'وزن الجسم بالكيلوغرام', note: 'مثلاً: قمع مروري 4 · برميل 20 · سيارة 1500', get: () => e.mass, set: (v) => { e.mass = v; } });
+    }
     const uni = !Array.isArray(e.scale);
     if (uni) S.push({ t: 'step', label: 'الحجم', step: 0.05, min: 0.05, max: 50, fmt: (v) => '×' + r2(v), get: () => e.scale || 1, set: (v) => { e.scale = v; D.scale[e.type] = v; } });
     S.push({ t: 'step', label: 'الدوران', step: 15, min: -180, max: 180, fmt: (v) => r2(v) + '°', get: () => e.rot || 0, set: (v) => { e.rot = v; D.rot = v; } });

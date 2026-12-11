@@ -156,23 +156,41 @@ export class RoadShape {
     const b = this.box;
     if (px < b.x0 || px > b.x1 || pz < b.z0 || pz > b.z1) return null;
     const cell = this.grid.at(px, pz); if (!cell) return null;
-    const { x, z, y, N, closed, segs } = this, hw2 = this.hw * this.hw;
-    // الارتفاع من القطعة التي تقع النقطة في مداها (لا من عقد القطع المجاورة، وإلا سبق الارتفاعُ موضعَه على المنحدر بعرض الطريق
-    // فتقفز السيارة أو تغوص في المنحدر). وعند المنعطف من الخارج، حيث لا قطعة تحويها: أقرب عقدة
-    let best = null, joint = null, jd = Infinity;
+    // كما في السطح المرئي: مقاطع عرضية مستوية عند كل عيّنة على امتداد العمودي عليها، والسطح بين مقطعين متجاورين يمزج ارتفاعيهما.
+    // نجد موضع النقطة بين المقطعين (t) من حلّ: النقطة = المحور(t) + d × العمودي(t). (الإسقاط العمودي على القطعة كان يترك عند المنعطف
+    // فجوات من الخارج تصير درجات مسطّحة، وتداخلاً من الداخل يصير قفزات، على الجسر الصاعد المنعطف، فترتجّ السيارة عليها)
+    const { x, z, y, nx, nz, N, closed, segs, hw } = this, lim = hw + 1e-3, hw2 = hw * hw;
+    let best = null, old = null, joint = null, jd = Infinity;
     for (let q = 0; q < cell.length; q++) {
-      const i = cell[q], j = (i + 1) % N, dx = x[j] - x[i], dz = z[j] - z[i], L2 = dx * dx + dz * dz || 1e-9;
-      let t = ((px - x[i]) * dx + (pz - z[i]) * dz) / L2;
-      if (!closed && ((i === 0 && t < -0.01) || (i === segs - 1 && t > 1.01))) continue;
-      const inside = t >= -1e-3 && t <= 1 + 1e-3;
-      t = clamp(t, 0, 1);
-      const cx = x[i] + dx * t, cz = z[i] + dz * t, d2 = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
-      if (d2 > hw2) continue;
-      const yy = y[i] + (y[j] - y[i]) * t + this.lift;
-      if (yy > yMax) continue;
-      if (inside) { if (best === null || yy > best) best = yy; } else if (d2 < jd) { jd = d2; joint = yy; }
+      const i = cell[q], j = (i + 1) % N;
+      const ex = x[j] - x[i], ez = z[j] - z[i], qx = px - x[i], qz = pz - z[i], L2 = ex * ex + ez * ez || 1e-9;
+      // تصفية سريعة: ما بَعُد عن القطعة أكثر من نصف العرض ليس في مقطعها (والسطح بين مقطعين لا يبعد عنها أكثر من ذلك)
+      let tp = (qx * ex + qz * ez) / L2;
+      if (!closed && ((i === 0 && tp < -0.01) || (i === segs - 1 && tp > 1.01))) continue;
+      const inside = tp >= -1e-3 && tp <= 1 + 1e-3; tp = clamp(tp, 0, 1);
+      const cx = x[i] + ex * tp, cz = z[i] + ez * tp, d2 = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+      if (d2 > hw2 + 1e-3) continue;
+      // احتياط (الإسقاط العمودي القديم): لداخل المنعطف الحادّ جداً من الطريق العريض، حيث تتقاطع المقاطع العرضية
+      const yo = y[i] + (y[j] - y[i]) * tp + this.lift;
+      if (yo <= yMax) { if (inside) { if (old === null || yo > old) old = yo; } else if (d2 < jd) { jd = d2; joint = yo; } }
+      const fx = nx[j] - nx[i], fz = nz[j] - nz[i];
+      const c0 = qx * nz[i] - qz * nx[i], c1 = qx * fz - qz * fx - (ex * nz[i] - ez * nx[i]), c2 = fx * ez - fz * ex;
+      let t1, t2;
+      if (Math.abs(c2) < 1e-7) { if (Math.abs(c1) < 1e-9) continue; t1 = t2 = -c0 / c1; }
+      else {
+        const D = c1 * c1 - 4 * c2 * c0; if (D < 0) continue;
+        const sq = Math.sqrt(D), h = -0.5 * (c1 + (c1 >= 0 ? sq : -sq)); t1 = h / c2; t2 = h !== 0 ? c0 / h : t1;
+      }
+      for (let r = 0; r < 2; r++) {
+        const t = r ? t2 : t1; if (r && t2 === t1) break;
+        if (!(t >= -1e-3 && t <= 1 + 1e-3)) continue;
+        const ax = nx[i] + fx * t, az = nz[i] + fz * t, d = ((qx - ex * t) * ax + (qz - ez * t) * az) / (ax * ax + az * az || 1e-9);
+        if (Math.abs(d) > lim) continue;
+        const yy = y[i] + (y[j] - y[i]) * Math.min(1, Math.max(0, t)) + this.lift;
+        if (yy <= yMax && (best === null || yy > best)) best = yy;
+      }
     }
-    return best !== null ? best : joint;
+    return best !== null ? best : old !== null ? old : joint;
   }
 
   /** نقطة على المحور عند المسافة s */
@@ -243,7 +261,17 @@ export function buildRoad(shape, ctx = {}) {
   // ----- السطح -----
   // الأطراف الناعمة: أعمدة إضافية خارج الحافة يذوب فيها السطح في الأرض (انظر softLook)
   const Fe = Math.min(4.5, Math.max(1.2, hw * 0.6)), inn = Math.max(0, hw - Fe), out = hw + Fe * 1.3;
-  const cols = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw], nc = cols.length;
+  const base = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw];
+  // على الطريق الصاعد العريض: أعمدة إضافية كل 3 م تقريباً عبر عرضه، فلا يصنع قطر المثلث الطويل طيّة في السطح المنعطف المائل
+  // (ويطابق السطحُ المرئيُّ ارتفاعَ الطريق في الفيزياء والخطوطَ المرسومة عليه). العمود الإضافي يأخذ «جهته» ممزوجةً من جاريه
+  let yLo = Infinity, yHi = -Infinity; for (let i = 0; i < N; i++) { if (y[i] < yLo) yLo = y[i]; if (y[i] > yHi) yHi = y[i]; }
+  const cols = [], cW = [];
+  for (let c = 0; c < base.length; c++) {
+    cols.push(base[c]); cW.push([c, c, 0]);
+    const gap = c < base.length - 1 ? base[c] - base[c + 1] : 0, m = yHi - yLo > 0.05 ? Math.ceil(gap / 3.2) : 1;
+    for (let k = 1; k < m; k++) { cols.push(base[c] - gap * k / m); cW.push([c, c + 1, k / m]); }
+  }
+  const nc = cols.length;
   const pos = new Float32Array(rows * nc * 3), uv = new Float32Array(rows * nc * 2), idx = [];
   const aE = soft ? new Float32Array(rows * nc * 4) : null, aS = soft ? new Float32Array(rows * nc) : null, aPw = new Float32Array(rows * nc * 3);
   // وزن إحداثيات العالم للخامة: 1 على المستوي (ومنه داخل المنعطف الحادّ حيث لا يصلح إحداثي الطريق)، و0 على المنحدر الحادّ
@@ -254,7 +282,7 @@ export function buildRoad(shape, ctx = {}) {
     const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
     const endD = closed ? 1e4 : Math.min(sv, shape.total - sv), fw = flatW(i);
     for (let c = 0; c < nc; c++) {
-      const o = cols[c], k = r * nc + c, side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0;
+      const o = cols[c], k = r * nc + c, sd = (b) => allSoft ? 1 : b > 0 ? sideL[i] : b < 0 ? sideR[i] : 0, [ca, cb, cw] = cW[c], side = sd(base[ca]) * (1 - cw) + sd(base[cb]) * cw;
       const oo = offOf(i, o);
       pos.set([colP[c][2 * i], yy, colP[c][2 * i + 1]], k * 3);
       uv.set([(hw - oo) / tile, v], k * 2); aPw.set([colP[c][2 * i] / tile, colP[c][2 * i + 1] / tile, fw], k * 3);

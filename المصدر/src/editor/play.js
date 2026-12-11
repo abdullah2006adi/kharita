@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { ed } from './core.js';
 import { rig } from './view.js';
 import { $, el, icon, clear, toast } from './dom.js';
+import { Bodies } from './bodies.js';
 import { Physics, GroundFx, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject } from '../kit/index.js';
 
 const G = 20;                                            // الجاذبية (كما تحسّها الألعاب)
@@ -47,6 +48,9 @@ export function startPlay(mode, at) {
   P.saved = { fov: ed.camera.fov, near: ed.camera.near };
   ed.world.layers.markers.visible = false; ed.helpers.visible = false;
   P.phys = new Physics(ed.world); P.K = {}; P.joy.x = P.joy.y = 0; P.pushed.clear(); P.flying = [];
+  // الأجسام التي «تتزحزح مع قوة الاصطدام»: صناديق صلبة بأوزانها، تدفعها السيارة والماشي
+  P.bodies = new Bodies(ed.world, P.phys);
+  for (const e of ed.map.objects) if (e.move) { const v = ed.world.viewOf(e); if (v && v.obj) P.bodies.add(e, v.obj); }
   // معاينة علامات اللعب كما ستظهر في اللعبة
   const addX = (o) => { ed.scene.add(o); P.extras.push(o); return o; };
   P.boards = []; let bi = 0;
@@ -73,6 +77,7 @@ export function stopPlay() {
   if (document.pointerLockElement) document.exitPointerLock();
   for (const o of P.extras) { disposeObject(o); ed.scene.remove(o); } P.extras = []; P.boards = []; P.planes = []; P.flying = [];
   for (const e of P.pushed) ed.world.refresh('objects', e); P.pushed.clear();
+  if (P.bodies) { for (const e of P.bodies.moved) ed.world.refresh('objects', e); P.bodies = null; }   // تعود الأجسام إلى أماكنها في الخريطة
   if (P.fx) { P.fx.dispose(); P.fx = null; }
   ed.world.layers.markers.visible = true; ed.helpers.visible = true;
   ed.camera.fov = P.saved.fov; ed.camera.near = P.saved.near; ed.camera.rotation.order = 'XYZ'; ed.camera.updateProjectionMatrix();
@@ -224,6 +229,14 @@ function drive(dt) {
       }
     }
   }
+  // الأجسام التي تتزحزح: دفعة تحفظ الزخم بين كتلة السيارة وكتلة الجسم، فتخسر السيارة من سرعتها بقدر ثقله وتنعطف بعزم الصدمة
+  if (P.bodies && P.bodies.list.length) for (const sg of [1, -1]) {
+    const cx = S.x + Math.sin(S.h) * 1.25 * sg, cz = S.z + Math.cos(S.h) * 1.25 * sg;
+    const r = P.bodies.hit({ x: cx, z: cz, r: 1.05, y0: S.y, y1: S.y + 1.4, vx: S.vx + S.yr * (cz - S.z), vz: S.vz - S.yr * (cx - S.x), b0: 0.25, b1: 0.75 }, C.m);
+    if (!r) continue;
+    S.x += r.dx; S.z += r.dz; S.vx += r.jx / C.m; S.vz += r.jz / C.m;
+    S.yr += ((r.cz - S.z) * r.jx - (r.cx - S.x) * r.jz) / (C.m * (4.8 * 4.8 + 1.9 * 1.9) / 12);   // عزم الصدمة حول مركز السيارة
+  }
   // الارتفاع والميل من العجلتين الأماميتين والخلفيتين (قاعدة العجلات 2.7 م): السيارة تتبع الأرض ما دامت الجاذبية تكفي لإبقائها عليها،
   // وتطير حين تنحني الأرض تحتها أسرع مما تجذبها الجاذبية (فوق قمّة حادّة بسرعة كبيرة) أو عند حافة حقيقية، ثم تهبط بقوانين السقوط
   const hs = Math.hypot(S.vx, S.vz), L2 = C.L / 2, up = Math.max(0, S.slope), step = hs * dt * (1.3 + up);
@@ -320,6 +333,7 @@ function walk(dt) {
   const onRoadW = W.ground ? ed.world.roadUnder(W.x, W.z, W.y) : null;
   W.x += W.vx * dt; W.z += W.vz * dt;
   const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5, on: onRoadW }; ph.collide(a); W.x = a.x; W.z = a.z;
+  if (P.bodies && P.bodies.list.length) { const r = P.bodies.hit({ x: W.x, z: W.z, r: 0.32, y0: W.y, y1: W.y + 1.78, vx: W.vx, vz: W.vz, b0: 0.05, b1: 0.55 }, 75); if (r) { W.x += r.dx; W.z += r.dz; } }   // يركل الخفيف ويصدّه الثقيل
   if (W.ground && K.brake) { W.vy = 7.1; W.ground = false; K.brake = ed.touch ? 0 : K.brake; }
   const gy = ph.floorY(W.x, W.z, W.y + 0.5), free = W.y + W.vy * dt - 0.5 * G * dt * dt;
   if (W.vy <= 0 && gy >= free - (W.ground ? 0.3 : 0.002)) { W.y = gy; W.vy = 0; W.ground = true; } else { W.y = free; W.vy -= G * dt; W.ground = false; }
@@ -353,6 +367,7 @@ function update(dt, manual) {
     o.position.addScaledVector(q.vel, dt); q.vel.y -= G * dt; o.rotation.x += q.spin.x * dt; o.rotation.z += q.spin.z * dt;
     const gy = ed.world.groundY(o.position.x, o.position.z); if (o.position.y <= gy && q.vel.y < 0) { o.position.y = gy; q.rest = true; }
   }
+  if (P.bodies) P.bodies.step(dt);
   if (P.fx) P.fx.update(dt, ed.camera, P.mode === 'drive' ? focus : null);
   ed.world.env.update(dt, ed.camera, focus, 70);
 }

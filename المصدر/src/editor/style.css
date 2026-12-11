@@ -108,6 +108,10 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-o
 .sep{width:1.5px;align-self:stretch;background:var(--line);flex:none;margin:2px 0}
 .txt{height:36px;border-radius:11px;border:1.5px solid var(--line);padding:0 10px;width:150px;background:#fff;-webkit-user-select:text;user-select:text}
 input[type=range]{width:170px;height:36px;accent-color:var(--acc)}
+.numu{display:flex;align-items:center;gap:6px;flex:none}
+.numu input{width:92px;height:36px;border-radius:10px;border:1.5px solid var(--line);padding:0 8px;font-weight:800;font-size:15px;background:#fff;-webkit-user-select:text;user-select:text}
+.numu b{font-size:13px}
+.numu small{font-size:11px;color:var(--mut);max-width:150px;line-height:1.3}
 .nums{display:flex;gap:6px;flex:none}
 .nums label{display:flex;flex-direction:column;font-size:11.5px;color:var(--mut);font-weight:700}
 .nums input{width:74px;height:36px;border-radius:10px;border:1.5px solid var(--line);padding:0 6px;font-weight:700;background:#fff;-webkit-user-select:text;user-select:text}

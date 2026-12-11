@@ -62,6 +62,7 @@ objects — أجسام جاهزة أو مجسّمات مستوردة
 - تقبل color: ramp، ramp_big، arch، barrel، container، tent، car، bin، flag · تقبل text: sign، billboard، arch
 - خفيفة تطير عند صدمها بالسيارة: cone، barrier_rw، tires، hay، crate، barrel، bin · لها سطح يُصعد عليه: ramp، ramp_big، crate، crate_big، container، concrete_block، stairs
 - مجسّم مستورد: "type":"model:الاسم" حيث «الاسم» مفتاح في قسم models (و color يصبغه).
+- "move":true (للمجسّم المستورد) يجعله يتزحزح مع قوة الاصطدام، و"mass" وزنه بالكيلوغرام (قمع مروري 4، برميل 20، سيارة 1500): تدفعه السيارة بقدر وزنه ووزنها وسرعتها، فيطير الخفيف ويتدحرج ويستقرّ على جنبه، ويتزحزح الثقيل قليلاً.
 
 markers — علامات اللعب
 {"type":"start","pos":[x,z],"dir":90}     بداية اللاعب أو السيارة واتجاهها (الأولى هي الأساسية)
