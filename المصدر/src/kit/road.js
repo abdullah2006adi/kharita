@@ -160,7 +160,7 @@ export class RoadShape {
     // نجد موضع النقطة بين المقطعين (t) من حلّ: النقطة = المحور(t) + d × العمودي(t). (الإسقاط العمودي على القطعة كان يترك عند المنعطف
     // فجوات من الخارج تصير درجات مسطّحة، وتداخلاً من الداخل يصير قفزات، على الجسر الصاعد المنعطف، فترتجّ السيارة عليها)
     const { x, z, y, nx, nz, N, closed, segs, hw } = this, lim = hw + 1e-3, hw2 = hw * hw;
-    let best = null, old = null, joint = null, jd = Infinity;
+    let best = null, cov = false, old = null, inn = false, joint = null, jd = Infinity;
     for (let q = 0; q < cell.length; q++) {
       const i = cell[q], j = (i + 1) % N;
       const ex = x[j] - x[i], ez = z[j] - z[i], qx = px - x[i], qz = pz - z[i], L2 = ex * ex + ez * ez || 1e-9;
@@ -172,7 +172,7 @@ export class RoadShape {
       if (d2 > hw2 + 1e-3) continue;
       // احتياط (الإسقاط العمودي القديم): لداخل المنعطف الحادّ جداً من الطريق العريض، حيث تتقاطع المقاطع العرضية
       const yo = y[i] + (y[j] - y[i]) * tp + this.lift;
-      if (yo <= yMax) { if (inside) { if (old === null || yo > old) old = yo; } else if (d2 < jd) { jd = d2; joint = yo; } }
+      if (inside) { inn = true; if (yo <= yMax && (old === null || yo > old)) old = yo; } else if (d2 < jd) { jd = d2; joint = yo; }
       const fx = nx[j] - nx[i], fz = nz[j] - nz[i];
       const c0 = qx * nz[i] - qz * nx[i], c1 = qx * fz - qz * fx - (ex * nz[i] - ez * nx[i]), c2 = fx * ez - fz * ex;
       let t1, t2;
@@ -186,11 +186,14 @@ export class RoadShape {
         if (!(t >= -1e-3 && t <= 1 + 1e-3)) continue;
         const ax = nx[i] + fx * t, az = nz[i] + fz * t, d = ((qx - ex * t) * ax + (qz - ez * t) * az) / (ax * ax + az * az || 1e-9);
         if (Math.abs(d) > lim) continue;
+        cov = true;
         const yy = y[i] + (y[j] - y[i]) * Math.min(1, Math.max(0, t)) + this.lift;
         if (yy <= yMax && (best === null || yy > best)) best = yy;
       }
     }
-    return best !== null ? best : old !== null ? old : joint;
+    // الاحتياط لما لا يغطّيه مقطع عرضي فقط: إن غطّته المقاطع وكان سطحها كله فوق yMax (تحت الجسر) فلا سطح تحته هنا —
+    // لا يُستعار ارتفاع طرف قطعة مجاورة (حتى نصف العرض بعيداً) كان يصنع تحت الجسر أرضاً وهمية تصعد عليها السيارة والكاميرا إلى سطحه
+    return cov ? best : inn ? old : joint !== null && joint <= yMax ? joint : null;
   }
 
   /** نقطة على المحور عند المسافة s */

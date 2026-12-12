@@ -241,12 +241,13 @@ function drive(dt) {
   // الارتفاع والميل من العجلتين الأماميتين والخلفيتين (قاعدة العجلات 2.7 م): السيارة تتبع الأرض ما دامت الجاذبية تكفي لإبقائها عليها،
   // وتطير حين تنحني الأرض تحتها أسرع مما تجذبها الجاذبية (فوق قمّة حادّة بسرعة كبيرة) أو عند حافة حقيقية، ثم تهبط بقوانين السقوط
   const hs = Math.hypot(S.vx, S.vz), L2 = C.L / 2, up = Math.max(0, S.slope), step = hs * dt * (1.3 + up);
-  const gAt = (x, z, yo, yr) => Math.max(ph.floorY(x, z, yo, true), ed.world.groundY(x, z, S.ground ? yr : S.y + 0.6 + hs * dt * 3));   // الطائرة تلتقط الطريق الذي ترتفع أرضه إليها
+  // yb: قاعدة السيارة المتوقّعة عند العيّنة — بلاطة الجسر فوقها ليست أرضاً لها (لا تُرفع من تحت الجسر إلى سطحه)
+  const gAt = (x, z, yo, yr, yb) => Math.max(ph.floorY(x, z, yo, true, yb), ed.world.groundY(x, z, S.ground ? yr : S.y + 0.6 + hs * dt * 3, yb));   // الطائرة تلتقط الطريق الذي ترتفع أرضه إليها
   // الأرض تحت السيارة في خمس نقاط على طولها: المصدّان والعجلتان والوسط. الحركة من العجلتين (قاعدة العجلات 2.7 م)،
   // وهيئة السيارة المرسومة جسمٌ صلب يستقرّ على أعلاها (عند أسفل منحدر حادّ يرتكز المصدّ فلا يدخل في الأرض)
   const D = [-2.2, -L2, 0, L2, 2.2], Gs = [];
   const se = S.ground ? S.slope : clamp(S.vy / Math.max(hs, 1), -4, 4);     // ميل الأرض المتوقَّع (في الطيران: اتجاه الحركة)
-  for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6 + CLR[2], e + 1 + step + CLR[2])); }   // (والقاعدة قد تنزل عن قمّة حادّة بقدر خلوص البطن)
+  for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6 + CLR[2], e + 1 + step + CLR[2], S.ground ? undefined : S.y)); }   // (والقاعدة قد تنزل عن قمّة حادّة بقدر خلوص البطن)
   // فوق هوّة عند حافة لا تُحسب العيّنة: ولا ما هبط فجأة تحت خطّ الميل الحالي (طرف منحدر القفز: العجلتان الأماميتان خرجتا منه
   // والخلفيتان تحملان السيارة حتى تغادره، لا «منحدر نازل» وهميّ إلى الأرض البعيدة تحته)
   const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]) && (!S.ground || g > gC + se * D[i] - (0.6 + 1.2 * Math.abs(D[i]))));   // (الحافّة تُعرف والسيارة على الأرض، لا في الهبوط)
@@ -283,7 +284,16 @@ function drive(dt) {
     const vlh = S.vx * lx + S.vz * lz; vfh = u * csN;
     S.vx = fx * vfh + lx * vlh; S.vz = fz * vfh + lz * vlh;
     S.y = gy; S.ground = true; S.slope = sNow; S.vy = u * snN;
-  } else { S.y = free; S.vy -= GR * dt; S.ground = false; }
+  } else {
+    S.y = free; S.vy -= GR * dt; S.ground = false;
+    // بطن الجسر فوقها سقفٌ يردّها إن صعدت إليه (من قفزة أو ارتداد تحت الجسر)، فلا تخترق البلاطة لتقع على سطحه
+    // (السقف عند كل نقطة من سقف السيارة المائلة معها، وما كان السقف فوقه قبل حركة هذا الإطار — كأرض الطريق الصاعد أمامها — ليس سقفاً)
+    if (S.vy > 0) {
+      const bs = -Math.tan(S.pitch); let over = 0;
+      for (const d of [-1.6, 0, 1.6]) { const roof = S.y + d * bs + 1.4, c = ed.world.ceilY(S.x + fx * d, S.z + fz * d, roof - S.vy * dt - 0.05); if (roof > c) over = Math.max(over, roof - c); }
+      if (over > 0) { S.y -= over; S.vy = -0.25 * S.vy; }
+    }
+  }
   S.showY = showY; S.showS = showS; S.near = !S.ground && S.y - showY < 1.6;   // طائرة قرب الأرض (عن حافة القمّة): تميل معها
   if (S.y < -30) spawn();                               // الفراغ مفتوح: لا تعود السيارة إلى البداية مهما ابتعدت
   const tp = S.ground || S.near ? -Math.atan(S.showS ?? S.slope) : -Math.atan2(S.vy, Math.max(6, Math.hypot(S.vx, S.vz))) * 0.6;
@@ -292,7 +302,7 @@ function drive(dt) {
   const bs = -Math.tan(S.pitch); let dispY = S.ground || S.near ? Math.max(S.y, showY) : S.y;
   for (let k = 0; k < 5; k++) if (ok[k]) dispY = Math.max(dispY, Gs[k] - CLR[k] - D[k] * bs);
   // الميل الجانبي مع الأرض: فوق سفح التلّ تميل السيارة مع المنحدر
-  const yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true);
+  const yb = S.ground ? undefined : S.y, yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true, yb), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true, yb);
   const tr = S.ground && Math.abs(yL - yR) > 0.06 && yL > S.y - 0.7 && yR > S.y - 0.7 ? clamp(Math.atan((yL - yR) / 1.84), -0.6, 0.6) : 0;
   S.roll = (S.roll || 0) + (tr - (S.roll || 0)) * Math.min(1, dt * 10);
   // في الماء تغوص السيارة بقدر عمقه، ويطشّ الماء عند اقتحامه
@@ -314,7 +324,12 @@ function drive(dt) {
   let dh = S.h - S.camH; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); S.camH += dh * Math.min(1, dt * 3.2);
   _t.set(S.x - Math.sin(S.camH) * (8.2 + v * 0.08), S.y + 2.9 + v * 0.025, S.z - Math.cos(S.camH) * (8.2 + v * 0.08));
   cam.position.lerp(_t, 1 - Math.pow(0.0008, dt));
-  const fl = ed.world.groundY(cam.position.x, cam.position.z, cam.position.y + 2) + 0.7; if (cam.position.y < fl) cam.position.y = fl;
+  {                                                       // السيارة تحت جسر: تبقى الكاميرا تحت بطنه معها (لا داخل البلاطة ولا فوق سطحه)
+    const c = ed.world.ceilY(cam.position.x, cam.position.z, P.S.y + 1.2);
+    if (cam.position.y > c - 0.3) cam.position.y = Math.max(c - 0.3, P.S.y + 0.8);
+    else { const sb = ed.world.slabAt(cam.position.x, cam.position.z, cam.position.y); if (sb && P.S.y >= sb.top - 0.5) cam.position.y = sb.top + 0.7; }   // والسيارة فوقه: فوق سطحه
+  }
+  const fl = ed.world.groundY(cam.position.x, cam.position.z, cam.position.y + 2, cam.position.y) + 0.7; if (cam.position.y < fl) cam.position.y = fl;   // سطح الجسر فوقها ليس أرضاً لها
   cam.lookAt(_v.set(S.x + fx * 3.5 + S.vx * 0.05, S.y + 1.1, S.z + fz * 3.5 + S.vz * 0.05));
   cam.fov += (56 + Math.min(v, 60) * 0.3 - cam.fov) * (1 - Math.pow(0.05, dt));
   if (_debug.cam) {                                       // للفحص الآلي فقط: [يمين، أعلى، خلف] للموضع ثم لنقطة النظر، منسوبةً للسيارة
@@ -339,7 +354,7 @@ function walk(dt) {
   const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5, on: onRoadW }; ph.collide(a); W.x = a.x; W.z = a.z;
   if (P.bodies && P.bodies.list.length) { const r = P.bodies.hit({ x: W.x, z: W.z, r: 0.32, y0: W.y, y1: W.y + 1.78, vx: W.vx, vz: W.vz, b0: 0.05, b1: 0.55 }, 75); if (r) { W.x += r.dx; W.z += r.dz; } }   // يركل الخفيف ويصدّه الثقيل
   if (W.ground && K.brake) { W.vy = 7.1; W.ground = false; K.brake = ed.touch ? 0 : K.brake; }
-  const gy = ph.floorY(W.x, W.z, W.y + 0.5), free = W.y + W.vy * dt - 0.5 * G * dt * dt;
+  const gy = ph.floorY(W.x, W.z, W.y + 0.5, false, W.y), free = W.y + W.vy * dt - 0.5 * G * dt * dt;
   if (W.vy <= 0 && gy >= free - (W.ground ? 0.3 : 0.002)) { W.y = gy; W.vy = 0; W.ground = true; } else { W.y = free; W.vy -= G * dt; W.ground = false; }
   if (W.y < -30) spawn();
   W.sink = (W.sink || 0) + (Math.min(wd * 0.75, 0.85) - (W.sink || 0)) * Math.min(1, dt * 4);      // يخوض في الماء: تنخفض العين بقدر العمق
@@ -369,7 +384,7 @@ function update(dt, manual) {
   for (const q of P.flying) {
     if (q.rest) continue; const o = q.obj;
     o.position.addScaledVector(q.vel, dt); q.vel.y -= G * dt; o.rotation.x += q.spin.x * dt; o.rotation.z += q.spin.z * dt;
-    const gy = ed.world.groundY(o.position.x, o.position.z); if (o.position.y <= gy && q.vel.y < 0) { o.position.y = gy; q.rest = true; }
+    const gy = ed.world.groundY(o.position.x, o.position.z, o.position.y + 0.5, o.position.y); if (o.position.y <= gy && q.vel.y < 0) { o.position.y = gy; q.rest = true; }
   }
   if (P.bodies) P.bodies.step(dt);
   if (P.fx) P.fx.update(dt, ed.camera, P.mode === 'drive' ? focus : null);

@@ -173,8 +173,8 @@ export class Physics {
   }
 
   /** أعلى سطح يمكن الوقوف عليه عند (x,z) دون تجاوز yMax: أرض، طريق، سطح مبنى أو منحدر. car: للسيارة (الأجسام الخفيفة ليست أرضاً لها) */
-  floorY(x, z, yMax = Infinity, car = false) {
-    let best = this.world.groundY(x, z, yMax);
+  floorY(x, z, yMax = Infinity, car = false, yBase) {
+    let best = this.world.groundY(x, z, yMax, yBase);
     const cell = this.grid.at(x, z);
     if (cell) for (let i = 0; i < cell.length; i++) {
       const it = cell[i]; if (it.gone || it.border || it.under || (car && it.push)) continue;   // أعمدة الجسر وعوارضها تحت سطحه: ليست أرضاً يُوقف عليها
@@ -235,7 +235,7 @@ export class Physics {
           const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : Math.hypot(a.x - cxp, a.z - czp);
           // مع الطرق متعدّدة الطوابق نختار القطعة الأقرب عمودياً إلى مستوى الجسم
           const score = d + Math.abs(ry - a.y) * 0.02;
-          if (score < bd) { bd = score; best = { tx, tz, lat, ry, beyond, end, d }; }
+          if (score < bd) { bd = score; best = { tx, tz, lat, ry, beyond, end, d, sl: (y[j] - y[i]) / L }; }
         }
         if (!best) continue;
         const top = best.ry + sh.lift, sgn = best.lat >= 0 ? 1 : -1, nx = best.tz * sgn, nz = -best.tx * sgn, al = Math.abs(best.lat);
@@ -252,7 +252,16 @@ export class Physics {
         if (!solid) continue;
         if (best.end) {
           if (al < hw + a.r * 0.5 && best.beyond < a.r) { const p = a.r - best.beyond; a.x += best.tx * best.end * p; a.z += best.tz * best.end * p; moved = true; note(best.tx * best.end, best.tz * best.end, p, { road: true }); }
-        } else if (al < hw + a.r) { const p = hw + a.r - al; a.x += nx * p; a.z += nz * p; moved = true; note(nx, nz, p, { road: true }); }
+        } else if (al < hw + a.r) {
+          let p = hw + a.r - al, ux = nx, uz = nz;
+          // تحت الجسر الذي ينزل (الجسم في عرض الطريق): يصدّه بطن البلاطة أو وجه الردم الذي تحت طرفه المنخفض كما يصدّ الجدارُ —
+          // يرجع على طول الطريق إلى حيث يعلو البطنُ رأسَه، إن كان ذلك أقرب من الخروج إلى جانب الطريق (فلا يُقذف بعرض الطريق كله)
+          if (al < hw && Math.abs(best.sl) > 0.02) {
+            const need = Math.max(DECK_H + 0.05 - best.ry, a.y + a.h + DECK_T - (best.ry + sh.lift));   // (الجسر على أعمدة من DECK_H كما في رسم الطريق، وبطنه فوق الرأس)
+            if (need > 0) { const q = need / Math.abs(best.sl) + a.r * 0.5; if (q < p) { p = q; const sgl = best.sl > 0 ? 1 : -1; ux = best.tx * sgl; uz = best.tz * sgl; } }
+          }
+          a.x += ux * p; a.z += uz * p; moved = true; note(ux, uz, p, { road: true });
+        }
       }
       if (!moved) break;
     }

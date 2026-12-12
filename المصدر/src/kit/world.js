@@ -2,7 +2,7 @@
 // يستعمله المحرّر واللعبتان معاً، فما تراه في المحرّر هو ما يظهر في اللعبة.
 import * as THREE from 'three';
 import { KINDS, GROUNDS } from './format.js';
-import { RoadShape, buildRoad } from './road.js';
+import { RoadShape, buildRoad, DECK_T } from './road.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
 import { LIBRARY } from './library.js';
@@ -116,14 +116,35 @@ export class World {
     return y;
   }
   /** ارتفاع الأرض أو سطح الطريق عند (x,z). yMax لتجاهل الجسور الأعلى */
-  groundY(x, z, yMax = Infinity) {
+  /**
+   * أعلى أرض عند (x,z) لا تتجاوز yMax. yBase (اختياري): قاعدة من يسأل (سيارة، ماشٍ، جسم، كاميرا) — بلاطة الجسر أرضٌ له
+   * إن كان عند مستواها فقط، لا تحتها: فمن تحت الجسر لا يُرفع إلى سطحه ما دامت البلاطة (سماكتها DECK_T) فوقه
+   */
+  groundY(x, z, yMax = Infinity, yBase) {
     let best = this.terrainY(x, z);
-    const roads = this.map.roads;
+    const roads = this.map.roads, yM = yBase === undefined ? yMax : Math.min(yMax, yBase + DECK_T + 0.15);
     for (let i = 0; i < roads.length; i++) {
       const v = this.views.get(roads[i]._id); if (!v) continue;
-      const h = v.shape.heightAt(x, z, yMax); if (h !== null && h > best) best = h;
+      const h = v.shape.heightAt(x, z, yM); if (h !== null && h > best) best = h;
     }
     return best;
+  }
+  /** أخفض بطن بلاطة جسر فوق الارتفاع y عند (x,z)، أو Infinity */
+  ceilY(x, z, y) {
+    let best = Infinity;
+    for (const r of this.map.roads) {
+      const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      const h = v.shape.heightAt(x, z); if (h !== null && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
+    }
+    return best;
+  }
+  /** بلاطة الجسر التي يقع فيها الارتفاع y عند (x,z): { top, bot } أو null */
+  slabAt(x, z, y) {
+    for (const r of this.map.roads) {
+      const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      const h = v.shape.heightAt(x, z, y + DECK_T); if (h !== null && h > y && h - DECK_T < y && h > 0.5) return { top: h, bot: h - DECK_T };
+    }
+    return null;
   }
   /**
    * نوع السطح تحت النقطة: 'road:<النوع>' إن كانت على طريق، أو مفتاح من GROUNDS (رمل، عشب...)، أو 'none' فوق مبنى أو منحدر.

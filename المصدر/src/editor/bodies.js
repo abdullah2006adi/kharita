@@ -79,7 +79,7 @@ export class Bodies {
     const o = this._o; this._iw(b, ry * jz - rz * jy, rz * jx - rx * jz, rx * jy - ry * jx, o);
     b.w[0] += ang * o[0]; b.w[1] += ang * o[1]; b.w[2] += ang * o[2];
   }
-  _floor(x, z, y) { return this.phys.floorY(x, z, y + 0.6); }
+  _floor(x, z, y) { return this.phys.floorY(x, z, y + 0.6, false, y); }
 
   /** يحرّك الأجسام المستيقظة خطوة زمنية */
   step(dt) {
