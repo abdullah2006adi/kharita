@@ -335,16 +335,29 @@ export function buildRoad(shape, ctx = {}) {
   const O = (i, off, yy) => ptAt(i, off, yy);
   const deck = (i) => y[i] >= DECK_H, bot = (i) => (deck(i) ? y[i] - DECK_T : 0);
   const curb = T.lift > 0.1 && !soft;
+  // نقطة على القطعة i→j بنسبة t عند البعد الجانبي o والارتفاع yy
+  const mid = (i, j, t, o, yy) => { const c = oc(o); return [c[2 * i] + (c[2 * j] - c[2 * i]) * t, yy, c[2 * i + 1] + (c[2 * j + 1] - c[2 * i + 1]) * t]; };
   for (let i = 0; i < segs; i++) {
     const j = (i + 1) % N, ti = y[i] + yo, tj = y[j] + yo;
     const up = y[i] > 0.08 || y[j] > 0.08;
-    if (up || curb) {
-      const c = up ? C_SIDE : C_CURB;
-      mb.quad(L(i, bot(i)), L(i, ti), L(j, tj), L(j, bot(j)), c);
-      mb.quad(R(j, bot(j)), R(j, tj), R(i, ti), R(i, bot(i)), c);
+    if (deck(i) !== deck(j)) {
+      // بداية الجسر: الردم ينتهي بوجهٍ قائم حيث يبلغ الارتفاعُ DECK_H تماماً — حيث تصدّ الفيزياءُ السيارةَ — لا عند أول نقطة بعده
+      // (على الجسر الحادّ كانت تلك النقطة أعلى بأمتار، فيظهر الجدار أبعد مما تقف عنده السيارة فتغوص مقدّمتها فيه)
+      const t = clamp((DECK_H - y[i]) / (y[j] - y[i]), 0, 1), tm = DECK_H + yo, bm = DECK_H - DECK_T;
+      const Lm = (yy) => mid(i, j, t, hw, yy), Rm = (yy) => mid(i, j, t, -hw, yy);
+      const bi = deck(i) ? bm : 0, bj = deck(j) ? bm : 0;                 // أسفل الجانب عند نقطة البداية: من جهة الجسر بطنُه، ومن جهة الردم الأرض
+      mb.quad(L(i, bot(i)), L(i, ti), Lm(tm), Lm(bi), C_SIDE); mb.quad(Rm(bi), Rm(tm), R(i, ti), R(i, bot(i)), C_SIDE);
+      mb.quad(Lm(bj), Lm(tm), L(j, tj), L(j, bot(j)), C_SIDE); mb.quad(R(j, bot(j)), R(j, tj), Rm(tm), Rm(bj), C_SIDE);
+      if (deck(i)) mb.quad(L(i, bot(i)), Lm(bm), Rm(bm), R(i, bot(i)), C_UNDER); else mb.quad(Lm(bm), L(j, bot(j)), R(j, bot(j)), Rm(bm), C_UNDER);
+      mb.quad(Lm(0), Lm(bm), Rm(bm), Rm(0), C_SIDE);
+    } else {
+      if (up || curb) {
+        const c = up ? C_SIDE : C_CURB;
+        mb.quad(L(i, bot(i)), L(i, ti), L(j, tj), L(j, bot(j)), c);
+        mb.quad(R(j, bot(j)), R(j, tj), R(i, ti), R(i, bot(i)), c);
+      }
+      if (deck(i) && deck(j)) mb.quad(L(i, bot(i)), L(j, bot(j)), R(j, bot(j)), R(i, bot(i)), C_UNDER);
     }
-    if (deck(i) && deck(j)) mb.quad(L(i, bot(i)), L(j, bot(j)), R(j, bot(j)), R(i, bot(i)), C_UNDER);
-    if (deck(i) !== deck(j)) { const k = deck(i) ? i : j; mb.quad(L(k, 0), L(k, bot(k)), R(k, bot(k)), R(k, 0), C_SIDE); }
     if (shape.rails && y[i] >= RAIL_MIN && y[j] >= RAIL_MIN) {
       for (const sgn of [1, -1]) {
         const o1 = sgn * hw, o2 = sgn * (hw - RAIL_T), hi = ti + RAIL_H, hj = tj + RAIL_H;

@@ -249,16 +249,20 @@ export class Physics {
           continue;
         }
         const solid = best.ry < DECK_H ? a.y < top : (a.y + a.h > best.ry - DECK_T && a.y < top);
-        if (!solid) continue;
+        // تحت الجسر (الجسم في عرض الطريق): الدائرة كلها لا مركزها — طرفها الأدنى على طول الطريق يلقى وجهَ الردم أو بطنَ البلاطة قبل المركز
+        // بنصف قطرها، فيقف الجسم ومقدّمته عند الجدار لا غائصةً فيه
+        const asl = Math.abs(best.sl), ryE = al < hw && asl > 0.02 && !best.end ? best.ry - asl * a.r : best.ry;
+        const solidE = ryE < DECK_H ? a.y < ryE + sh.lift : (a.y + a.h > ryE - DECK_T && a.y < ryE + sh.lift);
+        if (!solid && !solidE) continue;
         if (best.end) {
-          if (al < hw + a.r * 0.5 && best.beyond < a.r) { const p = a.r - best.beyond; a.x += best.tx * best.end * p; a.z += best.tz * best.end * p; moved = true; note(best.tx * best.end, best.tz * best.end, p, { road: true }); }
+          if (solid && al < hw + a.r * 0.5 && best.beyond < a.r) { const p = a.r - best.beyond; a.x += best.tx * best.end * p; a.z += best.tz * best.end * p; moved = true; note(best.tx * best.end, best.tz * best.end, p, { road: true }); }
         } else if (al < hw + a.r) {
           let p = hw + a.r - al, ux = nx, uz = nz;
-          // تحت الجسر الذي ينزل (الجسم في عرض الطريق): يصدّه بطن البلاطة أو وجه الردم الذي تحت طرفه المنخفض كما يصدّ الجدارُ —
-          // يرجع على طول الطريق إلى حيث يعلو البطنُ رأسَه، إن كان ذلك أقرب من الخروج إلى جانب الطريق (فلا يُقذف بعرض الطريق كله)
-          if (al < hw && Math.abs(best.sl) > 0.02) {
-            const need = Math.max(DECK_H + 0.05 - best.ry, a.y + a.h + DECK_T - (best.ry + sh.lift));   // (الجسر على أعمدة من DECK_H كما في رسم الطريق، وبطنه فوق الرأس)
-            if (need > 0) { const q = need / Math.abs(best.sl) + a.r * 0.5; if (q < p) { p = q; const sgl = best.sl > 0 ? 1 : -1; ux = best.tx * sgl; uz = best.tz * sgl; } }
+          // يصدّه بطن البلاطة أو وجه الردم الذي تحت طرفه المنخفض كما يصدّ الجدارُ: يرجع على طول الطريق حتى يبلغ طرفُه الأدنى
+          // حيث يعلو البطنُ رأسَه (ولا ردم: الجسر على أعمدة من DECK_H كما في رسم الطريق)، إن كان ذلك أقرب من الخروج إلى جانب الطريق
+          if (al < hw && asl > 0.02) {
+            const need = Math.max(DECK_H, a.y + a.h + DECK_T - sh.lift) + 0.02 - ryE;
+            if (need > 0) { const q = need / asl; if (q < p) { p = q; const sgl = best.sl > 0 ? 1 : -1; ux = best.tx * sgl; uz = best.tz * sgl; } }
           }
           a.x += ux * p; a.z += uz * p; moved = true; note(ux, uz, p, { road: true });
         }

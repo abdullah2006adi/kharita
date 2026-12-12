@@ -2,7 +2,7 @@
 // يستعمله المحرّر واللعبتان معاً، فما تراه في المحرّر هو ما يظهر في اللعبة.
 import * as THREE from 'three';
 import { KINDS, GROUNDS } from './format.js';
-import { RoadShape, buildRoad, DECK_T } from './road.js';
+import { RoadShape, buildRoad, DECK_H, DECK_T } from './road.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
 import { LIBRARY } from './library.js';
@@ -129,14 +129,23 @@ export class World {
     }
     return best;
   }
-  /** أخفض بطن بلاطة جسر فوق الارتفاع y عند (x,z)، أو Infinity */
+  /** أخفض بطن بلاطة جسر فوق الارتفاع y عند (x,z)، أو Infinity (الردم تحت DECK_H صلبٌ إلى الأرض: لا بطن له) */
   ceilY(x, z, y) {
     let best = Infinity;
     for (const r of this.map.roads) {
       const v = this.views.get(r._id); if (!v || !v.shape) continue;
-      const h = v.shape.heightAt(x, z); if (h !== null && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
+      const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
     }
     return best;
+  }
+  /** ارتفاع سطح الردم الذي تقع فيه النقطة (طريق مرتفع دون DECK_H، صلبٌ من سطحه إلى الأرض)، أو null */
+  fillAt(x, z, y) {
+    for (const r of this.map.roads) {
+      const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      const h = v.shape.heightAt(x, z), ry = h === null ? 0 : h - v.shape.lift;
+      if (h !== null && ry > 0.08 && ry < DECK_H && y < h) return h;
+    }
+    return null;
   }
   /** بلاطة الجسر التي يقع فيها الارتفاع y عند (x,z): { top, bot } أو null */
   slabAt(x, z, y) {

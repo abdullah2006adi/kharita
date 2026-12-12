@@ -324,6 +324,17 @@ function drive(dt) {
   let dh = S.h - S.camH; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); S.camH += dh * Math.min(1, dt * 3.2);
   _t.set(S.x - Math.sin(S.camH) * (8.2 + v * 0.08), S.y + 2.9 + v * 0.025, S.z - Math.cos(S.camH) * (8.2 + v * 0.08));
   cam.position.lerp(_t, 1 - Math.pow(0.0008, dt));
+  {                                                       // الكاميرا لا تدخل ردم الطريق (صلبٌ إلى الأرض): والسيارة فوقه تعلوه معها، وإلا تقترب من السيارة إلى ما قبل جداره
+    const W = ed.world, p = cam.position, h = W.fillAt(p.x, p.z, p.y - 0.3);
+    if (h !== null) {
+      if (P.S.y >= h - 0.6) p.y = Math.max(p.y, h + 0.7);
+      else {
+        const sx = P.S.x, sz = P.S.z, sy = P.S.y + 1.2, dx = p.x - sx, dz = p.z - sz, dy = p.y - sy, L = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(L / 0.25));
+        let k = 1; for (; k <= n; k++) { const f = k / n; if (W.fillAt(sx + dx * f, sz + dz * f, sy + dy * f - 0.3) !== null) break; }
+        const f = Math.max(0, (k - 1) / n - 0.3 / Math.max(L, 0.3)); p.set(sx + dx * f, sy + dy * f, sz + dz * f);
+      }
+    }
+  }
   {                                                       // السيارة تحت جسر: تبقى الكاميرا تحت بطنه معها (لا داخل البلاطة ولا فوق سطحه)
     const c = ed.world.ceilY(cam.position.x, cam.position.z, P.S.y + 1.2);
     if (cam.position.y > c - 0.3) cam.position.y = Math.max(c - 0.3, P.S.y + 0.8);
