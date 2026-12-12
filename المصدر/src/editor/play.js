@@ -11,6 +11,7 @@ const CAR = { grip: 6.8, hb: 0.9, fall: 0.09, turn: 7, yawMax: 2.4 };   // ال�
 const GR = 9.81;                                         // الجاذبية الأرضية الحقيقية (للسيارة)
 // السيارة بأرقام حقيقية نحو «كامارو»: الكتلة 1650 كغ، قدرة المحرّك 340 كيلوواط، تماسك الإطارات، مقاومة الهواء، أقصى سرعة 216 كم/س
 const CARP = { m: 1650, P: 340e3, top: 60, cda: 0.75, mu: 0.78, brake: 0.95, rev: 12, L: 2.7 };
+const CLR = [0.3, 0, 0.3, 0, 0.3];                      // ارتفاع أسفل الجسم فوق الأرض عند نقاط السيارة الخمس: المصدّ، العجلة، الوسط، العجلة، المصدّ
 /** تماسك السطح ومقاومة التدحرج عليه: [التماسك، معامل التدحرج] */
 function surf(key) {
   if (/^(road:asphalt|road:sidewalk|asphalt|concrete|white)/.test(key)) return [1, 0.013];
@@ -245,19 +246,22 @@ function drive(dt) {
   // وهيئة السيارة المرسومة جسمٌ صلب يستقرّ على أعلاها (عند أسفل منحدر حادّ يرتكز المصدّ فلا يدخل في الأرض)
   const D = [-2.2, -L2, 0, L2, 2.2], Gs = [];
   const se = S.ground ? S.slope : clamp(S.vy / Math.max(hs, 1), -4, 4);     // ميل الأرض المتوقَّع (في الطيران: اتجاه الحركة)
-  for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6, e + 1 + step)); }
+  for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6 + CLR[2], e + 1 + step + CLR[2])); }   // (والقاعدة قد تنزل عن قمّة حادّة بقدر خلوص البطن)
   // فوق هوّة عند حافة لا تُحسب العيّنة: ولا ما هبط فجأة تحت خطّ الميل الحالي (طرف منحدر القفز: العجلتان الأماميتان خرجتا منه
   // والخلفيتان تحملان السيارة حتى تغادره، لا «منحدر نازل» وهميّ إلى الأرض البعيدة تحته)
-  const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]) && g > gC + se * D[i] - (0.6 + 1.2 * Math.abs(D[i])));
+  const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]) && (!S.ground || g > gC + se * D[i] - (0.6 + 1.2 * Math.abs(D[i]))));   // (الحافّة تُعرف والسيارة على الأرض، لا في الهبوط)
   const okF = ok[3], okB = ok[1];
-  const gy = okF && okB ? Math.max(gC, (gF + gB) / 2) : gC;   // فوق القمّة الحادّة ترتكز السيارة عليها
+  const gy = okF && okB ? Math.max(gC - CLR[2], (gF + gB) / 2) : gC;   // العجلتان على الأرض، وفوق قمّة أعلى من خلوص البطن (30 سم) ترتكز عليها
   const sNow = clamp(okF && okB ? (gF - gB) / C.L : okF ? (gF - gC) / L2 : okB ? (gC - gB) / L2 : 0, -4, 4);
   const kap = okF && okB ? (gF - 2 * gC + gB) / (L2 * L2) : 0;   // انحناء الأرض تحت السيارة (سالب فوق القمّة)
-  let showY = gy, showS = sNow, best = Infinity;                // خطّ الارتكاز: يمرّ بنقطتين ولا تعلوه نقطة أخرى، وأدناها
+  // خطّ الارتكاز: يمرّ بنقطتين ولا تعلوه نقطة أخرى، وأدناها. العجلتان تلمسان الأرض، والمصدّان والبطن أعلى منها بـ 30 سم:
+  // فلا يرتكز جسم السيارة عليها إلا إذا ارتفعت الأرض تحتها أكثر من ذلك (في المنحنى المقعّر تبقى العجلتان على السطح)
+  const Gc = Gs.map((g, k) => g - CLR[k]);
+  let showY = gy, showS = sNow, best = Infinity;
   for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
     if (!ok[i] || !ok[j]) continue;
-    const sl = (Gs[j] - Gs[i]) / (D[j] - D[i]), y0 = Gs[i] - sl * D[i];
-    let fit = true; for (let k = 0; k < 5; k++) if (ok[k] && Gs[k] > y0 + sl * D[k] + 1e-3) { fit = false; break; }
+    const sl = (Gc[j] - Gc[i]) / (D[j] - D[i]), y0 = Gc[i] - sl * D[i];
+    let fit = true; for (let k = 0; k < 5; k++) if (ok[k] && Gc[k] > y0 + sl * D[k] + 1e-3) { fit = false; break; }
     if (fit && y0 < best) { best = y0; showY = Math.max(gy, y0); showS = clamp(sl, -4, 4); }
   }
   const free = S.y + S.vy * dt - 0.5 * GR * dt * dt;
@@ -286,7 +290,7 @@ function drive(dt) {
   S.pitch += (tp - S.pitch) * (S.land || S.ground ? 1 : Math.min(1, dt * (S.near ? 14 : 3))); S.land = false;   // على الأرض وعند الهبوط: مع ميلها فوراً
   // الهيئة المرسومة لا تدخل في الأرض أبداً: تُرفع حتى تكون النقاط الخمس كلها فوق ما تحتها
   const bs = -Math.tan(S.pitch); let dispY = S.ground || S.near ? Math.max(S.y, showY) : S.y;
-  for (let k = 0; k < 5; k++) if (ok[k]) dispY = Math.max(dispY, Gs[k] - D[k] * bs);
+  for (let k = 0; k < 5; k++) if (ok[k]) dispY = Math.max(dispY, Gs[k] - CLR[k] - D[k] * bs);
   // الميل الجانبي مع الأرض: فوق سفح التلّ تميل السيارة مع المنحدر
   const yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true);
   const tr = S.ground && Math.abs(yL - yR) > 0.06 && yL > S.y - 0.7 && yR > S.y - 0.7 ? clamp(Math.atan((yL - yR) / 1.84), -0.6, 0.6) : 0;

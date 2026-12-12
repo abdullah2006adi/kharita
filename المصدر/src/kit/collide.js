@@ -7,6 +7,18 @@ import { DECK_H, DECK_T, RAIL_H, RAIL_T } from './road.js';
 
 const RAIL_MIN = 1.0;
 
+/** يقصّ مضلّعاً (رؤوسه في P: x,y,z) بدالة خطّية f: يبقي ما كانت f فيه ≥ 0، في out، ويعيد عدد الرؤوس */
+function clipF(P, n, f, out) {
+  let m = 0, fa = f(P[0], P[1], P[2]);
+  for (let k = 0; k < n; k++) {
+    const u = (k + 1) % n, fb = f(P[u * 3], P[u * 3 + 1], P[u * 3 + 2]);
+    if (fa >= 0) { out[m * 3] = P[k * 3]; out[m * 3 + 1] = P[k * 3 + 1]; out[m * 3 + 2] = P[k * 3 + 2]; m++; }
+    if ((fa >= 0) !== (fb >= 0)) { const r = fa / (fa - fb); for (let d = 0; d < 3; d++) out[m * 3 + d] = P[k * 3 + d] + (P[u * 3 + d] - P[k * 3 + d]) * r; m++; }
+    fa = fb;
+  }
+  return m;
+}
+
 export class Physics {
   constructor(world) { this.world = world; this._stamp = 1; this.rebuild(); }
 
@@ -22,7 +34,7 @@ export class Physics {
       const rot = ob.rotation.y, s = Math.sin(rot), c = Math.cos(rot), sx = ob.scale.x, sy = ob.scale.y, sz = ob.scale.z, px = ob.position.x, py = ob.position.y, pz = ob.position.z;
       const it = { t: 'surf', cx: px, cz: pz, s, c, sx, sy, sz, py, H, y0: py + H.ymin * sy, y1: py + H.ymax * sy, top: 'surf', ref: o };
       let X0 = Infinity, Z0 = Infinity, X1 = -Infinity, Z1 = -Infinity;
-      for (const lx of [H.x0, H.x0 + (H.nx - 1) * H.cs]) for (const lz of [H.z0, H.z0 + (H.nz - 1) * H.cs]) {
+      for (const lx of [H.x0, H.x1]) for (const lz of [H.z0, H.z1]) {
         const LX = lx * sx, LZ = lz * sz, wx = px + LX * c + LZ * s, wz = pz - LX * s + LZ * c;
         X0 = Math.min(X0, wx); X1 = Math.max(X1, wx); Z0 = Math.min(Z0, wz); Z1 = Math.max(Z1, wz);
       }
@@ -63,52 +75,89 @@ export class Physics {
   }
 
   /** ارتفاع سطح المجسّم المستورد عند (x,z) في العالم، أو null خارجه (تداخل خطّي بين عقد الشبكة الموجودة) */
-  _surfTop(it, x, z) {
+  /** أعلى سطح من المجسّم عند (x,z) لا يتجاوز yMax (من مثلّثاته الحقيقية)، أو null. this._surfTri: المثلّث الذي وُجد */
+  _surfTop(it, x, z, yMax = Infinity) {
     const H = it.H, dx = x - it.cx, dz = z - it.cz, lx = (dx * it.c - dz * it.s) / it.sx, lz = (dx * it.s + dz * it.c) / it.sz;
-    const fx = (lx - H.x0) / H.cs, fz = (lz - H.z0) / H.cs;
-    if (fx < -0.5 || fz < -0.5 || fx > H.nx - 0.5 || fz > H.nz - 0.5) return null;
-    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j;
-    let sum = 0, ws = 0;
-    for (let q = 0; q < 4; q++) {
-      const a = i + (q & 1), b = j + (q >> 1), wt = ((q & 1) ? u : 1 - u) * ((q >> 1) ? w : 1 - w);
-      if (wt <= 0 || a < 0 || b < 0 || a >= H.nx || b >= H.nz) continue;
-      const t = H.top[b * H.nx + a]; if (Number.isNaN(t)) continue;
-      sum += t * wt; ws += wt;
+    this._surfTri = -1;
+    const i = Math.floor((lx - H.x0) / H.bs), j = Math.floor((lz - H.z0) / H.bs);
+    if (i < 0 || j < 0 || i >= H.bnx || j >= H.bnz) return null;
+    const k = j * H.bnx + i, F = H.F, L = H.list, yM = yMax === Infinity ? Infinity : (yMax - it.py) / it.sy + 1e-5;
+    let best = -Infinity, bt = -1;
+    for (let q = H.start[k], e = H.start[k + 1]; q < e; q++) {
+      const t = L[q], o = t * 9, A1 = F[o]; if (A1 !== A1) continue;          // مثلّث قائم: لا أرض فيه
+      const ex = lx - F[o + 4], ez = lz - F[o + 5], l1 = A1 * ex + F[o + 1] * ez, l2 = F[o + 2] * ex + F[o + 3] * ez, l3 = 1 - l1 - l2;
+      if (l1 < -1e-5 || l2 < -1e-5 || l3 < -1e-5) continue;
+      const y = l1 * F[o + 6] + l2 * F[o + 7] + l3 * F[o + 8];
+      if (y <= yM && y > best) { best = y; bt = t; }
     }
-    return ws < 0.25 ? null : it.py + (sum / ws) * it.sy;
+    this._surfTri = bt;
+    return bt < 0 ? null : it.py + best * it.sy;
   }
-  /** دفع الجسم a خارج ما يصدّه من المجسّم المستورد: فوق سطحه لا تصدّه إلا حافّة ترتفع أكثر مما يصعد،
-   *  وتحت جزءٍ مرتفع منه (يمرّ تحته) تصدّه أرجله وما ينزل إلى مستواه، وخارجه تصدّه حوافّه */
+  /** عمودي المثلّث t في العالم (بدوران المجسّم ومقياسه) */
+  _wn(it, t, out) {
+    const N = it.H.N, nx = N[t * 3] / it.sx, ny = N[t * 3 + 1] / it.sy, nz = N[t * 3 + 2] / it.sz;
+    const wx = nx * it.c + nz * it.s, wz = -nx * it.s + nz * it.c, l = Math.hypot(wx, ny, wz) || 1;
+    out[0] = wx / l; out[1] = ny / l; out[2] = wz / l; return out;
+  }
+  /**
+   * صدّ المجسّم: ما يرتفع من مثلّثاته داخل دائرة الجسم فوق «مستوى ما يقف عليه» بأكثر من درجته، ودون رأسه.
+   * مستوى ما يقف عليه: سطح المجسّم تحته ممدوداً بميله (أو الأرض المستوية إن لم يكن عليه)، فلا يصدّه ما هو مدفون تحت السطح
+   * (وجوه داخلية)، ولا المنحنى الذي يشتدّ بالتدريج (يصعده)، ويصدّه الجدار والعمود والحافّة المرتفعة
+   */
   _surfPush(it, a) {
-    const H = it.H, dx = a.x - it.cx, dz = a.z - it.cz, lx = (dx * it.c - dz * it.s) / it.sx, lz = (dx * it.s + dz * it.c) / it.sz;
-    const rl = a.r / Math.min(it.sx, it.sz);
-    const i0 = Math.max(0, Math.ceil((lx - rl - H.x0) / H.cs)), i1 = Math.min(H.nx - 1, Math.floor((lx + rl - H.x0) / H.cs));
-    const j0 = Math.max(0, Math.ceil((lz - rl - H.z0) / H.cs)), j1 = Math.min(H.nz - 1, Math.floor((lz + rl - H.z0) / H.cs));
+    const H = it.H, sx = it.sx, sy = it.sy, sz = it.sz, c = it.c, s = it.s, py = it.py, V = H.V, Y = H.Y, w = this._w3 || (this._w3 = [0, 0, 0]);
+    const fl = this._surfTop(it, a.x, a.z, a.y + a.step + 0.1), ft = this._surfTri;
+    const base = fl != null ? Math.max(a.y, fl) : a.y;
+    let gx = 0, gz = 0;                                                   // ميل ما يقف عليه: y = base + gx·Δx + gz·Δz
+    if (fl != null && ft >= 0) {
+      this._wn(it, ft, w); const f = w[1] < 0 ? -1 : 1, ny = w[1] * f;
+      if (ny > 0.05) { gx = clamp(-w[0] * f / ny, -4, 4); gz = clamp(-w[2] * f / ny, -4, 4); }
+    }
+    const G = Math.hypot(gx, gz) * a.r, lo = base - G + a.step, hi = base + G + a.h;
+    const dx = a.x - it.cx, dz = a.z - it.cz, lx = (dx * c - dz * s) / sx, lz = (dx * s + dz * c) / sz, rl = a.r / Math.min(sx, sz);
+    const i0 = Math.max(0, Math.floor((lx - rl - H.x0) / H.bs)), i1 = Math.min(H.bnx - 1, Math.floor((lx + rl - H.x0) / H.bs));
+    const j0 = Math.max(0, Math.floor((lz - rl - H.z0) / H.bs)), j1 = Math.min(H.bnz - 1, Math.floor((lz + rl - H.z0) / H.bs));
     if (i0 > i1 || j0 > j1) return null;
-    const ct = this._surfTop(it, a.x, a.z), under = ct != null && ct > a.y + a.h;
-    const base = ct != null && !under ? Math.max(a.y, ct) : a.y, yS = base + a.step, yH = base + a.h;   // فوق سطحه: يُقاس من السطح تحته فعلاً (منحنى المنحدر يسبق تقدير ارتفاع السيارة)
+    if (++H.stamp > 4e9) { H.stamp = 1; H.mark.fill(0); }
+    const st = H.stamp, P = this._cp || (this._cp = new Float64Array(30)), Q = this._cq || (this._cq = new Float64Array(30));
+    const fUp = (X, Yv, Z) => Yv - (base + gx * (X - a.x) + gz * (Z - a.z)) - a.step;     // ارتفاعها فوق المستوى بعد الدرجة
+    const fHd = (X, Yv, Z) => base + gx * (X - a.x) + gz * (Z - a.z) + a.h - Yv;          // ودون الرأس
     let best = null;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const k = j * H.nx + i, t = H.top[k]; if (Number.isNaN(t)) continue;
-      const top = it.py + t * it.sy, bot = it.py + H.bot[k] * it.sy;
-      if (top <= yS || bot >= yH) continue;
-      if (!under) {                                            // الحافّة المواجهة للجسم وحدها تصدّ: الفرق بين العقدة وجارتها من جهته
-        const vx = lx - (H.x0 + i * H.cs), vz = lz - (H.z0 + j * H.cs), m = Math.max(Math.abs(vx), Math.abs(vz)) || 1;
-        const a2 = i + Math.round(vx / m), b2 = j + Math.round(vz / m), q = a2 >= 0 && b2 >= 0 && a2 < H.nx && b2 < H.nz ? H.top[b2 * H.nx + a2] : NaN;
-        if ((Number.isNaN(q) ? top - base : (t - q) * it.sy) < 0.3) continue;   // منحدر متّصل يُصعد (والحافّة البعيدة لا تصدّ من يأتيها من فوق السطح)
-      }
-      const LX = (H.x0 + i * H.cs) * it.sx, LZ = (H.z0 + j * H.cs) * it.sz, wx = it.cx + LX * it.c + LZ * it.s, wz = it.cz - LX * it.s + LZ * it.c;
-      const ex = a.x - wx, ez = a.z - wz, d = Math.hypot(ex, ez); if (d >= a.r) continue;
-      const pen = a.r - d;
-      if (!best || pen > best.push) {
-        let nx, nz;
-        if (d > 1e-4) { nx = ex / d; nz = ez / d; } else { const q = Math.hypot(dx, dz) || 1; nx = dx / q; nz = dz / q; }
-        best = { nx, nz, push: pen };
+      const k = j * H.bnx + i;
+      for (let q = H.start[k], e = H.start[k + 1]; q < e; q++) {
+        const t = H.list[q]; if (H.mark[t] === st) continue; H.mark[t] = st;
+        if (py + Y[t * 2 + 1] * sy <= lo || py + Y[t * 2] * sy >= hi) continue;          // كلّه تحت الدرجة أو فوق الرأس
+        this._wn(it, t, w); if (Math.abs(w[1]) > 0.5) continue;                          // الصادّ وجهٌ قائم (60° فأكثر): جدار، عمود، حافّة. والمائل أرضٌ تُصعد
+        let up = false, dn = false;
+        for (let v = 0; v < 3; v++) {
+          const o = t * 9 + v * 3, X = V[o] * sx, Z = V[o + 2] * sz, wx = it.cx + X * c + Z * s, wy = py + V[o + 1] * sy, wz = it.cz - X * s + Z * c;
+          P[v * 3] = wx; P[v * 3 + 1] = wy; P[v * 3 + 2] = wz;
+          if (fUp(wx, wy, wz) > 0) up = true; if (fHd(wx, wy, wz) > 0) dn = true;
+        }
+        if (!up || !dn) continue;
+        let m = clipF(P, 3, fUp, Q); if (m < 1) continue;
+        m = clipF(Q, m, fHd, P); if (m < 1) continue;
+        // أقرب نقطة من الجزء البارز (مسقطاً على الأرض) إلى مركز الدائرة
+        let bd = Infinity, qx = 0, qz = 0, inside = m >= 3, sg = 0, area = 0;
+        for (let v = 0; v < m; v++) {
+          const ax = P[v * 3], az = P[v * 3 + 2], u = (v + 1) % m, bx = P[u * 3], bz = P[u * 3 + 2], ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez;
+          const tt = L2 > 1e-12 ? clamp(((a.x - ax) * ex + (a.z - az) * ez) / L2, 0, 1) : 0, cx2 = ax + ex * tt, cz2 = az + ez * tt, d2 = (a.x - cx2) ** 2 + (a.z - cz2) ** 2;
+          if (d2 < bd) { bd = d2; qx = cx2; qz = cz2; }
+          area += ax * bz - bx * az;
+          const cr = ex * (a.z - az) - ez * (a.x - ax); if (Math.abs(cr) > 1e-9) { if (sg === 0) sg = Math.sign(cr); else if (Math.sign(cr) !== sg) inside = false; }
+        }
+        if (sg === 0 || Math.abs(area) < 1e-6) inside = false;                          // مسقط بلا مساحة (جدار قائم تماماً): المسافة إليه وحدها
+        const d = Math.sqrt(bd); if (!inside && d >= a.r) continue;
+        let nx, nz, pen;
+        if (inside) { pen = Math.min(a.r + d, a.r + 0.6); if (d > 1e-6) { nx = (qx - a.x) / d; nz = (qz - a.z) / d; } else { const h = Math.hypot(w[0], w[2]) || 1; nx = w[0] / h; nz = w[2] / h; } }
+        else { pen = a.r - d; if (d > 1e-6) { nx = (a.x - qx) / d; nz = (a.z - qz) / d; } else { const h = Math.hypot(w[0], w[2]) || 1; nx = w[0] / h; nz = w[2] / h; } }
+        if (!best || pen > best.push) best = { nx, nz, push: pen };
+        if (this.dbg) this.dbg.push({ t, pen: +pen.toFixed(3), base: +base.toFixed(2), g: [+gx.toFixed(2), +gz.toFixed(2)], at: [+a.x.toFixed(2), +a.z.toFixed(2), +a.y.toFixed(2)] });
       }
     }
     return best;
   }
-
   _top(it, x, z) {
     if (it.t === 'surf') { const t = this._surfTop(it, x, z); return t == null ? -Infinity : t; }
     if (it.top !== 'wedge') return it.y1;
@@ -129,7 +178,7 @@ export class Physics {
     const cell = this.grid.at(x, z);
     if (cell) for (let i = 0; i < cell.length; i++) {
       const it = cell[i]; if (it.gone || it.border || it.under || (car && it.push)) continue;   // أعمدة الجسر وعوارضها تحت سطحه: ليست أرضاً يُوقف عليها
-      if (it.t === 'surf') { const t = this._surfTop(it, x, z); if (t != null && t <= yMax && t > best) best = t; continue; }
+      if (it.t === 'surf') { const t = this._surfTop(it, x, z, yMax); if (t != null && t > best) best = t; continue; }
       if (!this._inside(it, x, z)) continue;
       const top = this._top(it, x, z); if (top <= yMax && top > best) best = top;
     }
