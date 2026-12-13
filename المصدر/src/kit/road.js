@@ -8,6 +8,11 @@ import { WATER_DEPTH, waterBank } from './terrain.js';
 
 const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
 export const DECK_H = 3.2;    // من هذا الارتفاع يصير الطريق جسراً على أعمدة
+// عند التقاء الطرق المرصوفة: حافةٌ يقابلها طريقٌ مرصوف على GAP_SHARP م أو أقل حادّةٌ (لا يذوب أسفلتها في الرمل فيظهر الرمل غيمةً وسط التقاطع)،
+// والفجوة التي لا تزيد على GAP_FILL م تُسدّ بأسفلتٍ رسماً وفيزياءً (كانت شريط رمل ضيّقاً ترتجّ عليه السيارة ويطير منه الغبار)
+export const GAP_FILL = 4, GAP_SHARP = 8, GAP_OVER = 0.8, EXT_MAX = GAP_FILL + GAP_OVER;   // (GAP_OVER: يتجاوز الامتداد حافةَ الطريق المقابل فيسدّ تعرّجاتها الصغيرة)
+/** هل سطح الطريق مرصوف (أسفلت/خرسانة/أبيض)، لا ترابي ولا رملي ولا ماء؟ */
+export function pavedRoad(r) { const k = r.ground || ''; return k ? /^(asphalt|concrete|white)/.test(k) : r.type !== 'dirt'; }
 export const DECK_T = 0.7;    // سماكة بلاطة الجسر
 export const RAIL_H = 0.8;    // ارتفاع الحاجز الجانبي
 export const RAIL_T = 0.3;
@@ -118,10 +123,12 @@ export class RoadShape {
     }
     // شبكة استعلام
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-    const g = this.grid = new Grid(12), hw = this.hw;
+    // (بهامش امتداد الحافة الذي يسدّ الفجوة الضيّقة بين طريقين مرصوفين: extL/extR، يحدّدهما buildRoad)
+    const g = this.grid = new Grid(12), hw = this.hw, hwX = hw + EXT_MAX;
+    this.extL = this.extR = null; this.extMax = 0;
     for (let i = 0; i < this.segs; i++) {
       const j = (i + 1) % N;
-      const ax = Math.min(x[i], x[j]) - hw, bx = Math.max(x[i], x[j]) + hw, az = Math.min(z[i], z[j]) - hw, bz = Math.max(z[i], z[j]) + hw;
+      const ax = Math.min(x[i], x[j]) - hwX, bx = Math.max(x[i], x[j]) + hwX, az = Math.min(z[i], z[j]) - hwX, bz = Math.max(z[i], z[j]) + hwX;
       g.insert(i, ax, az, bx, bz);
       x0 = Math.min(x0, ax); z0 = Math.min(z0, az); x1 = Math.max(x1, bx); z1 = Math.max(z1, bz);
     }
@@ -159,7 +166,7 @@ export class RoadShape {
     // كما في السطح المرئي: مقاطع عرضية مستوية عند كل عيّنة على امتداد العمودي عليها، والسطح بين مقطعين متجاورين يمزج ارتفاعيهما.
     // نجد موضع النقطة بين المقطعين (t) من حلّ: النقطة = المحور(t) + d × العمودي(t). (الإسقاط العمودي على القطعة كان يترك عند المنعطف
     // فجوات من الخارج تصير درجات مسطّحة، وتداخلاً من الداخل يصير قفزات، على الجسر الصاعد المنعطف، فترتجّ السيارة عليها)
-    const { x, z, y, nx, nz, N, closed, segs, hw } = this, lim = hw + 1e-3, hw2 = hw * hw;
+    const { x, z, y, nx, nz, N, closed, segs, hw } = this, lim = hw + 1e-3, hw2 = hw * hw, eL = this.extL, eR = this.extR, hx = hw + this.extMax, hx2 = hx * hx;
     let best = null, cov = false, old = null, inn = false, joint = null, jd = Infinity;
     for (let q = 0; q < cell.length; q++) {
       const i = cell[q], j = (i + 1) % N;
@@ -169,10 +176,12 @@ export class RoadShape {
       if (!closed && ((i === 0 && tp < -0.01) || (i === segs - 1 && tp > 1.01))) continue;
       const inside = tp >= -1e-3 && tp <= 1 + 1e-3; tp = clamp(tp, 0, 1);
       const cx = x[i] + ex * tp, cz = z[i] + ez * tp, d2 = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
-      if (d2 > hw2 + 1e-3) continue;
+      if (d2 > hx2 + 1e-3) continue;
       // احتياط (الإسقاط العمودي القديم): لداخل المنعطف الحادّ جداً من الطريق العريض، حيث تتقاطع المقاطع العرضية
-      const yo = y[i] + (y[j] - y[i]) * tp + this.lift;
-      if (inside) { inn = true; if (yo <= yMax && (old === null || yo > old)) old = yo; } else if (d2 < jd) { jd = d2; joint = yo; }
+      if (d2 <= hw2 + 1e-3) {
+        const yo = y[i] + (y[j] - y[i]) * tp + this.lift;
+        if (inside) { inn = true; if (yo <= yMax && (old === null || yo > old)) old = yo; } else if (d2 < jd) { jd = d2; joint = yo; }
+      }
       const fx = nx[j] - nx[i], fz = nz[j] - nz[i];
       const c0 = qx * nz[i] - qz * nx[i], c1 = qx * fz - qz * fx - (ex * nz[i] - ez * nx[i]), c2 = fx * ez - fz * ex;
       let t1, t2;
@@ -185,7 +194,7 @@ export class RoadShape {
         const t = r ? t2 : t1; if (r && t2 === t1) break;
         if (!(t >= -1e-3 && t <= 1 + 1e-3)) continue;
         const ax = nx[i] + fx * t, az = nz[i] + fz * t, d = ((qx - ex * t) * ax + (qz - ez * t) * az) / (ax * ax + az * az || 1e-9);
-        if (Math.abs(d) > lim) continue;
+        if (Math.abs(d) > (eL ? hw + 1e-3 + (d >= 0 ? eL[i] + (eL[j] - eL[i]) * clamp(t, 0, 1) : eR[i] + (eR[j] - eR[i]) * clamp(t, 0, 1)) : lim)) continue;
         cov = true;
         const yy = y[i] + (y[j] - y[i]) * Math.min(1, Math.max(0, t)) + this.lift;
         if (yy <= yMax && (best === null || yy > best)) best = yy;
@@ -193,7 +202,11 @@ export class RoadShape {
     }
     // الاحتياط لما لا يغطّيه مقطع عرضي فقط: إن غطّته المقاطع وكان سطحها كله فوق yMax (تحت الجسر) فلا سطح تحته هنا —
     // لا يُستعار ارتفاع طرف قطعة مجاورة (حتى نصف العرض بعيداً) كان يصنع تحت الجسر أرضاً وهمية تصعد عليها السيارة والكاميرا إلى سطحه
-    return cov ? best : inn ? old : joint !== null && joint <= yMax ? joint : null;
+    // ولا احتياط وراء نهايتي الطريق المفتوح (خطّ المقطع العرضي عند النهاية، كما تُرسم): كان «أقرب طرف قطعة» يمدّ الطريق بعد نهايته نصف دائرة
+    // بنصف عرضه — فتمشي السيارة في الهواء أمتاراً بعد نهاية الطريق المرتفع، ويُحسب الرمل وراء نهاية الطريق أسفلتاً
+    if (cov) return best;
+    if (!closed) { const e = N - 1; if ((px - x[e]) * -nz[e] + (pz - z[e]) * nx[e] > 0.02 || (px - x[0]) * -nz[0] + (pz - z[0]) * nx[0] < -0.02) return null; }
+    return inn ? old : joint !== null && joint <= yMax ? joint : null;
   }
 
   /** نقطة على المحور عند المسافة s */
@@ -246,7 +259,7 @@ export function buildRoad(shape, ctx = {}) {
   const other = ctx.onOtherRoad || (() => false);
   const G = shape.road.ground && GROUNDS[shape.road.ground], tile = G ? G.tile : T.tile;   // خامة مساحة على الطريق
   const gkey = shape.road.ground || '', wet = gkey === 'water';
-  const paved = G ? /^(asphalt|concrete|white)/.test(gkey) : shape.road.type !== 'dirt';
+  const paved = pavedRoad(shape.road);
   // الأطراف التلقائية للطريق المرصوف: تذوب ناعمةً حيث يلاقي رملاً أو تراباً (كأن الرمل زحف على حافته)، وتبقى حادّة حيث سواه
   const rows = closed ? N + 1 : N, sideL = new Uint8Array(N), sideR = new Uint8Array(N);
   let anyLoose = false;
@@ -255,16 +268,56 @@ export function buildRoad(shape, ctx = {}) {
     for (let i = 0; i < N; i++) {
       if (y[i] >= 0.08) continue;
       sideL[i] = lo(ctx.groundAt(x[i] + nx[i] * d, z[i] + nz[i] * d)) ? 1 : 0; sideR[i] = lo(ctx.groundAt(x[i] - nx[i] * d, z[i] - nz[i] * d)) ? 1 : 0;
-      if (sideL[i] || sideR[i]) anyLoose = true;
     }
   }
+  // الطريق المرصوف المجاور (غيره، أو جزء بعيد منه كساقَي المنعطف الراجع): يُقاس البعد إليه من الحافة على العمودي — دقيقاً حتى GAP_FILL
+  // (بخطوة ربع متر بعد مسحٍ بخطوة متر) — فما قابله على GAP_SHARP أو أقل حادّ، وما لا تزيد فجوته على GAP_FILL يمتدّ حتى يلاقيه
+  const extL = new Float32Array(N), extR = new Float32Array(N); let extMax = 0;
+  shape.extL = shape.extR = null; shape.extMax = 0;                // (يُقاس من سطحه الأصلي)
+  if (paved && !wet && T.lift <= 0.1 && ctx.pavedAt) {
+    // من الطريق نفسه لا يُعدّ إلا جزءٌ بعيد عنه على طوله (ساقُ المنعطف الراجع الأخرى)، لا جارا المنعطف (احتياطُ ارتفاعه يغطّي ما وراء
+    // حافته الخارجية قليلاً فكان يحسبها طريقاً ملاصقاً)
+    const far = 2 * hw + GAP_SHARP + 2, tot = shape.total;
+    const self = (px, pz, i) => {
+      const cell = shape.grid.at(px, pz); if (!cell) return false;
+      for (let q = 0; q < cell.length; q++) {
+        const k = cell[q], j = (k + 1) % N; let ds = Math.abs(s[k] - s[i]); if (closed) ds = Math.min(ds, tot - ds); if (ds < far) continue;
+        const ex = x[j] - x[k], ez = z[j] - z[k], L2 = ex * ex + ez * ez || 1e-9, t = clamp(((px - x[k]) * ex + (pz - z[k]) * ez) / L2, 0, 1);
+        const dx = px - x[k] - ex * t, dz = pz - z[k] - ez * t;
+        if (dx * dx + dz * dz <= hw * hw && Math.abs(y[k] + (y[j] - y[k]) * t - y[i]) < 0.35) return true;
+      }
+      return false;
+    };
+    const hit = (i, sg, dd) => { const px = x[i] + nx[i] * sg * (hw + dd), pz = z[i] + nz[i] * sg * (hw + dd); return self(px, pz, i) || ctx.pavedAt(px, pz, y[i], shape); };
+    for (let i = 0; i < N; i++) {
+      if (y[i] >= 0.08) continue;
+      for (let sg = 1; sg >= -1; sg -= 2) {
+        let g = -1;
+        for (let dd = 0.15; dd <= GAP_SHARP + 1e-6; dd += 1) if (hit(i, sg, dd)) { g = dd; break; }
+        if (g < 0) continue;
+        for (let dd = Math.max(0.15, g - 0.75); dd < g; dd += 0.25) if (hit(i, sg, dd)) { g = dd; break; }
+        const e = g <= GAP_FILL ? g + GAP_OVER : 0;
+        if (sg > 0) { sideL[i] = 0; extL[i] = e; } else { sideR[i] = 0; extR[i] = e; }
+        if (e > extMax) extMax = e;
+      }
+    }
+    // امتدادٌ لا يشاركه فيه جاراه سهمٌ عند الزاوية (شعاعه وحده لاقى الطريق الآخر): يُلغى، فيبقى ما يسدّ فجوة حقيقية على امتدادها
+    extMax = 0;
+    for (const A of [extL, extR]) {
+      const B = A.slice();
+      for (let i = 0; i < N; i++) { const a = closed ? (i - 1 + N) % N : i - 1, b = closed ? (i + 1) % N : i + 1; A[i] = Math.min(B[i], a >= 0 ? B[a] : B[i], b < N ? B[b] : B[i]); if (A[i] > extMax) extMax = A[i]; }
+    }
+    if (extMax > 0) { shape.extL = extL; shape.extR = extR; shape.extMax = extMax; }
+  }
+  shape.sideL = sideL; shape.sideR = sideR;                          // (للفحوص: الجهة الناعمة لكل نقطة)
+  for (let i = 0; i < N; i++) if (sideL[i] || sideR[i]) { anyLoose = true; break; }
   const allSoft = em === 'soft' || (!em && (wet || !paved)), soft = allSoft || anyLoose;
   const yo = (T.lift > 0.1 && !soft ? T.lift : 0) + layerY(rank);    // الارتفاع الظاهر بحسب رتبة الطبقة (الرصيف يبقى مرتفعاً بحافته)
 
   // ----- السطح -----
   // الأطراف الناعمة: أعمدة إضافية خارج الحافة يذوب فيها السطح في الأرض (انظر softLook)
   const Fe = Math.min(4.5, Math.max(1.2, hw * 0.6)), inn = Math.max(0, hw - Fe), out = hw + Fe * 1.3;
-  const base = soft ? [out, hw, inn, 0, -inn, -hw, -out] : [hw, -hw];
+  const oX = Math.max(out, hw + extMax), base = soft ? [oX, hw, inn, 0, -inn, -hw, -oX] : extMax > 0 ? [hw + extMax, hw, -hw, -(hw + extMax)] : [hw, -hw];
   // على الطريق الصاعد العريض: أعمدة إضافية كل 3 م تقريباً عبر عرضه، فلا يصنع قطر المثلث الطويل طيّة في السطح المنعطف المائل
   // (ويطابق السطحُ المرئيُّ ارتفاعَ الطريق في الفيزياء والخطوطَ المرسومة عليه). العمود الإضافي يأخذ «جهته» ممزوجةً من جاريه
   let yLo = Infinity, yHi = -Infinity; for (let i = 0; i < N; i++) { if (y[i] < yLo) yLo = y[i]; if (y[i] > yHi) yHi = y[i]; }
@@ -279,7 +332,9 @@ export function buildRoad(shape, ctx = {}) {
   const aE = soft ? new Float32Array(rows * nc * 4) : null, aS = soft ? new Float32Array(rows * nc) : null, aPw = new Float32Array(rows * nc * 3);
   // وزن إحداثيات العالم للخامة: 1 على المستوي (ومنه داخل المنعطف الحادّ حيث لا يصلح إحداثي الطريق)، و0 على المنحدر الحادّ
   const flatW = (i) => { const a = closed ? (i - 1 + N) % N : Math.max(0, i - 1), b = closed ? (i + 1) % N : Math.min(N - 1, i + 1), ds = Math.hypot(x[b] - x[a], z[b] - z[a]); const t = Math.min(1, Math.max(0, ((ds > 1e-6 ? Math.abs(y[b] - y[a]) / ds : 0) - 0.15) / 0.2)); return 1 - t * t * (3 - 2 * t); };
-  const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && (y[i] >= 0.08 || !side) ? Math.max(-hw, Math.min(hw, o)) : o; };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
+  // الجهة الحادّة تُقصّ عند نصف العرض وامتداده (فلا يُلتقط الطريق بالنقر خارج حافته)، والناعمة تبقى بعرضها يذيبها الظلّ في الرمل.
+  // وبينهما يقصّ الظلُّ (softLook) الحادّةَ عند حافتها أيضاً، فينتقل مزجاً لا مثلثاتٍ ناتئة في الرمل
+  const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && y[i] < 0.08 && side ? o : Math.max(-(hw + extR[i]), Math.min(hw + extL[i], o)); };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
   const colP = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offsetCurve(shape, offs); });
   for (let r = 0; r < rows; r++) {
     const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
@@ -289,7 +344,7 @@ export function buildRoad(shape, ctx = {}) {
       const oo = offOf(i, o);
       pos.set([colP[c][2 * i], yy, colP[c][2 * i + 1]], k * 3);
       uv.set([(hw - oo) / tile, v], k * 2); aPw.set([colP[c][2 * i] / tile, colP[c][2 * i + 1] / tile, fw], k * 3);
-      if (soft) { aE.set([oo, hw, sv, endD], k * 4); aS[k] = ground * side; }
+      if (soft) { aE.set([oo, hw + (o > 0 ? extL[i] : o < 0 ? extR[i] : 0), sv, endD], k * 4); aS[k] = ground * side; }
     }
     if (r < rows - 1) for (let c = 0; c < nc - 1; c++) { const a = r * nc + c, b = a + nc; idx.push(a, a + 1, b, a + 1, b + 1, b); }
   }
@@ -319,8 +374,9 @@ export function buildRoad(shape, ctx = {}) {
     const dash = (i) => ((s[i] + 0.8) % 9) < 3.4;
     for (let i = 0; i < segs; i++) {
       const j = (i + 1) % N;
-      if (!allSoft && !sideL[i] && !sideL[j]) strip(i, j, hw - 0.62, hw - 0.44);              // خطّا الحافتين (لا خطّ حيث تذوب الحافة في الرمل)
-      if (!allSoft && !sideR[i] && !sideR[j]) strip(i, j, -(hw - 0.44), -(hw - 0.62));
+      // خطّا الحافتين: لا خطّ حيث تذوب الحافة في الرمل، ولا حيث يلاصق الطريقَ طريقٌ مرصوف (امتدادٌ يسدّ الفجوة: ليست حافةً بل وصلة)
+      if (!allSoft && !sideL[i] && !sideL[j] && !extL[i] && !extL[j]) strip(i, j, hw - 0.62, hw - 0.44);
+      if (!allSoft && !sideR[i] && !sideR[j] && !extR[i] && !extR[j]) strip(i, j, -(hw - 0.44), -(hw - 0.62));
       if (center === 'dash') { if (width >= 7 && dash(i)) strip(i, j, -0.1, 0.1); }
       else if (dbl) { strip(i, j, 0.12, 0.27, cb); strip(i, j, -0.27, -0.12, cb); }  // الخط المزدوج
       if (lanes > 1 && dash(i)) for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(i, j, o - 0.08, o + 0.08); strip(i, j, -o - 0.08, -o + 0.08); }  // فواصل المسارات

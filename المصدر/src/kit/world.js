@@ -2,7 +2,7 @@
 // يستعمله المحرّر واللعبتان معاً، فما تراه في المحرّر هو ما يظهر في اللعبة.
 import * as THREE from 'three';
 import { KINDS, GROUNDS } from './format.js';
-import { RoadShape, buildRoad, DECK_H, DECK_T } from './road.js';
+import { RoadShape, buildRoad, DECK_H, DECK_T, pavedRoad } from './road.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
 import { LIBRARY } from './library.js';
@@ -29,6 +29,14 @@ export class World {
       for (const r of this.map.roads) {
         const v = this.views.get(r._id); if (!v || v.shape === self) continue;
         const h = v.shape.heightAt(x, z, y + 1.2); if (h !== null && h > y - 1.0) return true;
+      }
+      return false;
+    };
+    // طريق مرصوف آخر يغطّي النقطة على ارتفاع الطريق نفسه تقريباً (لحافة الطريق عند التقاء الطرق: حادّة، وتسدّ الفجوة الضيّقة)
+    this._paved = (x, z, y, self) => {
+      for (const r of this.map.roads) {
+        const v = this.views.get(r._id); if (!v || !v.shape || v.shape === self || !pavedRoad(r)) continue;
+        const h = v.shape.heightAt(x, z, y + v.shape.lift + 0.35); if (h !== null && h > y + v.shape.lift - 0.35) return true;
       }
       return false;
     };
@@ -207,7 +215,7 @@ export class World {
     let o = null;
     if (kind === 'roads') {
       if (!v.shape) v.shape = new RoadShape(e);
-      v.layer = this.rankOf(e); o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), rank: v.layer, onOtherRoad: this._other, groundAt: this._groundAt });
+      v.layer = this.rankOf(e); o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), rank: v.layer, onOtherRoad: this._other, groundAt: this._groundAt, pavedAt: this._paved });
     } else if (kind === 'buildings') {
       o = buildBuilding(e);
       o.position.set(e.pos[0], e.pos.length === 3 ? e.pos[1] : this.footY('buildings', e), e.pos[e.pos.length - 1]); o.rotation.y = (e.rot || 0) * DEG;

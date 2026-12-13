@@ -177,7 +177,9 @@ float sN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   }
   rr = mix(1.0, rr, 1.0 - smoothstep(0.15, 0.6, px));
   diffuseColor.rgb *= mix(1.0, rr, vSoft);` : ''}
-  diffuseColor.a *= mix(1.0, a, vSoft);
+  // الجهة الحادّة (vSoft = 0): قصٌّ مستقيم عند نصف العرض وامتداده (vE.y)، بحافة بعرض بكسل — والانتقال بينها وبين الناعمة مزجٌ
+  float cw = max(fwidth(lat), 1e-3), cut = 1.0 - smoothstep(hw - cw, hw + cw, abs(lat));
+  diffuseColor.a *= mix(cut, a, vSoft);
 }`);
   };
 }
