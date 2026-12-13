@@ -49,6 +49,29 @@ function pchip(S, H, closed) {
  * خطّ موازٍ لمحور الطريق على بُعد offs[i] من كل عينة، بلا انطواء: في المنعطف الحادّ من الطريق العريض يرتدّ الخطّ الداخلي على نفسه
  * فيصنع أنشوطة صغيرة؛ نقصّها من نقطة تقاطعها فيبقى الحدّ الحقيقي للسطح (يغطّي داخل المنعطف كله) ولا تتداخل خطوطه. يعيد [x0,z0,x1,z1,...]
  */
+/** صفوف المنعطف الأضيق من البعد o (تتقاطع فيه المقاطع العرضية فينطوي الحرف على نفسه): [[أول صف، آخر صف]...] — بالبحث نفسه في offsetCurve */
+export function tightRanges(shape, o) {
+  const { x, z, nx, nz, N, closed } = shape, P = new Float64Array(N * 2), segs = closed ? N : N - 1, out = [];
+  for (let i = 0; i < N; i++) { P[2 * i] = x[i] + nx[i] * o; P[2 * i + 1] = z[i] + nz[i] * o; }
+  const W = (i) => ((i % N) + N) % N, fwd = (i) => { const a = W(i), b = W(i + 1); return (P[2 * b] - P[2 * a]) * -nz[a] + (P[2 * b + 1] - P[2 * a + 1]) * nx[a]; };
+  const hit = (a, b) => {
+    const a0 = W(a), a1 = W(a + 1), b0 = W(b), b1 = W(b + 1);
+    const px = P[2 * a0], pz = P[2 * a0 + 1], rx = P[2 * a1] - px, rz = P[2 * a1 + 1] - pz, qx = P[2 * b0], qz = P[2 * b0 + 1], sx = P[2 * b1] - qx, sz = P[2 * b1 + 1] - qz;
+    const den = rx * sz - rz * sx; if (Math.abs(den) < 1e-9) return false;
+    const t = ((qx - px) * sz - (qz - pz) * sx) / den, u = ((qx - px) * rz - (qz - pz) * rx) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  };
+  const M = 48;
+  for (let i = 0; i < segs; i++) {
+    if (fwd(i) >= 0) continue;
+    let e = i; while (e + 1 < segs + (closed ? N : 0) && e - i < M && fwd(e + 1) < 0) e++;
+    let best = null;
+    for (let a = i - 1; a >= i - M && (closed || a >= 0) && !best; a--) for (let b = e + 1; b <= e + M && (closed || b < segs); b++) if (hit(a, b)) { best = [a, b]; break; }
+    if (best) { out.push([best[0] + 1, best[1]]); i = Math.max(i, best[1]); } else { out.push([i, e + 1]); i = e; }
+  }
+  return out;
+}
+
 export function offsetCurve(shape, offs) {
   const { x, z, y, nx, nz, N, closed } = shape, P = new Float64Array(N * 2), segs = closed ? N : N - 1;
   for (let i = 0; i < N; i++) { const o = typeof offs === 'number' ? offs : offs[i]; P[2 * i] = x[i] + nx[i] * o; P[2 * i + 1] = z[i] + nz[i] * o; }
@@ -123,6 +146,54 @@ export class RoadShape {
       const a = this.closed ? (i - 1 + N) % N : Math.max(0, i - 1), b = this.closed ? (i + 1) % N : Math.min(N - 1, i + 1);
       let tx = x[b] - x[a], tz = z[b] - z[a]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
       nx[i] = tz; nz[i] = -tx;
+    }
+    // المنعطف الأضيق من نصف عرض الطريق تتقاطع فيه مقاطعه العرضية المتجاورة، فإن اختلفت ارتفاعاتها لزم السطحَ بينها أن يقوم قائماً
+    // (ستارة إن جُمع حرفه الداخلي، والتفافاً كالشريط إن لم يُجمع) — ولا يُبنى طريقٌ حقيقي هكذا. فيُسوّى ارتفاعه في المنعطف (كمنعطفات الجبال الراجعة)
+    // على ارتفاع نقطة المستخدم التي فيه (كقدم القوس على الأرض) أو ارتفاع وسطه، ويُنقل ما كان فيه من نزول أو صعود إلى ما قبله وما بعده:
+    // يُضغط منحنى الارتفاع نفسه أفقياً بين النقطة السابقة وبداية المنعطف (وبين نهايته والنقطة التالية)، فيبقى شكله الذي رسمه المستخدم
+    // ويبلغ المنعطفَ مستوياً بانحناءٍ رأسي ناعم كما تُبنى الطرق، لا بزاويةٍ حادّة يرتطم بها السائق
+    if (!this.closed) {
+      const hw = this.hw;
+      const R = [...tightRanges(this, hw), ...tightRanges(this, -hw)].filter(([a, b]) => a >= 0 && b < N && b > a).sort((p, q) => p[0] - q[0]), M = [];
+      for (const r of R) { const L = M[M.length - 1]; if (L && r[0] <= L[1] + 1) L[1] = Math.max(L[1], r[1]); else M.push([r[0], r[1]]); }
+      const yAt = (v) => {                                        // الارتفاع الحالي على المسافة v (خطّياً بين العيّنات المتقاربة)
+        if (v <= s[0]) return y[0]; if (v >= s[N - 1]) return y[N - 1];
+        let a = 0, b = N - 1; while (b - a > 1) { const c = (a + b) >> 1; if (s[c] <= v) a = c; else b = c; }
+        return y[a] + (y[b] - y[a]) * (v - s[a]) / Math.max(1e-6, s[b] - s[a]);
+      };
+      const slope = (v) => (yAt(v + 0.8) - yAt(v - 0.8)) / 1.6;
+      // خريطة الضغط: u∈[0,1] → v∈[0,1] بهرميت؛ m0 و m1 ميلاها عند الطرفين (1 = ضغطٌ منتظم، lam = بلا ضغط هناك).
+      // يبقى انحناء القمّة والقدم كما رسمه المستخدم (لا تحلّق السيارة عن القمّة أبكر، ولا ترتطم في القدم أشدّ) ويقع الضغط في وسط النزول؛
+      // وإن كان الطريق يمرّ بارتفاع المنعطف مائلاً (بلا نقطة مستوية فيه) جُعل ميله عند حافة المنعطف صفراً فيبلغه بانحناء
+      const herm = (u, m0, m1) => { const u2 = u * u, u3 = u2 * u; return (u3 - 2 * u2 + u) * m0 + (3 * u2 - 2 * u3) + (u3 - u2) * m1; };
+      let prev = s[0];
+      for (let k = 0; k < M.length; k++) {
+        const [r0, r1] = M[k], sa = s[r0], sb = s[r1], next = k + 1 < M.length ? s[M[k + 1][0]] : s[N - 1];
+        let lo = Infinity, hi = -Infinity; for (let q = r0; q <= r1; q++) { lo = Math.min(lo, y[q]); hi = Math.max(hi, y[q]); }
+        if (hi - lo <= 0.05) { prev = sb; continue; }
+        const mid = (sa + sb) / 2; let T = mid, bd = Infinity;
+        for (let q = 0; q < n; q++) if (S[q] >= sa - 0.01 && S[q] <= sb + 0.01 && Math.abs(S[q] - mid) < bd) { bd = Math.abs(S[q] - mid); T = S[q]; }
+        T = clamp(T, sa, sb);
+        const Y = yAt(T), flatT = Math.abs(slope(T)) < 0.02, upd = [];
+        // قبل المنعطف: [A، sa] يأخذ منحنى [A، T]. A أقرب نقطة قبله لا يزيد فيها الضغط على 2.5 (أو نهاية تسوية سابقة)
+        const cand = [prev]; for (let q = 0; q < n; q++) if (S[q] > prev && S[q] < sa - 0.5) cand.push(S[q]);
+        let A = cand[0]; for (let q = cand.length - 1; q >= 0; q--) { A = cand[q]; if ((sa - A) / (T - A) >= 0.4) break; }
+        if (sa - A > 0.5 && T - sa > 0.01) {
+          const lam = (sa - A) / (T - A), m0 = lam, m1 = flatT ? lam : 0;
+          for (let q = 0; q < r0; q++) if (s[q] > A) upd.push([q, yAt(A + (T - A) * herm((s[q] - A) / (sa - A), m0, m1))]);
+        }
+        // بعد المنعطف: [sb، B] يأخذ منحنى [T، B]
+        const cand2 = []; for (let q = 0; q < n; q++) if (S[q] > sb + 0.5 && S[q] < next) cand2.push(S[q]);
+        cand2.push(next);
+        let B = cand2[0]; for (let q = 0; q < cand2.length; q++) { B = cand2[q]; if ((B - sb) / (B - T) >= 0.4) break; }
+        if (B - sb > 0.5 && sb - T > 0.01) {
+          const lam = (B - sb) / (B - T), m0 = flatT ? lam : 0, m1 = lam;
+          for (let q = r1 + 1; q < N; q++) if (s[q] < B) upd.push([q, yAt(T + (B - T) * herm((s[q] - sb) / (B - sb), m0, m1))]);
+        }
+        for (const [q, v] of upd) y[q] = Math.max(0, v);
+        for (let q = r0; q <= r1; q++) y[q] = Y;
+        prev = sb;
+      }
     }
     // شبكة استعلام
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
@@ -338,7 +409,12 @@ export function buildRoad(shape, ctx = {}) {
   // الجهة الحادّة تُقصّ عند نصف العرض وامتداده (فلا يُلتقط الطريق بالنقر خارج حافته)، والناعمة تبقى بعرضها يذيبها الظلّ في الرمل.
   // وبينهما يقصّ الظلُّ (softLook) الحادّةَ عند حافتها أيضاً، فينتقل مزجاً لا مثلثاتٍ ناتئة في الرمل
   const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && y[i] < 0.08 && side ? o : Math.max(-(hw + extR[i]), Math.min(hw + extL[i], o)); };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
-  const colP = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offsetCurve(shape, offs); });
+  const colO = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offs; });
+  const colP = colO.map((offs) => offsetCurve(shape, offs));
+  // عمودٌ قُصّ عند الحافة في صفٍّ ما (جهةٌ حادّة، أو صفٌّ فوق الأرض) فساوت إزاحتُه إزاحةَ جاره الأقرب إلى المحور: يأخذ في ذلك الصفّ نقطةَ جاره.
+  // فمنحناه يُحسب كلّه معاً، وقد يحمل لاختلاف إزاحاته على طوله أنشوطةً لم تُجمع، فتنطوي بينه وبين جاره شظايا مقلوبة من جسم الطريق
+  for (let c = nc - 2; c >= 0; c--) if (cols[c] > 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c + 1][i]) < 1e-5) { colP[c][2 * i] = colP[c + 1][2 * i]; colP[c][2 * i + 1] = colP[c + 1][2 * i + 1]; }
+  for (let c = 1; c < nc; c++) if (cols[c] < 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c - 1][i]) < 1e-5) { colP[c][2 * i] = colP[c - 1][2 * i]; colP[c][2 * i + 1] = colP[c - 1][2 * i + 1]; }
   for (let r = 0; r < rows; r++) {
     const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = y[i] < 0.08 ? 1 : 0;
     const endD = closed ? 1e4 : Math.min(sv, shape.total - sv), fw = flatW(i);
@@ -355,7 +431,19 @@ export function buildRoad(shape, ctx = {}) {
   sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   if (soft) { sg.setAttribute('aE', new THREE.BufferAttribute(aE, 4)); sg.setAttribute('aSoft', new THREE.BufferAttribute(aS, 1)); }
   if (!wet) sg.setAttribute('aPw', new THREE.BufferAttribute(aPw, 3));
-  sg.setIndex(idx); sg.computeVertexNormals();
+  sg.setIndex(idx);
+  // اتجاه الإضاءة عند كل نقطة: متوسط وجوه السطح حولها بمساحاتها — بلا الوجوه المقلوبة (شظية حيث تجتمع نقاط الحرف الداخلي، أو حاشية رملٍ
+  // منطوية داخل المنعطف: لا تُرسم من فوق)، فقد كانت تقلب متوسط ما حولها فيُظلم خطّاً داكناً عند قدم القوس
+  const nrm = new Float32Array(pos.length);
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+    if (fy <= 0) continue;
+    for (const k of [a, b, c]) { nrm[k] += fx; nrm[k + 1] += fy; nrm[k + 2] += fz; }
+  }
+  for (let k = 0; k < nrm.length; k += 3) { const L = Math.hypot(nrm[k], nrm[k + 1], nrm[k + 2]); if (L > 1e-12) { nrm[k] /= L; nrm[k + 1] /= L; nrm[k + 2] /= L; } else nrm[k + 1] = 1; }
+  sg.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   const sx = { pw: true, ...(soft && !wet ? { soft: true, ruts: !paved } : null) };
   // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
   const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4 })
