@@ -22,7 +22,7 @@ export const rig = {
     const g = this.g;
     g.pitch = clamp(g.pitch, 0.12, 1.53); g.dist = clamp(g.dist, 4, 2600);
     g.target.x = clamp(g.target.x, -60000, 60000); g.target.z = clamp(g.target.z, -60000, 60000);
-    g.target.y = clamp(g.target.y, 0, 200);
+    g.target.y = clamp(g.target.y, -100000, 100000);     // قمم التلال وقيعان الأودية بلا حدّ
   },
   apply() {
     const c = ed.camera, cp = Math.cos(this.pitch);
@@ -138,9 +138,9 @@ export function planeHit(ray, y = 0) {
  * أول نقطة يلمس فيها الشعاع سطحاً ارتفاعه hf(x,z) (لا ينزل عن الصفر)، بحثاً من أعلى ارتفاع ممكن top حتى مستوى الأرض.
  * above: يُحتسب اللمس حيث يزيد ارتفاع السطح عليه فقط (لالتقاط تلّ بعينه دون السهل حوله). يعيد { t, point } أو null
  */
-export function heightHit(ray, top, hf, above = -1) {
+export function heightHit(ray, top, hf, above = -1, bottom = 0) {
   const o = ray.origin, d = ray.direction; let t0 = 0, t1 = 3000;
-  if (d.y < -1e-6) { t1 = Math.min(6000, -o.y / d.y); if (o.y > top) t0 = (top - o.y) / d.y; } else if (o.y > top) return null;
+  if (d.y < -1e-6) { t1 = Math.min(6000, (bottom - o.y) / d.y); if (o.y > top) t0 = (top - o.y) / d.y; } else if (o.y > top) return null;
   if (!(t1 > t0)) return null;
   const n = clamp(Math.ceil((t1 - t0) / 1.5), 4, 220), under = (t) => { const h = hf(o.x + d.x * t, o.z + d.z * t); return h > above && o.y + d.y * t <= h + 1e-6; };
   let pt = t0;
@@ -156,9 +156,9 @@ export function heightHit(ray, top, hf, above = -1) {
 }
 /** نقطة الأرض تحت الشعاع: السهل، أو سطح التلّ إن كان في الطريق تلّ */
 export function groundHit(ray) {
-  const top = ed.world && ed.world.map ? ed.world.hillTop() : 0;
-  if (!(top > 0)) return planeHit(ray, 0);
-  const h = heightHit(ray, top, (x, z) => ed.world.terrainY(x, z));
+  const top = ed.world && ed.world.map ? ed.world.hillTop() : 0, bot = ed.world && ed.world.map ? ed.world.valleyBottom() : 0;
+  if (!(top > 0) && !(bot < 0)) return planeHit(ray, 0);
+  const h = heightHit(ray, top, (x, z) => ed.world.terrainY(x, z), bot - 1, bot - 0.01);
   return h ? h.point : null;
 }
 /** ارتفاع نقطة السحب العمودي: تقاطع الشعاع مع مستوٍ رأسي يواجه الكاميرا ويمرّ بالنقطة */
@@ -196,6 +196,7 @@ export function pick(ray, opts = {}) {
   // المساحات المسطّحة والطرق التي على الأرض طبقاتٌ بعضها فوق بعض: المختار منها هو الظاهر (الأعلى ترتيباً)، لا الأقرب حساباً
   let flat = null; const layer = (kind, e, t) => { const r = w.rankOf(e); if (!flat || r > flat.r) flat = { kind, e, t, r }; };
   const gt = ray.direction.y < -1e-6 ? -ray.origin.y / ray.direction.y : null, gx = gt === null ? 0 : ray.origin.x + ray.direction.x * gt, gz = gt === null ? 0 : ray.origin.z + ray.direction.z * gt;
+  const inValley = gt !== null && m.areas.some((a) => hillH(a) < 0 && w.inArea(a, gx, gz));
   for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {
@@ -206,7 +207,8 @@ export function pick(ray, opts = {}) {
         continue;
       }
       if (kind === 'areas' && hillH(e) > 0) { const q = heightHit(ray, hillH(e), (x, z) => hillAt(e, x, z), 0.02); if (q) take(kind, e, q.t + 0.05); continue; }   // التلّ يُلتقط من سطحه
-      if (kind === 'areas') { if (gt !== null && w.inArea(e, gx, gz)) layer(kind, e, gt); continue; }
+      if (kind === 'areas' && hillH(e) < 0) { const H = hillH(e), q = heightHit(ray, 0, (x, z) => (ed.world.inArea(e, x, z) ? hillAt(e, x, z) : -1e9), H - 1, H - 0.01); if (q) take(kind, e, q.t + 0.05); continue; }   // والوادي من قاعه وجداره
+      if (kind === 'areas') { if (gt !== null && w.inArea(e, gx, gz) && !inValley) layer(kind, e, gt); continue; }   // فوق الوادي انفتح المسطّح: لا يُلتقط
       const f = w.frame(e); if (!f) continue;
       const t = rayBox(ray, f, pad);
       if (t !== null) take(kind, e, t);

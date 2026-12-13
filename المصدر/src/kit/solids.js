@@ -128,7 +128,7 @@ export function buildArea(a, index = 0) {
   if (a.type === 'water' && !(a.road && ROAD_PRESETS[a.road])) return buildWater(a, index);
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
   const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
-  const hill = hillH(a) > 0, mb = new MeshBuilder();
+  const hill = hillH(a) !== 0, mb = new MeshBuilder();
   if (hill) { /* الشبكة تُبنى في hillGeometry */ } else if (a.shape === 'circle') {
     const n = 44;
     for (let k = 0; k < n; k++) {
@@ -139,8 +139,9 @@ export function buildArea(a, index = 0) {
   } else {
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
   }
-  const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index }));
-  if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله
+  const cut = hill ? {} : { cut: true };                          // المسطّحة تنفتح فوق الأودية؛ التلّ والوادي سطحان قائمان بذاتهما
+  const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut }));
+  if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله (وجدار الوادي على قاعه)
   if (RT && RT.marks && a.shape !== 'circle' && !hill) {                 // الخطوط على طول الضلع الأطول
     const along = w >= d, len = along ? w : d, wid = along ? d : w;
     for (const m of straightMarks(len, wid, RP.lanes, RP.center, 0.0015, index)) { if (!along) m.rotation.y = Math.PI / 2; m.receiveShadow = true; m.raycast = () => {}; mesh.add(m); }

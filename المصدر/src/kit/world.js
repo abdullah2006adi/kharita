@@ -11,6 +11,7 @@ import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
 import { hillAt, hillH, waterDepthAt, WATER_DEPTH, waterBank } from './terrain.js';
+import { CUT_U, CUT_MAX } from './materials.js';
 import { ROAD_PRESETS } from './format.js';
 
 registerPrefabs(LIBRARY, true);
@@ -65,7 +66,8 @@ export class World {
     const m = this.map; if (!m) return null; let top = null, th = -1, tr = -1;
     for (const a of m.areas) {
       if (!this.inArea(a, x, z)) continue;
-      const h = a.height > 0 ? hillAt(a, x, z) : 0, r = this.rankOf(a);
+      // الوادي يغلب المسطّح فوقه (الأرض تنفتح له)، والتلّ الأعلى يغلب ما تحته
+      const h0 = a.height ? hillAt(a, x, z) : 0, h = hillH(a) < 0 ? 1e6 + h0 : h0, r = this.rankOf(a);
       if (h > th + 1e-4 || (Math.abs(h - th) <= 1e-4 && r > tr)) { th = h; tr = r; top = a; }
     }
     return top;
@@ -91,7 +93,7 @@ export class World {
       seen.add(e._id); const v = this.views.get(e._id);
       if (v && v.sig === JSON.stringify(e) && ((kind !== 'areas' && kind !== 'roads') || v.layer === this.rankOf(e))) { v.e = e; continue; }   // الطريق والمساحة يُعادان إن تغيّرت رتبة طبقتهما
       if (kind === 'areas') areas = true;
-      if (kind === 'areas' && (e.height > 0 || (v && v.hill))) hills = true;
+      if (kind === 'areas' && (e.height || (v && v.hill))) hills = true;
       if (kind === 'roads') roads = true; else todo.push([kind, e]);
     }
     for (const [id, v] of [...this.views]) if (!seen.has(id)) { if (v.kind === 'roads') roads = true; if (v.hill) hills = true; disposeObject(v.obj); this.views.delete(id); }
@@ -99,24 +101,37 @@ export class World {
     if (roads) { for (const r of map.roads) this._shape(r); for (const r of map.roads) this._build('roads', r); }
     for (const [kind, e] of todo) this._build(kind, e);
     if (roads || hills) this.restick();
+    this._cuts();
   }
-  clear() { for (const v of this.views.values()) disposeObject(v.obj); this.views.clear(); }
+  /** قائمة الأودية التي تنفتح لها الأرض المسطّحة (CUT_U في الخامات) */
+  _cuts() {
+    let n = 0; const A = CUT_U.uCutA.value, B = CUT_U.uCutB.value;
+    if (this.map) for (const a of this.map.areas) {
+      if (n >= CUT_MAX || !(hillH(a) < 0)) continue;
+      const rot = (a.rot || 0) * DEG, circ = a.shape === 'circle', k = circ ? 0.9985 : 1;   // الدائرة: حدّ مجسّمها مضلّع داخل الدائرة
+      A[n].set(a.pos[0], a.pos[1], Math.cos(rot), Math.sin(rot)); B[n].set(Math.max(0.01, a.size[0] / 2 * k - 0.01), Math.max(0.01, a.size[1] / 2 * k - 0.01), circ ? 1 : 0, 0); n++;
+    }
+    CUT_U.uCutN.value = n;
+  }
+  clear() { for (const v of this.views.values()) disposeObject(v.obj); this.views.clear(); CUT_U.uCutN.value = 0; }
   dispose() { this.clear(); this.scene.remove(this.root); }
 
-  /** ارتفاع الأرض نفسها عند (x,z): 0 في السهل، وارتفاع التلّ فوق التلال (دون الطرق) */
+  /** ارتفاع الأرض نفسها عند (x,z): 0 في السهل، وارتفاع التلّ فوق التلال، وعمق الوادي (سالباً) في الأودية (دون الطرق) */
   terrainY(x, z) {
-    let best = 0; const A = this.map ? this.map.areas : null; if (!A) return 0;
-    for (let i = 0; i < A.length; i++) { const a = A[i]; if (a.height > 0) { const h = hillAt(a, x, z); if (h > best) best = h; } }
-    return best;
+    let best = 0, low = 0; const A = this.map ? this.map.areas : null; if (!A) return 0;
+    for (let i = 0; i < A.length; i++) { const a = A[i]; if (a.height) { const h = hillAt(a, x, z); if (h > best) best = h; else if (h < low) low = h; } }
+    return best + low;
   }
   /** أعلى قمة تلّ في الخريطة (0 إن لم يكن فيها تلال) */
   hillTop() { let t = 0; if (this.map) for (const a of this.map.areas) if (a.height > 0) t = Math.max(t, hillH(a)); return t; }
+  /** أعمق قاع وادٍ في الخريطة (0 أو سالب) */
+  valleyBottom() { let t = 0; if (this.map) for (const a of this.map.areas) if (a.height < 0) t = Math.min(t, hillH(a)); return t; }
   /**
    * قاعدة المبنى أو الجدار الواقف على الأرض: أدنى ارتفاع للأرض تحته، فلا يطفو منه شيء فوق منحدر التلّ.
    * (المبنى الذي حُدّد له ارتفاع قاعدة صريح لا يمرّ من هنا.)
    */
   footY(kind, e) {
-    if (!this.map || !this.map.areas.some((a) => a.height > 0)) return 0;
+    if (!this.map || !this.map.areas.some((a) => a.height)) return 0;
     if (kind === 'walls') return Math.min(this.terrainY(e.from[0], e.from[1]), this.terrainY(e.to[0], e.to[1]));
     const x = e.pos[0], z = e.pos[e.pos.length - 1], hw = e.size[0] / 2, hd = e.size[2] / 2, rot = (e.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
     let y = this.terrainY(x, z);
@@ -224,8 +239,8 @@ export class World {
       o = buildWall(e); const f = wallFrame(e); o.position.y += this.footY('walls', e);
       o.userData.box = new THREE.Box3(new THREE.Vector3(-f.len / 2, 0, -e.thick / 2), new THREE.Vector3(f.len / 2, e.height, e.thick / 2));
     } else if (kind === 'areas') {
-      v.layer = this.rankOf(e); o = buildArea(e, v.layer); v.hill = hillH(e) > 0;
-      o.userData.box = new THREE.Box3(new THREE.Vector3(-e.size[0] / 2, 0, -e.size[1] / 2), new THREE.Vector3(e.size[0] / 2, Math.max(0.06, hillH(e)), e.size[1] / 2));
+      v.layer = this.rankOf(e); o = buildArea(e, v.layer); v.hill = hillH(e) !== 0;
+      o.userData.box = new THREE.Box3(new THREE.Vector3(-e.size[0] / 2, Math.min(0, hillH(e)), -e.size[1] / 2), new THREE.Vector3(e.size[0] / 2, Math.max(0.06, hillH(e)), e.size[1] / 2));
     } else if (kind === 'objects') {
       o = e.type.startsWith('model:') ? buildModel(e.type.slice(6), e.color) : (buildPrefab(e.type, e) || buildModel('\u0000'));
       const x = e.pos[0], z = e.pos[e.pos.length - 1];
@@ -249,7 +264,8 @@ export class World {
     } else {
       const v = this.views.get(e._id), was = !!(v && v.hill), ob = kind === 'areas' && v ? v.box2 : null;
       this._build(kind, e);
-      if (kind === 'areas' && (was || e.height > 0)) this.restick();    // تغيّر التلّ: ما فوقه يتبع سطحه
+      if (kind === 'areas' && (was || e.height)) this.restick();    // تغيّر التلّ أو الوادي: ما فوقه يتبع سطحه
+      if (kind === 'areas') this._cuts();
       if (kind === 'areas' && !fast) this._roadsNear(e, ob);           // أثناء السحب (fast) تُؤجَّل الطرق المجاورة إلى نهايته
     }
   }
@@ -261,15 +277,16 @@ export class World {
       const v = this.views.get(e._id); if (v && v.hill) hill = true;
       this._build(kind, e);
       if (kind === 'areas') {
-        lay = true; if (e.height > 0) hill = true;
+        lay = true; if (e.height) hill = true;
         if (final) { const R = Math.hypot(e.size[0], e.size[1]) / 2 + 6, w = this.views.get(e._id); if (w) w.box2 = [e.pos[0] - R, e.pos[1] - R, e.pos[0] + R, e.pos[1] + R]; }
       }
     }
     if (final && lay) this.refreshAllRoads(); else if (lay || hill) this.restick();
+    if (lay) this._cuts();
   }
   refreshAllRoads() { for (const r of this.map.roads) this._shape(r); for (const r of this.map.roads) this._build('roads', r); this.restick(); }
   refreshEnv() { this.env.apply(this.map.world); for (const r of this.map.roads) if (!r.edge) this._build('roads', r); }
-  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') { this._roadsNear(e, v.box2); this.relayer(); } } }
+  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') { this._roadsNear(e, v.box2); this.relayer(); this._cuts(); } } }
   /** بعد تغيير ترتيب المساحات (أو حذف إحداها): يُعاد بناء ما تغيّرت طبقته */
   relayer() {
     if (!this.map) return; this._ranks();
@@ -315,7 +332,7 @@ export class World {
     const kind = v.kind;
     if (kind === 'buildings') return { x: e.pos[0], y: e.pos.length === 3 ? e.pos[1] : this.footY('buildings', e), z: e.pos[e.pos.length - 1], w: e.size[0], h: e.size[1], d: e.size[2], rot: (e.rot || 0) * DEG };
     if (kind === 'walls') { const f = wallFrame(e); return { x: f.cx, y: (e.y || 0) + this.footY('walls', e), z: f.cz, w: f.len, h: e.height, d: e.thick, rot: f.ang }; }
-    if (kind === 'areas') return { x: e.pos[0], y: 0, z: e.pos[1], w: e.size[0], h: Math.max(0.1, hillH(e)), d: e.size[1], rot: (e.rot || 0) * DEG };
+    if (kind === 'areas') { const H = hillH(e); return { x: e.pos[0], y: Math.min(0, H), z: e.pos[1], w: e.size[0], h: Math.max(0.1, Math.abs(H)), d: e.size[1], rot: (e.rot || 0) * DEG }; }
     if ((kind === 'objects' || kind === 'markers') && v.obj && v.obj.userData.box) {
       const o = v.obj, b = o.userData.box, sx = o.scale.x, sy = o.scale.y, sz = o.scale.z, rot = o.rotation.y;
       const cx = (b.min.x + b.max.x) / 2 * sx, cz = (b.min.z + b.max.z) / 2 * sz, s = Math.sin(rot), c = Math.cos(rot);

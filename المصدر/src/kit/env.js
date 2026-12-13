@@ -90,7 +90,7 @@ export class Env {
     const G = GROUNDS[world.ground] || GROUNDS.grass, t = G.tile;
     let mb = new MeshBuilder();
     tiles(mb, -hx, -hz, hx, hz, t, 1000);
-    const ground = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, world.groundColor || G.color, 0, groundOpts(G)));
+    const ground = new THREE.Mesh(mb.geometry(), surfaceMat(G.tex, world.groundColor || G.color, 0, { ...(groundOpts(G) || {}), cut: true }));
     ground.receiveShadow = true; ground.userData.ground = true; ground.name = 'ground'; g.add(ground); this.ground = ground;
     // ما خلف الحدود
     const outName = GROUNDS[world.outside] ? world.outside : (GROUNDS[world.ground] ? world.ground : 'grass');
@@ -98,7 +98,7 @@ export class Env {
     const outHex = outName === world.ground && world.groundColor ? world.groundColor : O.color;
     // الفراغ مفتوح: أرض واسعة تتبع الكاميرا أينما ذهبت (إحداثيات خامتها من موضعها في العالم فلا تقفز)
     // إطار حول أرض العالم لا يغطّيها (فلا تتنازعان على العمق فتظهر خطوط)، ويستقبل الظلال كأي أرض
-    const out = new THREE.Mesh(this._outGeo(0, 0, ot), surfaceMat(O.tex, outHex, 0, { ...(groundOpts(O) || {}), back: true })); out.position.y = -0.06; out.receiveShadow = true; out.userData.ground = true; out.name = 'outside'; g.add(out);
+    const out = new THREE.Mesh(this._outGeo(0, 0, ot), surfaceMat(O.tex, outHex, 0, { ...(groundOpts(O) || {}), back: true, cut: true })); out.position.y = -0.06; out.receiveShadow = true; out.userData.ground = true; out.name = 'outside'; g.add(out);
     this.outside = out; this._ot = ot; this._oc = [0, 0];
     // السور
     this.colliders = [];

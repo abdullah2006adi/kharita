@@ -26,7 +26,7 @@ const groundToRoad = (g, R) => { R.ground = g; delete R.color; if (softGround(g)
 const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : id === 'auto' ? 'sparkle' : 'line-segment' }));
 const GRO = (g) => GR.find((o) => o.id === g);
 const PRO = (k) => C.pr.find((o) => o.id === k);
-const HILL = (v) => (v > 0 ? r2(v) + ' م' : 'سهل');           // ارتفاع التلّ: صفر = سهل مسطّح
+const HILL = (v) => (v > 0 ? 'تلّ ' + r2(v) + ' م' : v < 0 ? 'وادٍ ' + r2(-v) + ' م' : 'سهل');   // موجب تلّ، سالب وادٍ، صفر سهل
 // الستايلات مشتركة بين أداة الطريق وأداة المساحة: قائمة واحدة بالترتيب نفسه (نماذج الطرق ثم أنواع الأرض) تظهر في الأداتين،
 // وما تختاره يُطبَّق على ما ترسمه الأداة المفتوحة: طريقاً أو مساحة. المعرّف «r:» لنموذج طريق و«g:» لنوع أرض.
 const STY = [...C.pr.map((o) => ({ ...o, id: 'r:' + o.id, icon: 'road-horizon' })), ...GR.map((o) => ({ ...o, id: 'g:' + o.id }))];
@@ -94,7 +94,7 @@ const DEP = (v) => r2(v) + ' م';
 const marked = (r) => r.type === 'asphalt' && (!r.ground || /^asphalt/.test(r.ground));   // طريق تُرسم عليه خطوط المسارات
 /** عمق الماء وأمواج الشاطئ (لمساحة الماء)، أو ارتفاع التلّ (لغيرها) */
 function areaExtra(a, hill) {
-  if (!isWater(a)) return [hill];
+  if (!isWater(a)) return [hill, { t: 'num', label: 'اكتب الارتفاع', unit: 'م', step: 0.5, min: hill.min, max: hill.max, title: 'الارتفاع بالمتر: موجب لتلّ، سالب لوادٍ، صفر لسهل — بلا حدّ', note: 'مثلاً: 120 تلّ · ‎-40 وادٍ · 0 سهل', get: hill.get, set: hill.set }];
   return [{ t: 'step', label: 'العمق', step: 0.5, min: 0.5, max: 30, fmt: DEP, get: () => (a.depth > 0 ? a.depth : WATER_DEPTH), set: (v) => { a.depth = v; } },
     { t: 'toggle', icon: 'wave-sine', label: 'أمواج الشاطئ', title: 'الماء يتقدّم على اليابسة ثم ينحسر كأمواج الشاطئ', get: () => !!a.waves, set: (v) => { if (v) a.waves = true; else delete a.waves; } }];
 }
@@ -146,7 +146,7 @@ function selSpecs() {
   } else if (k === 'areas') {
     S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(e), set: (v) => { styToArea(v, e); styToArea(v, D.area); } });
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
-    S.push(...areaExtra(e, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v > 0) e.height = v; else delete e.height; } }));
+    S.push(...areaExtra(e, { t: 'step', label: 'تلّ أو وادٍ', step: 0.5, min: -hillMax(e), max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
     S.push(...layerBtns([e]));
     tail();
@@ -211,7 +211,7 @@ function toolSpecs() {
   if (t === 'area') return [
     { t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(D.area), set: (v) => styToArea(v, D.area) },
     { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } },
-    ...areaExtra(D.area, { t: 'step', label: 'ارتفاع التلّ', step: 0.5, min: 0, max: 100, fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } })];
+    ...areaExtra(D.area, { t: 'step', label: 'تلّ أو وادٍ', step: 0.5, min: -hillMax(), max: hillMax(), fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } })];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
   return [];

@@ -156,7 +156,7 @@ export function normalizeMap(raw) {
     if (!a) continue; const D = DEFAULTS.area;
     if (a.road !== undefined && !ROAD_PRESETS[a.road]) delete a.road;     // مساحة بنمط طريق (شارع، طريق سريع...)
     const A = { ...a, _id: newId(), type: GROUNDS[a.type] ? a.type : D.type, shape: AREA_SHAPES[a.shape] ? a.shape : 'rect', pos: vec(a.pos, 2, [0, 0]), size: vec(a.size, 2, D.size).map((v) => Math.max(0.5, v)), rot: num(a.rot, 0) };
-    if (num(a.height, 0) > 0) A.height = Math.min(400, a.height); else delete A.height;      // تلّ: ارتفاع قمته بالمتر (يُقصّ عند الرسم إلى ربع الضلع الأصغر)
+    if (num(a.height, 0) !== 0) A.height = Math.max(-100000, Math.min(100000, a.height)); else delete A.height;      // موجب: تلّ (ارتفاع قمته بالمتر)، سالب: وادٍ (عمقه) — بلا حدّ للمقاس
     if (A.type === 'water' && num(a.depth, 0) > 0) A.depth = Math.min(50, Math.max(0.2, a.depth)); else delete A.depth;   // ماء: عمقه الأقصى بالمتر
     if (A.type === 'water' && a.waves === true) A.waves = true; else delete A.waves;           // ماء: أمواج الشاطئ تتقدّم على اليابسة وتنحسر
     if (Number.isFinite(+a.z) && a.z !== null && a.z !== '') A.z = +a.z; else delete A.z;     // رتبة الطبقة بين الطرق والمساحات
@@ -203,7 +203,7 @@ const SKIP = {
   roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false),
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
   walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain'),
-  areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !(v > 0)) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),
+  areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !v) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),
   objects: (k, v) => (k === 'rot' && !v) || (k === 'scale' && v === 1) || (k === 'text' && !v) || (k === 'move' && !v),
   markers: (k, v) => (k === 'dir' && !v) || (k === 'loop' && !v),
 };
