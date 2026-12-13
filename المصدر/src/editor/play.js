@@ -102,6 +102,7 @@ function buildHud() {
       el('button', { class: 'tbtn wide', title: P.custom ? 'ارجع إلى مكان البدء الذي اخترته (R)' : 'ارجع إلى نقطة البداية (R)', onclick: spawn }, el('span', { html: icon('flag') }), el('b', { text: 'البداية' })),
       el('button', { class: 'tbtn wide', id: 'pickstartbtn', title: 'اختر مكاناً في الخريطة وابدأ منه', onclick: () => { const m = P.mode; stopPlay(); ed.emit('pickstart', m); } }, el('span', { html: icon('map-pin') }), el('b', { text: 'مكان البدء' }))),
     el('div', { id: 'pspeed', class: 'pspeed' }),
+    el('div', { id: 'ppos', class: 'ppos', title: 'موضعك في الخريطة' }),
     el('div', { class: 'pkeys', text: drive ? 'الأسهم أو WASD للقيادة · المسافة للتفحيط · R للبداية · Esc للرجوع' : 'WASD للمشي · الماوس للنظر · المسافة للقفز · Shift للجري · Esc للرجوع' }));
   if (drive) h.append(el('div', { class: 'pad' }, el('div', {}, hold('left', '◀'), hold('right', '▶')), el('div', {}, hold('brake', 'تفحيط', 'hb'), hold('back', '▼'), hold('fwd', '▲'))));
   else {
@@ -349,7 +350,18 @@ function drive(dt) {
   }
   cam.updateProjectionMatrix();
   const sp2 = $('pspeed'); if (sp2) sp2.textContent = Math.round(Math.hypot(v, S.vy) * 3.6) + ' كم/س';   // السرعة على طول الطريق (في الطلعة والنزلة أيضاً)
+  showPos(S.x, S.y, S.z, S.h);
   return _v.set(S.x, S.y, S.z);
+}
+
+// الموضع بالأرقام في الزاوية اليمنى السفلى (لتحديد المكان بدقة في الملاحظات): س و ع بإحداثيات الخريطة نفسها (x و z في ملفها)،
+// والارتفاع (y) بالمتر، والاتجاه بالدرجات (0 نحو ع الموجب، 90 نحو س الموجب). الأرقام معزولةً باتجاه اليسار-اليمين فلا تنقلب إشارة السالب
+let _posTxt = '';
+function showPos(x, y, z, h) {
+  const e = $('ppos'); if (!e) return;
+  const n = (v, k) => '\u2066' + (Math.abs(v) < 0.5 * Math.pow(10, -k) ? 0 : v).toFixed(k) + '\u2069', d = Math.round(((h * 180 / Math.PI) % 360 + 360) % 360) % 360;
+  const t = `س ${n(x, 1)}  ·  ع ${n(z, 1)}\nالارتفاع ${n(y, 2)} م  ·  الاتجاه \u2066${d}°\u2069`;
+  if (t !== _posTxt) { _posTxt = t; e.textContent = t; }
 }
 
 // ---------------- المشي ----------------
@@ -376,6 +388,7 @@ function walk(dt) {
   const cam = ed.camera; cam.rotation.order = 'YXZ'; cam.position.set(W.x, W.eye, W.z); cam.rotation.set(W.pitch, W.yaw + Math.PI, 0);
   if (Math.abs(cam.fov - 74) > 0.01) { cam.fov = 74; cam.updateProjectionMatrix(); }
   const sp2 = $('pspeed'); if (sp2) sp2.textContent = '';
+  showPos(W.x, W.y, W.z, W.yaw);
   return _v.set(W.x, W.y, W.z);
 }
 

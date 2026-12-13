@@ -178,6 +178,8 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 .ptop .tbtn{background:var(--card);box-shadow:var(--sh);height:48px;border-radius:14px;padding:0 14px}
 .pspeed{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:rgba(8,16,30,.66);color:#fff;border-radius:16px;padding:2px 18px;font-weight:800;font-size:24px;z-index:20}
 .pspeed:empty{display:none}
+.ppos{position:fixed;bottom:16px;right:16px;background:rgba(8,16,30,.66);color:#fff;border-radius:12px;padding:6px 14px;font-size:16px;font-weight:700;line-height:1.55;z-index:20;white-space:pre;font-variant-numeric:tabular-nums;pointer-events:none;direction:rtl;text-align:right}
+.ppos:empty{display:none}
 .pkeys{position:fixed;bottom:66px;left:50%;transform:translateX(-50%);background:rgba(8,16,30,.55);color:#fff;border-radius:999px;padding:4px 14px;font-size:13.5px;z-index:20;white-space:nowrap}
 .pad{position:fixed;bottom:14px;inset-inline:14px;display:none;justify-content:space-between;pointer-events:none;z-index:20;direction:ltr}
 .pad>div{display:flex;gap:10px;pointer-events:auto;align-items:flex-end}
@@ -188,6 +190,7 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 .plock{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(8,16,30,.72);color:#fff;border-radius:18px;padding:14px 26px;font-size:18px;z-index:20;cursor:pointer}
 .cross{position:fixed;top:50%;left:50%;width:8px;height:8px;margin:-4px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.45);z-index:19;pointer-events:none}
 @media(hover:none),(pointer:coarse){.pad{display:flex}.pkeys{display:none}.pspeed{bottom:96px}}
+@media(hover:none),(pointer:coarse),(max-width:760px){.ppos{bottom:auto;top:72px;right:12px;font-size:12.5px;padding:4px 10px}}
 
 /* ---------- شاشات صغيرة ---------- */
 @media(max-height:820px){.tool{height:56px;font-size:19px}.tool b{font-size:12px}}

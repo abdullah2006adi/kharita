@@ -50,7 +50,7 @@ function pchip(S, H, closed) {
  * فيصنع أنشوطة صغيرة؛ نقصّها من نقطة تقاطعها فيبقى الحدّ الحقيقي للسطح (يغطّي داخل المنعطف كله) ولا تتداخل خطوطه. يعيد [x0,z0,x1,z1,...]
  */
 export function offsetCurve(shape, offs) {
-  const { x, z, nx, nz, N, closed } = shape, P = new Float64Array(N * 2), segs = closed ? N : N - 1;
+  const { x, z, y, nx, nz, N, closed } = shape, P = new Float64Array(N * 2), segs = closed ? N : N - 1;
   for (let i = 0; i < N; i++) { const o = typeof offs === 'number' ? offs : offs[i]; P[2 * i] = x[i] + nx[i] * o; P[2 * i + 1] = z[i] + nz[i] * o; }
   const W = (i) => ((i % N) + N) % N, fwd = (i) => { const a = W(i), b = W(i + 1); return (P[2 * b] - P[2 * a]) * -nz[a] + (P[2 * b + 1] - P[2 * a + 1]) * nx[a]; };
   const hit = (a, b) => {                                   // تقاطع القطعتين a→a+1 و b→b+1
@@ -66,8 +66,11 @@ export function offsetCurve(shape, offs) {
     let e = i; while (e + 1 < segs + (closed ? N : 0) && e - i < M && fwd(e + 1) < 0) e++;   // آخر قطعة راجعة
     let best = null;
     for (let a = i - 1; a >= i - M && (closed || a >= 0) && !best; a--) for (let b = e + 1; b <= e + M && (closed || b < segs); b++) { const q = hit(a, b); if (q) { best = [a, b, q]; break; } }
-    if (best) { const [a, b, q] = best; for (let k = a + 1; k <= b; k++) { const j = W(k); P[2 * j] = q[0]; P[2 * j + 1] = q[1]; } i = Math.max(i, b); }
-    else { const j0 = W(i); for (let k = i + 1; k <= e + 1; k++) { const j = W(k); P[2 * j] = P[2 * j0]; P[2 * j + 1] = P[2 * j0 + 1]; } i = e; }
+    // الطريق الذي يتغيّر ارتفاعه في المنعطف (كقدم القوس النازل وهو ينعطف) لا يُقصّ: صفوفه على ارتفاعات مختلفة يمرّ بعضها فوق بعض كالمنحدر الحلزوني،
+    // وجمعُها في نقطة واحدة من فوق كان يقيم بينها ستارةً قائمة من سطح الطريق من الأرض إلى سطحه لا وجود لها في الفيزياء
+    const flat = (k0, k1) => { if (!y) return true; let lo = Infinity, hi = -Infinity; for (let k = k0; k <= k1; k++) { const v = y[W(k)]; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo <= 0.6; };
+    if (best) { const [a, b, q] = best; if (!flat(a + 1, b)) { i = Math.max(i, e); continue; } for (let k = a + 1; k <= b; k++) { const j = W(k); P[2 * j] = q[0]; P[2 * j + 1] = q[1]; } i = Math.max(i, b); }
+    else { if (!flat(i, e + 1)) { i = e; continue; } const j0 = W(i); for (let k = i + 1; k <= e + 1; k++) { const j = W(k); P[2 * j] = P[2 * j0]; P[2 * j + 1] = P[2 * j0 + 1]; } i = e; }
   }
   return P;
 }
