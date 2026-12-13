@@ -227,15 +227,16 @@ function markPoint(i) { ed.selPoint = i; for (const h of list) if (h.kind === 'p
 
 function roadHandles(r) {
   const lift = (ROAD_TYPES[r.type] || ROAD_TYPES.asphalt).lift, done = (ev) => { if (ev.moved) touch(r, 'roads'); };
+  const gy = (p) => (r.tunnel ? 0 : ed.world.terrainY(p[0], p[2]));          // الشارع مطبوع على الأرض: ارتفاع نقطته فوق سطحها
   r.points.forEach((p, i) => {
-    H('pt', () => [p[0], p[1] + lift, p[2]], { index: i, sel: i === ed.selPoint, title: 'نقطة تحكّم: اسحبها ليتغيّر مسار الطريق',
+    H('pt', () => [p[0], p[1] + gy(p) + lift, p[2]], { index: i, sel: i === ed.selPoint, title: 'نقطة تحكّم: اسحبها ليتغيّر مسار الطريق',
       start() { markPoint(i); },
-      drag(ev) { const q = planeHit(ev.ray, p[1]); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(r, 'roads', true); }, end: done, tip: () => roadTip(r) });
+      drag(ev) { const q = planeHit(ev.ray, p[1] + gy(p)); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(r, 'roads', true); }, end: done, tip: () => roadTip(r) });
   });
   const sp = r.points[ed.selPoint];
   if (sp) {
     let y0 = 0, v0 = null;
-    H('lift', () => [sp[0], sp[1] + lift, sp[2]], { icon: 'arrow-fat-up', off: [0, -46], title: r.tunnel ? 'اسحب للأعلى ليرتفع الطريق، وللأسفل لينزل تحت الأرض' : 'اسحب للأعلى ليرتفع الطريق',
+    H('lift', () => [sp[0], sp[1] + gy(sp) + lift, sp[2]], { icon: 'arrow-fat-up', off: [0, -46], title: r.tunnel ? 'اسحب للأعلى ليرتفع الطريق، وللأسفل لينزل تحت الأرض' : 'اسحب للأعلى ليرتفع الطريق',
       start(ev) { y0 = sp[1]; v0 = verticalHit(ev.ray, sp[0], sp[2]); },
       drag(ev) { const v = verticalHit(ev.ray, sp[0], sp[2]); if (v === null || v0 === null) return; sp[1] = clamp(snap(y0 + v - v0, 0.5), r.tunnel ? -200 : 0, 80); touch(r, 'roads', true); }, end: done,
       tip: () => 'الارتفاع ' + r2(sp[1]) + ' م' });
@@ -270,7 +271,7 @@ function pathHandles(m) {
   m.points.forEach((p, i) => {
     H('pt', () => p, { index: i, sel: i === ed.selPoint, title: 'نقطة المسار: اسحبها',
       start() { markPoint(i); },
-      drag(ev) { const q = planeHit(ev.ray, p[1]); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(m, 'markers'); } });
+      drag(ev) { const q = planeHit(ev.ray, p[1] + gy(p)); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(m, 'markers'); } });
   });
   const sp = m.points[ed.selPoint];
   if (sp) {

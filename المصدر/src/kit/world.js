@@ -20,6 +20,7 @@ export class World {
   /** opts.markers: أظهِر علامات اللعب (في المحرّر فقط) */
   constructor(scene, opts = {}) {
     this.scene = scene; this.opts = opts;
+    this._terr = (x, z) => this.terrainY(x, z);                   // الشارع مطبوع على الأرض
     this.root = new THREE.Group(); this.root.name = 'map'; scene.add(this.root);
     this.layers = {};
     for (const k of KINDS) { const g = new THREE.Group(); g.name = k; this.root.add(g); this.layers[k] = g; }
@@ -187,7 +188,7 @@ export class World {
         const h = v.shape.heightAt(x, z, y + 0.5); if (h !== null && h <= y + 0.5 && this.terrainY(x, z) >= h + TUN_H + TUN_ROOF - 0.1 && h + TUN_H >= y - 0.05) best = Math.min(best, h + TUN_H - v.shape.lift);
         continue;
       }
-      const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
+      const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift - (v.shape.drape ? this.terrainY(x, z) : 0) >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
     }
     return best;
   }
@@ -195,7 +196,7 @@ export class World {
   fillAt(x, z, y) {
     for (const r of this.map.roads) {
       const v = this.views.get(r._id); if (!v || !v.shape) continue;
-      const h = v.shape.heightAt(x, z), ry = h === null ? 0 : h - v.shape.lift;
+      const h = v.shape.heightAt(x, z), ry = h === null ? 0 : h - v.shape.lift - (v.shape.drape ? this.terrainY(x, z) : 0);
       if (h !== null && ry > 0.08 && ry < DECK_H && y < h) return h;
     }
     return null;
@@ -251,7 +252,7 @@ export class World {
   shapeOf(road) { const v = this.views.get(road._id); return v ? v.shape : null; }
   viewOf(e) { return this.views.get(e._id); }
 
-  _shape(r) { let v = this.views.get(r._id); if (!v) this.views.set(r._id, v = { kind: 'roads', e: r, obj: null }); v.shape = new RoadShape(r); v.e = r; return v; }
+  _shape(r) { let v = this.views.get(r._id); if (!v) this.views.set(r._id, v = { kind: 'roads', e: r, obj: null }); v.shape = new RoadShape(r, this._terr); v.e = r; return v; }
 
   _build(kind, e) {
     let v = this.views.get(e._id); if (!v) this.views.set(e._id, v = { kind, e, obj: null });
@@ -259,7 +260,7 @@ export class World {
     if (v.obj) { disposeObject(v.obj); v.obj = null; }
     let o = null;
     if (kind === 'roads') {
-      if (!v.shape) v.shape = new RoadShape(e);
+      if (!v.shape) v.shape = new RoadShape(e, this._terr);
       v.layer = this.rankOf(e); o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), rank: v.layer, onOtherRoad: this._other, groundAt: this._groundAt, pavedAt: this._paved, terrainAt: (px, pz) => this.terrainY(px, pz) });
     } else if (kind === 'buildings') {
       o = buildBuilding(e);
@@ -329,8 +330,8 @@ export class World {
     if (old) { b[0] = Math.min(b[0], old[0]); b[1] = Math.min(b[1], old[1]); b[2] = Math.max(b[2], old[2]); b[3] = Math.max(b[3], old[3]); }
     const v0 = this.views.get(a._id); if (v0) v0.box2 = [a.pos[0] - R, a.pos[1] - R, a.pos[0] + R, a.pos[1] + R];
     for (const r of this.map.roads) {
-      if (r.edge) continue; const v = this.views.get(r._id); if (!v || !v.shape) continue; const x = v.shape.box;
-      if (x.x0 <= b[2] && x.x1 >= b[0] && x.z0 <= b[3] && x.z1 >= b[1]) this._build('roads', r);
+      const v = this.views.get(r._id); if (!v || !v.shape) continue; const x = v.shape.box;
+      if (x.x0 <= b[2] && x.x1 >= b[0] && x.z0 <= b[3] && x.z1 >= b[1]) { const hl = a.height || (v0 && v0.hill) || v.shape.drape; if (r.edge && !hl) continue; if (hl) this._shape(r); this._build('roads', r); }
     }
   }
   /** في الخريطة ماء (يتحرك سطحه وأمواجه فيُرسم المشهد باستمرار) */

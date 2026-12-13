@@ -233,30 +233,31 @@ export class Physics {
         for (let q = 0; q < cell.length; q++) {
           const i = cell[q], j = (i + 1) % N, ex = x[j] - x[i], ez = z[j] - z[i], L = Math.hypot(ex, ez) || 1e-6;
           const tx = ex / L, tz = ez / L, along = (a.x - x[i]) * tx + (a.z - z[i]) * tz, lat = (a.x - x[i]) * tz - (a.z - z[i]) * tx;
-          const t = clamp(along / L, 0, 1), ry = y[i] + (y[j] - y[i]) * t;
+          const t = clamp(along / L, 0, 1), g = sh.tg ? sh.tg[i] + (sh.tg[j] - sh.tg[i]) * t : 0;
+          let ry = y[i] + (y[j] - y[i]) * t; if (sh.drape && ry - g < 0.08) ry += sh.drape(a.x, a.z) - g;   // المطبوع على الأرض يتبعها بعرضه
           let beyond = 0, end = 0;
           if (!closed && i === 0 && along < 0) { beyond = -along; end = -1; } else if (!closed && i === segs - 1 && along > L) { beyond = along - L; end = 1; }
           const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : Math.hypot(a.x - cxp, a.z - czp);
           // مع الطرق متعدّدة الطوابق نختار القطعة الأقرب عمودياً إلى مستوى الجسم
           const score = d + Math.abs(ry - a.y) * 0.02;
-          if (score < bd) { bd = score; best = { tx, tz, lat, ry, beyond, end, d, sl: (y[j] - y[i]) / L }; }
+          if (score < bd) { bd = score; best = { tx, tz, lat, ry, g, beyond, end, d, sl: (y[j] - y[i]) / L }; }
         }
         if (!best) continue;
         const top = best.ry + sh.lift, sgn = best.lat >= 0 ? 1 : -1, nx = best.tz * sgn, nz = -best.tx * sgn, al = Math.abs(best.lat);
         const along = a.on === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
         if (top <= a.y + a.step || along) {
-          if (sh.rails && best.ry >= RAIL_MIN && a.y < top + RAIL_H - 0.05 && a.y > top - 1.5 && !best.end) {
+          if (sh.rails && best.ry - best.g >= RAIL_MIN && a.y < top + RAIL_H - 0.05 && a.y > top - 1.5 && !best.end) {
             const lim = hw - RAIL_T - a.r;
             if (al < hw && al > lim && lim > 0) { const p = al - lim; a.x -= nx * p; a.z -= nz * p; moved = true; note(-nx, -nz, p, { rail: true }); }
             else if (al >= hw && al < hw + a.r) { const p = hw + a.r - al; a.x += nx * p; a.z += nz * p; moved = true; note(nx, nz, p, { rail: true }); }
           }
           continue;
         }
-        const solid = best.ry < DECK_H ? a.y < top : (a.y + a.h > best.ry - DECK_T && a.y < top);
+        const solid = best.ry - best.g < DECK_H ? a.y < top : (a.y + a.h > best.ry - DECK_T && a.y < top);
         // تحت الجسر (الجسم في عرض الطريق): الدائرة كلها لا مركزها — طرفها الأدنى على طول الطريق يلقى وجهَ الردم أو بطنَ البلاطة قبل المركز
         // بنصف قطرها، فيقف الجسم ومقدّمته عند الجدار لا غائصةً فيه
         const asl = Math.abs(best.sl), ryE = al < hw && asl > 0.02 && !best.end ? best.ry - asl * a.r : best.ry;
-        const solidE = ryE < DECK_H ? a.y < ryE + sh.lift : (a.y + a.h > ryE - DECK_T && a.y < ryE + sh.lift);
+        const solidE = ryE - best.g < DECK_H ? a.y < ryE + sh.lift : (a.y + a.h > ryE - DECK_T && a.y < ryE + sh.lift);
         if (!solid && !solidE) continue;
         if (best.end) {
           if (solid && al < hw + a.r * 0.5 && best.beyond < a.r) { const p = a.r - best.beyond; a.x += best.tx * best.end * p; a.z += best.tz * best.end * p; moved = true; note(best.tx * best.end, best.tz * best.end, p, { road: true }); }
@@ -265,7 +266,7 @@ export class Physics {
           // يصدّه بطن البلاطة أو وجه الردم الذي تحت طرفه المنخفض كما يصدّ الجدارُ: يرجع على طول الطريق حتى يبلغ طرفُه الأدنى
           // حيث يعلو البطنُ رأسَه (ولا ردم: الجسر على أعمدة من DECK_H كما في رسم الطريق)، إن كان ذلك أقرب من الخروج إلى جانب الطريق
           if (al < hw && asl > 0.02) {
-            const need = Math.max(DECK_H, a.y + a.h + DECK_T - sh.lift) + 0.02 - ryE;
+            const need = Math.max(best.g + DECK_H, a.y + a.h + DECK_T - sh.lift) + 0.02 - ryE;
             if (need > 0) { const q = need / asl; if (q < p) { p = q; const sgl = best.sl > 0 ? 1 : -1; ux = best.tx * sgl; uz = best.tz * sgl; } }
           }
           a.x += ux * p; a.z += uz * p; moved = true; note(ux, uz, p, { road: true });
