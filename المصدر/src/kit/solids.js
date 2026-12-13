@@ -139,7 +139,7 @@ export function buildArea(a, index = 0) {
   } else {
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
   }
-  const cut = hill ? {} : { cut: true };                          // المسطّحة تنفتح فوق الأودية؛ التلّ والوادي سطحان قائمان بذاتهما
+  const cut = hill ? { cut: 'tun' } : { cut: true };              // المسطّحة تنفتح فوق الأودية وخنادق الأنفاق؛ التلّ والوادي لخنادق الأنفاق فقط
   const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut }));
   if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله (وجدار الوادي على قاعه)
   if (RT && RT.marks && a.shape !== 'circle' && !hill) {                 // الخطوط على طول الضلع الأطول

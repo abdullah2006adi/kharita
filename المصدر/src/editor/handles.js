@@ -235,9 +235,9 @@ function roadHandles(r) {
   const sp = r.points[ed.selPoint];
   if (sp) {
     let y0 = 0, v0 = null;
-    H('lift', () => [sp[0], sp[1] + lift, sp[2]], { icon: 'arrow-fat-up', off: [0, -46], title: 'اسحب للأعلى ليرتفع الطريق',
+    H('lift', () => [sp[0], sp[1] + lift, sp[2]], { icon: 'arrow-fat-up', off: [0, -46], title: r.tunnel ? 'اسحب للأعلى ليرتفع الطريق، وللأسفل لينزل تحت الأرض' : 'اسحب للأعلى ليرتفع الطريق',
       start(ev) { y0 = sp[1]; v0 = verticalHit(ev.ray, sp[0], sp[2]); },
-      drag(ev) { const v = verticalHit(ev.ray, sp[0], sp[2]); if (v === null || v0 === null) return; sp[1] = clamp(snap(y0 + v - v0, 0.5), 0, 80); touch(r, 'roads', true); }, end: done,
+      drag(ev) { const v = verticalHit(ev.ray, sp[0], sp[2]); if (v === null || v0 === null) return; sp[1] = clamp(snap(y0 + v - v0, 0.5), r.tunnel ? -200 : 0, 80); touch(r, 'roads', true); }, end: done,
       tip: () => 'الارتفاع ' + r2(sp[1]) + ' م' });
   }
   const sh = ed.world.shapeOf(r);

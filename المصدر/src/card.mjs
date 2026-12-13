@@ -37,7 +37,7 @@ world — الأرض والجو
 
 roads — طريق منحنٍ ناعم يمرّ بالنقاط كلها
 {"type":"asphalt","width":12,"closed":true,"points":[[x,y,z],[x,y,z],[x,y,z]]}
-- type: ${Object.keys(ROAD_TYPES).map((k) => `${k} (${ROAD_TYPES[k].name})`).join(' | ')} · closed: حلقة مغلقة · "rails":false يزيل حواجز الجسر
+- type: ${Object.keys(ROAD_TYPES).map((k) => `${k} (${ROAD_TYPES[k].name})`).join(' | ')} · closed: حلقة مغلقة · "rails":false يزيل حواجز الجسر · "tunnel":true نفق: نقاطه يجوز أن تنزل تحت الصفر (y سالب)؛ حيث تعلوه الأرض بأكثر من 6.8 م يصير نفقاً مغطّى (جداران وسقف ومصابيح، والأرض فوقه سليمة)، وحيث تعلوه بأقل يصير خندقاً مكشوفاً بين جدارين، ويُفتح له مدخل في جانب التلّ إن مرّ في تلّ
 - للأسفلت: lanes عدد المسارات في كل اتجاه (1–6، الافتراضي 1) · center خط الوسط: ${Object.keys(ROAD_CENTERS).map((k) => `${k} (${ROAD_CENTERS[k].name})`).join(' | ')}، الافتراضي dash
 - النماذج الجاهزة: ${Object.values(ROAD_PRESETS).filter((P) => P.lanes).map((P) => `${P.name} = width ${P.width}, lanes ${P.lanes}, center ${P.center}`).join(' · ')}
 - "ground": اسم نوع أرض (كأنواع ground في world، مثل sand) يجعل سطح الطريق بخامته؛ الخطوط تظهر على الأسفلت فقط، والرمل يتطاير عليه كالمساحة

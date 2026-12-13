@@ -53,7 +53,7 @@ export function surfaceMat(texName, hex, offset = 0, extra) {
     if (soft) softLook(m, !!ruts);
     if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
     if (back) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 8; }   // أرض ما خلف الحدود: تحت أرض العالم دائماً
-    if (cut) cutLook(m);
+    if (cut) cutLook(m, cut !== 'tun');
     return m;
   });
 }
@@ -205,26 +205,37 @@ export function basicMat(hex, opts = {}) {
 }
 
 /**
- * الأودية: الأرض المسطّحة (أرض العالم وما خلف حدوده والمساحات المسطّحة) تنفتح فوق كل وادٍ فيُرى حوضه تحتها.
- * القائمة مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات): لكل وادٍ [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟]
+ * الأودية والأنفاق: الأرض المسطّحة (أرض العالم وما خلف حدوده والمساحات المسطّحة) تنفتح فوق كل وادٍ فيُرى حوضه تحتها،
+ * وكلّ أرضٍ (ومعها التلال والأودية) تنفتح داخل صناديق خندق النفق فيُرى الطريق النازل بين جداريه.
+ * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والطرق):
+ * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · قطعة الخندق [x0، y0، z0، نصف العرض] و[x1، y1، z1، ارتفاع الصندوق فوق الطريق]
  */
-export const CUT_MAX = 24;
-export const CUT_U = { uCutN: { value: 0 }, uCutA: { value: Array.from({ length: CUT_MAX }, () => new THREE.Vector4()) }, uCutB: { value: Array.from({ length: CUT_MAX }, () => new THREE.Vector4()) } };
-function cutLook(m) {
+export const CUT_MAX = 16, TUN_MAX = 48;
+const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
+export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX) };
+function cutLook(m, valleys) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
-  m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-cut';
+  m.customProgramCacheKey = () => (key ? key.call(m) : '') + (valleys ? '-cut' : '-tcut');
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
     Object.assign(sh.uniforms, CUT_U);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCutW;')
-      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vCutW; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}];`)
+varying vec3 vCutW; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}];`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-for (int i = 0; i < ${CUT_MAX}; i++) {
+${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (i >= uCutN) break;
-  vec2 d = vCutW - uCutA[i].xy; vec2 l = vec2(d.x * uCutA[i].z - d.y * uCutA[i].w, d.x * uCutA[i].w + d.y * uCutA[i].z) / uCutB[i].xy;
+  vec2 d = vCutW.xz - uCutA[i].xy; vec2 l = vec2(d.x * uCutA[i].z - d.y * uCutA[i].w, d.x * uCutA[i].w + d.y * uCutA[i].z) / uCutB[i].xy;
   if (uCutB[i].z > 0.5 ? dot(l, l) < 1.0 : max(abs(l.x), abs(l.y)) < 1.0) discard;
+}` : ''}
+for (int i = 0; i < ${TUN_MAX}; i++) {
+  if (i >= uTunN) break;
+  vec2 a = uTunA[i].xz, ab = uTunB[i].xz - a; float L2 = max(dot(ab, ab), 1e-6), t = dot(vCutW.xz - a, ab) / L2;
+  if (t < 0.0 || t > 1.0) continue;
+  vec2 q = a + ab * t; if (length(vCutW.xz - q) > uTunA[i].w) continue;
+  float ry = mix(uTunA[i].y, uTunB[i].y, t);
+  if (vCutW.y > ry - 0.8 && vCutW.y < ry + uTunB[i].w) discard;
 }`);
   };
 }

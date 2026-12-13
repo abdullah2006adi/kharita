@@ -134,12 +134,14 @@ export function normalizeMap(raw) {
 
   for (const r of raw.roads || []) {
     if (!r || !Array.isArray(r.points)) continue;
-    const pts = r.points.map(p3).filter(Boolean); if (pts.length < 2) continue;
+    const tun = r.tunnel === true;                                       // نفق: نقاطه تنزل تحت الأرض (ارتفاع سالب)
+    const pts = r.points.map((p) => (tun && Array.isArray(p) && p.length >= 3 && p.every(isNum) ? [p[0], Math.max(-1000, p[1]), p[2]] : p3(p))).filter(Boolean); if (pts.length < 2) continue;
     const type = ROAD_TYPES[r.type] ? r.type : 'asphalt';
     const rd = { ...r, _id: newId(), type, width: Math.max(2, Math.min(60, num(r.width, ROAD_TYPES[type].width))), closed: !!r.closed && pts.length >= 3, points: pts };
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
     if (rd.center !== undefined && (!ROAD_CENTERS[rd.center] || rd.center === 'dash')) delete rd.center;
     if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;
+    if (tun) rd.tunnel = true; else delete rd.tunnel;
     if (rd.edge !== 'soft' && rd.edge !== 'sharp') delete rd.edge;          // الأطراف: ناعمة تذوب في الأرض، أو حادّة، أو (بلا قيمة) تلقائية: تذوب حيث يلاقي الطريق رملاً
     if (Number.isFinite(+r.z) && r.z !== null && r.z !== '') rd.z = +r.z; else delete rd.z;   // رتبة الطبقة بين الطرق والمساحات
     m.roads.push(rd);
@@ -192,7 +194,7 @@ function js(v) {
   return 'null';
 }
 const ORDER = {
-  roads: ['type', 'width', 'closed', 'rails', 'z', 'points'],
+  roads: ['type', 'width', 'closed', 'rails', 'tunnel', 'z', 'points'],
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
   walls: ['from', 'to', 'height', 'thick', 'y', 'color', 'style'],
   areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color', 'z'],
@@ -200,7 +202,7 @@ const ORDER = {
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
 const SKIP = {
-  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false),
+  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'tunnel' && !v),
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
   walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain'),
   areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !v) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),

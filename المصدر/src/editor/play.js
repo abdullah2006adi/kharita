@@ -47,7 +47,7 @@ export function startPlay(mode, at) {
   if (document.activeElement) document.activeElement.blur();
   ed.playing = true; P.mode = mode; document.body.classList.add('playing');
   P.saved = { fov: ed.camera.fov, near: ed.camera.near };
-  ed.world.layers.markers.visible = false; ed.helpers.visible = false;
+  ed.world.layers.markers.visible = false; ed.helpers.visible = false; ed.world.setEditOnly(false);
   P.phys = new Physics(ed.world); P.K = {}; P.joy.x = P.joy.y = 0; P.pushed.clear(); P.flying = [];
   // الأجسام التي «تتزحزح مع قوة الاصطدام»: صناديق صلبة بأوزانها، تدفعها السيارة والماشي
   P.bodies = new Bodies(ed.world, P.phys);
@@ -80,7 +80,7 @@ export function stopPlay() {
   for (const e of P.pushed) ed.world.refresh('objects', e); P.pushed.clear();
   if (P.bodies) { for (const e of P.bodies.moved) ed.world.refresh('objects', e); P.bodies = null; }   // تعود الأجسام إلى أماكنها في الخريطة
   if (P.fx) { P.fx.dispose(); P.fx = null; }
-  ed.world.layers.markers.visible = true; ed.helpers.visible = true;
+  ed.world.layers.markers.visible = true; ed.helpers.visible = true; ed.world.setEditOnly(true);
   ed.camera.fov = P.saved.fov; ed.camera.near = P.saved.near; ed.camera.rotation.order = 'XYZ'; ed.camera.updateProjectionMatrix();
   clear($('play')); rig.apply(); ed.emit('play'); ed.invalidate();
 }

@@ -2,7 +2,7 @@
 // يستعمله المحرّر واللعبتان معاً، فما تراه في المحرّر هو ما يظهر في اللعبة.
 import * as THREE from 'three';
 import { KINDS, GROUNDS } from './format.js';
-import { RoadShape, buildRoad, DECK_H, DECK_T, pavedRoad } from './road.js';
+import { RoadShape, buildRoad, DECK_H, DECK_T, TUN_H, TUN_ROOF, pavedRoad } from './road.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
 import { LIBRARY } from './library.js';
@@ -11,7 +11,7 @@ import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
 import { hillAt, hillH, waterDepthAt, WATER_DEPTH, waterBank } from './terrain.js';
-import { CUT_U, CUT_MAX } from './materials.js';
+import { CUT_U, CUT_MAX, TUN_MAX } from './materials.js';
 import { ROAD_PRESETS } from './format.js';
 
 registerPrefabs(LIBRARY, true);
@@ -112,6 +112,12 @@ export class World {
       A[n].set(a.pos[0], a.pos[1], Math.cos(rot), Math.sin(rot)); B[n].set(Math.max(0.01, a.size[0] / 2 * k - 0.01), Math.max(0.01, a.size[1] / 2 * k - 0.01), circ ? 1 : 0, 0); n++;
     }
     CUT_U.uCutN.value = n;
+    let t = 0; const TA = CUT_U.uTunA.value, TB = CUT_U.uTunB.value;
+    if (this.map) for (const r of this.map.roads) {
+      const v = this.views.get(r._id), tu = v && v.shape && v.shape.tun; if (!tu) continue;
+      for (const c of tu.cut) { if (t >= TUN_MAX) break; TA[t].set(c[0], c[1], c[2], c[6]); TB[t].set(c[3], c[4], c[5], c[7]); t++; }
+    }
+    CUT_U.uTunN.value = t;
   }
   clear() { for (const v of this.views.values()) disposeObject(v.obj); this.views.clear(); CUT_U.uCutN.value = 0; }
   dispose() { this.clear(); this.scene.remove(this.root); }
@@ -144,19 +150,43 @@ export class World {
    * إن كان عند مستواها فقط، لا تحتها: فمن تحت الجسر لا يُرفع إلى سطحه ما دامت البلاطة (سماكتها DECK_T) فوقه
    */
   groundY(x, z, yMax = Infinity, yBase) {
-    let best = this.terrainY(x, z);
+    const T = this.terrainY(x, z);
     const roads = this.map.roads, yM = yBase === undefined ? yMax : Math.min(yMax, yBase + DECK_T + 0.15);
+    let best = -Infinity, tun = -Infinity;
     for (let i = 0; i < roads.length; i++) {
       const v = this.views.get(roads[i]._id); if (!v) continue;
-      const h = v.shape.heightAt(x, z, yM); if (h !== null && h > best) best = h;
+      const h = v.shape.heightAt(x, z, yM); if (h === null) continue;
+      if (h > best) best = h; if (v.shape.tun && h > tun) tun = h;
     }
-    return best;
+    // داخل النفق: الأرض فوقه (سقفه أو التلّ) ليست أرضاً لمن تحته — يقف على طريق النفق. وفي الخندق المفتوح لا أرض أصلاً،
+    // وحيث تعلو الأرض طريقَ النفق بقليل (أول الخندق) فالطريق محفورٌ فيها
+    if (tun > -Infinity && (T > yMax + 0.3 || T < tun + 0.4 || this.inTrench(x, z, T))) return best;
+    return Math.max(T, best);
+  }
+  /** ما يظهر في المحرّر وحده (مسار النفق فوق الأرض): يُخفى في اللعب */
+  setEditOnly(on) { this._edit = on; for (const v of this.views.values()) if (v.kind === 'roads' && v.obj) v.obj.traverse((c) => { if (c.userData.editOnly) c.visible = on && !!this.opts.markers; }); }
+  /** هل الأرض عند (x,z) وارتفاعها T منفتحةٌ في خندق نفق (داخل صناديق فتح الأرض)؟ */
+  inTrench(x, z, T) {
+    for (const r of this.map.roads) {
+      const v = this.views.get(r._id), tu = v && v.shape && v.shape.tun; if (!tu) continue;
+      for (const c of tu.cut) {
+        const ax = c[3] - c[0], az = c[5] - c[2], L2 = ax * ax + az * az || 1e-9, t = ((x - c[0]) * ax + (z - c[2]) * az) / L2;
+        if (t < 0 || t > 1) continue;
+        const qx = c[0] + ax * t - x, qz = c[2] + az * t - z, ry = c[1] + (c[4] - c[1]) * t;
+        if (qx * qx + qz * qz <= c[6] * c[6] && T > ry - 0.8 && T < ry + c[7]) return true;
+      }
+    }
+    return false;
   }
   /** أخفض بطن بلاطة جسر فوق الارتفاع y عند (x,z)، أو Infinity (الردم تحت DECK_H صلبٌ إلى الأرض: لا بطن له) */
   ceilY(x, z, y) {
     let best = Infinity;
     for (const r of this.map.roads) {
       const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      if (v.shape.tun) {                                         // سقف النفق حيث الأرض فوقه
+        const h = v.shape.heightAt(x, z, y + 0.5); if (h !== null && h <= y + 0.5 && this.terrainY(x, z) >= h + TUN_H + TUN_ROOF - 0.1 && h + TUN_H >= y - 0.05) best = Math.min(best, h + TUN_H - v.shape.lift);
+        continue;
+      }
       const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
     }
     return best;
@@ -230,7 +260,7 @@ export class World {
     let o = null;
     if (kind === 'roads') {
       if (!v.shape) v.shape = new RoadShape(e);
-      v.layer = this.rankOf(e); o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), rank: v.layer, onOtherRoad: this._other, groundAt: this._groundAt, pavedAt: this._paved });
+      v.layer = this.rankOf(e); o = buildRoad(v.shape, { index: this.map.roads.indexOf(e), rank: v.layer, onOtherRoad: this._other, groundAt: this._groundAt, pavedAt: this._paved, terrainAt: (px, pz) => this.terrainY(px, pz) });
     } else if (kind === 'buildings') {
       o = buildBuilding(e);
       o.position.set(e.pos[0], e.pos.length === 3 ? e.pos[1] : this.footY('buildings', e), e.pos[e.pos.length - 1]); o.rotation.y = (e.rot || 0) * DEG;
@@ -250,7 +280,7 @@ export class World {
       if (!this.opts.markers) { v.sig = JSON.stringify(e); return v; }
       o = buildMarker(e, this.groundY);
     }
-    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; }
+    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (kind === 'roads') { const sh = this.opts.markers && this._edit !== false; o.traverse((c) => { if (c.userData.editOnly) c.visible = sh; }); } }
     v.sig = JSON.stringify(e);
     return v;
   }

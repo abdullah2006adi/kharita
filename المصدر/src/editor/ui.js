@@ -113,14 +113,16 @@ function selSpecs() {
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => e.width, set: (v) => { e.width = v; D.road.width = v; } });
     if (e.points.length >= 3) S.push({ t: 'toggle', icon: 'infinity', label: 'حلقة مغلقة', get: () => !!e.closed, set: (v) => { e.closed = v; } });
     S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
+    S.push({ t: 'toggle', icon: 'subway', label: 'نفق', title: 'نفق: أنزل نقاط الطريق تحت الصفر فيدخل تحت الأرض بجدران وسقف، أو مرّره في تلّ فيُفتح له مدخل', get: () => !!e.tunnel,
+      set: (v) => { if (v) e.tunnel = true; else { delete e.tunnel; for (const q of e.points) if (q[1] < 0) q[1] = 0; } } });
     const p = e.points[ed.selPoint];
     if (p) {
-      S.push({ t: 'sep' }, { t: 'step', label: 'ارتفاع النقطة', unit: ' م', step: 0.5, min: 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
+      S.push({ t: 'sep' }, { t: 'step', label: e.tunnel ? 'ارتفاع النقطة (سالب: تحت الأرض)' : 'ارتفاع النقطة', unit: ' م', step: 0.5, min: e.tunnel ? -200 : 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
     S.push(...layerBtns([e]));
     tail();
-    if (showNums && p) S.push({ t: 'nums', fields: [{ label: 'x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'z', get: () => p[2], set: (v) => { p[2] = v; } }, { label: 'الارتفاع y', get: () => p[1], set: (v) => { p[1] = Math.max(0, v); } }] });
+    if (showNums && p) S.push({ t: 'nums', fields: [{ label: 'x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'z', get: () => p[2], set: (v) => { p[2] = v; } }, { label: 'الارتفاع y', get: () => p[1], set: (v) => { p[1] = Math.max(e.tunnel ? -200 : 0, v); } }] });
   } else if (k === 'buildings') {
     S.push({ t: 'chips', label: 'الشكل', options: C.sh, get: () => e.shape, set: (v) => { e.shape = v; D.building.shape = v; if (v === 'ramp' && e.style === 'windows') e.style = 'plain'; } });
     S.push({ t: 'chips', label: 'الجدران', options: C.st, get: () => e.style, set: (v) => { e.style = v; D.building.style = v; } });
