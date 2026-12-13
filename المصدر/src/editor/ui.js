@@ -214,6 +214,8 @@ function toolSpecs() {
     { t: 'chips', label: 'الستايل', options: STY, get: () => areaSty(D.area), set: (v) => styToArea(v, D.area) },
     { t: 'chips', label: 'الشكل', options: C.ash, get: () => D.area.shape, set: (v) => { D.area.shape = v; } },
     ...areaExtra(D.area, { t: 'step', label: 'تلّ أو وادٍ', step: 0.5, min: -hillMax(), max: hillMax(), fmt: HILL, get: () => D.area.height || 0, set: (v) => { D.area.height = v; } })];
+  if (t === 'relief') return [{ t: 'chips', label: 'الشكل', options: C.ash, get: () => D.relief.shape, set: (v) => { D.relief.shape = v; } },
+    { t: 'num', label: 'الارتفاع عند الضغط دون سحب', unit: 'م', step: 0.5, min: -hillMax(), max: hillMax(), title: 'موجب لتلّ، سالب لوادٍ', note: 'وبالسحب: حدّد الجزء ثم حرّك الماوس للأعلى أو للأسفل', get: () => D.relief.height, set: (v) => { D.relief.height = v; } }];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
   return [];

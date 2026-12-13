@@ -4,7 +4,7 @@ import { ed, snap } from './core.js';
 import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
 import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked } from './actions.js';
 import { revert } from './history.js';
-import { ROAD_TYPES, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG } from '../kit/index.js';
+import { ROAD_TYPES, GROUNDS, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG } from '../kit/index.js';
 import { toast, tip } from './dom.js';
 
 /** خصائص طريق جديد من الإعدادات الحالية (النموذج المختار) */
@@ -205,7 +205,7 @@ const roadTool = {
 };
 
 // ---------------- المبنى: اسحب القاعدة ثم ارفع ----------------
-function baseDrag(kind, make, sizeIdx) {
+function baseDrag(kind, make, sizeIdx, lift) {
   return {
     st: null,
     down(ev) {
@@ -236,16 +236,17 @@ function baseDrag(kind, make, sizeIdx) {
       }
       if (st.e.size[0] < 1 && st.e.size[sizeIdx] < 1) { revert(); this.st = null; return; }
       select(st.e, kind);
-      if (kind === 'buildings' && ev.type === 'mouse') { st.phase = 'height'; hint(); } else { commit(); this.st = null; hint(); }
+      if ((kind === 'buildings' || lift) && ev.type === 'mouse') { st.phase = 'height'; if (lift) { const f = ed.world.frame(st.e); st.v0 = f ? verticalHit(ev.ray, f.x, f.z) : null; st.h0 = 0; } hint(); } else { commit(); this.st = null; hint(); }
     },
     hover(ev) {
       ed.lastGround = ev.ground;
       const st = this.st; if (!st || st.phase !== 'height') return;
       const f = ed.world.frame(st.e); if (!f) { this.st = null; return; }   // حُذف المبنى (بتراجع مثلاً) أثناء رفعه
       const v = verticalHit(ev.ray, f.x, f.z); if (v === null) return;
+      if (lift) { if (st.v0 === null || st.v0 === undefined) st.v0 = v; const h = lift(st.e, v - st.v0 + (st.h0 || 0)); touch(st.e, kind); tip(h > 0 ? 'تلّ ' + r2(h) + ' م' : h < 0 ? 'وادٍ ' + r2(-h) + ' م' : 'سهل — حرّك للأعلى أو للأسفل', ev); return; }
       st.e.size[1] = clamp(snap(v - f.y, 0.5), 0.5, 400); touch(st.e, kind); tip('الارتفاع ' + r2(st.e.size[1]) + ' م', ev);
     },
-    finish() { tip(); const st = this.st; this.st = null; if (st && st.e) { if (kind === 'buildings') ed.defaults.building.height = st.e.size[1]; commit(); ed.emit('select'); } hint(); },
+    finish() { tip(); const st = this.st; this.st = null; if (st && st.e) { if (kind === 'buildings' && !lift) ed.defaults.building.height = st.e.size[1]; if (lift && !st.e.height) { revert(); hint(); return; } commit(); ed.emit('select'); } hint(); },
     cancel() { this.st = null; revert(); },
     exit() { if (this.st) this.finish(); },
     key(e) { if (this.st && this.st.phase === 'height' && (e.key === 'Enter' || e.key === 'Escape')) { this.finish(); return true; } },
@@ -391,7 +392,19 @@ const paintTool = {
   exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
 };
 
-export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, areaTool, objectTool, markerTool, paintTool, eraseTool];
+// ---------------- التضاريس: حدّد جزءاً من الأرض (فوق أي مساحة) ثم ارفعه تلّاً أو اخفضه وادياً ----------------
+// الجزء الجديد مساحةٌ بنوع الأرض التي تحته ولونها، فيبدو أن الأرض نفسها ارتفعت أو انخفضت
+const reliefTool = {
+  id: 'relief', name: 'تضاريس', icon: 'mountains',
+  ...baseDrag('areas', (a, w, d) => {
+    const under = ed.world.areaAt(a[0], a[1]), key = ed.world.groundKeyAt(a[0], a[1]), D = ed.defaults.relief;
+    const type = key === 'water' || !GROUNDS[key] ? 'sand' : key, col = under ? under.color : (key === ed.map.world.ground ? ed.map.world.groundColor : null);
+    const h = D.height || 0;
+    return { type, ...(under && under.road ? { road: under.road } : {}), ...(col ? { color: col } : {}), shape: D.shape, pos: [a[0], a[1]], size: [w || 40, d || 40], ...(h ? { height: h } : {}), rot: 0 };   // باللمس (بلا مرحلة رفع) يبقى بالارتفاع الافتراضي، ويُعدَّل بسهمه
+  }, 1, (e, v) => { const h = snap(v, 0.5); if (h) e.height = h; else delete e.height; ed.defaults.relief.height = h || ed.defaults.relief.height; return h; }),
+  hint() { return this.st && this.st.phase === 'height' ? 'حرّك الماوس للأعلى ليصير تلّاً، أو للأسفل ليصير وادياً، ثم اضغط للتثبيت' : 'اسحب على الأرض لتحدّد الجزء الذي تريد رفعه أو خفضه'; },
+};
+export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, areaTool, reliefTool, objectTool, markerTool, paintTool, eraseTool];
 export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; ed.setTool = setTool; }
 export function setTool(id) {
   if (ed.tool === id) return;
