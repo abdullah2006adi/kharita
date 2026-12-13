@@ -10,7 +10,7 @@ import { buildModel } from './models.js';
 import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
-import { hillAt, hillH, waterDepthAt, WATER_DEPTH, waterBank } from './terrain.js';
+import { hillAt, hillMeshAt, hillH, waterDepthAt, WATER_DEPTH, waterBank } from './terrain.js';
 import { CUT_U, CUT_MAX, TUN_MAX } from './materials.js';
 import { ROAD_PRESETS } from './format.js';
 
@@ -19,8 +19,9 @@ registerPrefabs(LIBRARY, true);
 export class World {
   /** opts.markers: أظهِر علامات اللعب (في المحرّر فقط) */
   constructor(scene, opts = {}) {
-    this.scene = scene; this.opts = opts;
-    this._terr = (x, z) => this.terrainY(x, z);                   // الشارع مطبوع على الأرض
+    this.scene = scene; this.opts = opts; this.cutU = CUT_U;      // قائمة فتحات الأرض التي يرسم منها الظلّ (للفحص)
+    // الشارع مطبوع على الأرض؛ وعلى التلّ والوادي يعلوها بضعة سنتيمترات زيادة (مثلثاته ومثلثات الأرض لا تتطابق بين الرؤوس)
+    this._terr = (x, z) => { const t = this.terrainY(x, z); return t + 0.08 * Math.min(1, Math.abs(t) / 0.5); };
     this.root = new THREE.Group(); this.root.name = 'map'; scene.add(this.root);
     this.layers = {};
     for (const k of KINDS) { const g = new THREE.Group(); g.name = k; this.root.add(g); this.layers[k] = g; }
@@ -126,7 +127,7 @@ export class World {
   /** ارتفاع الأرض نفسها عند (x,z): 0 في السهل، وارتفاع التلّ فوق التلال، وعمق الوادي (سالباً) في الأودية (دون الطرق) */
   terrainY(x, z) {
     let best = 0, low = 0; const A = this.map ? this.map.areas : null; if (!A) return 0;
-    for (let i = 0; i < A.length; i++) { const a = A[i]; if (a.height) { const h = hillAt(a, x, z); if (h > best) best = h; else if (h < low) low = h; } }
+    for (let i = 0; i < A.length; i++) { const a = A[i]; if (a.height) { const h = hillMeshAt(a, x, z); if (h > best) best = h; else if (h < low) low = h; } }   // من المثلثات المرسومة
     return best + low;
   }
   /** أعلى قمة تلّ في الخريطة (0 إن لم يكن فيها تلال) */
@@ -162,10 +163,23 @@ export class World {
     // داخل النفق: الأرض فوقه (سقفه أو التلّ) ليست أرضاً لمن تحته — يقف على طريق النفق. وفي الخندق المفتوح لا أرض أصلاً،
     // وحيث تعلو الأرض طريقَ النفق بقليل (أول الخندق) فالطريق محفورٌ فيها
     if (tun > -Infinity && (T > yMax + 0.3 || T < tun + 0.4 || this.inTrench(x, z, T))) return best;
+    // تحت الأرض قرب نفقٍ (خارج عرض طريقه، في الصخر حوله): لا يُرفع إلى سطح الأرض فوقه أبداً — أرضه أرض النفق
+    if (T > yMax + 0.3 && best === -Infinity) { const g = this.tunnelNear(x, z, yMax); if (g !== null) return g; }
     return Math.max(T, best);
   }
   /** ما يظهر في المحرّر وحده (مسار النفق فوق الأرض): يُخفى في اللعب */
   setEditOnly(on) { this._edit = on; for (const v of this.views.values()) if (v.kind === 'roads' && v.obj) v.obj.traverse((c) => { if (c.userData.editOnly) c.visible = on && !!this.opts.markers; }); }
+  /** أرض أقرب نفقٍ تحت yMax حول (x,z) إلى 8 م من حافته، أو null */
+  tunnelNear(x, z, yMax) {
+    let best = null, bd = Infinity;
+    for (const r of this.map.roads) {
+      const v = this.views.get(r._id), sh = v && v.shape; if (!sh || !sh.tun) continue;
+      const L = sh.locate(x, z, 10); if (!L) continue;
+      const d = L.dist, y = L.y + sh.lift;
+      if (d < sh.hw + 8 && y <= yMax && d < bd) { bd = d; best = y; }
+    }
+    return best;
+  }
   /** هل الأرض عند (x,z) وارتفاعها T منفتحةٌ في خندق نفق (داخل صناديق فتح الأرض)؟ */
   inTrench(x, z, T) {
     for (const r of this.map.roads) {
@@ -223,7 +237,7 @@ export class World {
       const k = this.rankOf(r); if (k > rr) { rr = k; road = r; rh = h; rs = v.shape; }
     }
     const ty = this.terrainY(x, z), a = y > ty + 0.5 ? null : this.areaAt(x, z);
-    if (road && (!a || rh > ty + 0.3 || rr > this.rankOf(a))) return { kind: 'roads', e: road, shape: rs };
+    if (road && (!a || rh > ty + 0.3 || rr > this.rankOf(a) || (rs.tun && rh < ty - 0.2))) return { kind: 'roads', e: road, shape: rs };   // طريق النفق تحت الأرض: هو السطح لا الرمل فوقه
     return a ? { kind: 'areas', e: a } : null;
   }
   surfaceAt(x, z, y = 0, info) {                          // info (اختياري): يُملأ info.color بلون التلوين الخاص لذلك السطح إن وُجد
@@ -281,7 +295,7 @@ export class World {
       if (!this.opts.markers) { v.sig = JSON.stringify(e); return v; }
       o = buildMarker(e, this.groundY);
     }
-    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (kind === 'roads') { const sh = this.opts.markers && this._edit !== false; o.traverse((c) => { if (c.userData.editOnly) c.visible = sh; }); } }
+    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (kind === 'roads') { const sh = this.opts.markers && this._edit !== false; o.traverse((c) => { if (c.userData.editOnly) c.visible = sh; }); if (v.shape && (v.shape.tun || v._tun)) this._cuts(); v._tun = !!(v.shape && v.shape.tun); } }
     v.sig = JSON.stringify(e);
     return v;
   }
@@ -317,7 +331,7 @@ export class World {
   }
   refreshAllRoads() { for (const r of this.map.roads) this._shape(r); for (const r of this.map.roads) this._build('roads', r); this.restick(); }
   refreshEnv() { this.env.apply(this.map.world); for (const r of this.map.roads) if (!r.edge) this._build('roads', r); }
-  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') { this._roadsNear(e, v.box2); this.relayer(); this._cuts(); } } }
+  remove(e) { const v = this.views.get(e._id); if (v) { disposeObject(v.obj); this.views.delete(e._id); if (v.hill) this.restick(); if (v.kind === 'areas') { this._roadsNear(e, v.box2); this.relayer(); this._cuts(); } else if (v._tun) this._cuts(); } }
   /** بعد تغيير ترتيب المساحات (أو حذف إحداها): يُعاد بناء ما تغيّرت طبقته */
   relayer() {
     if (!this.map) return; this._ranks();

@@ -48,7 +48,7 @@ export class Physics {
     }
     for (const r of map.roads) {                                    // جدران النفق وخندقه
       const v = w.views.get(r._id), tu = v && v.shape && v.shape.tun; if (!tu) continue;
-      for (const q of tu.walls) addBox(q.cx, q.cz, q.len, 0.25, q.ang, q.y0, q.y1, { ref: r });
+      for (const q of tu.walls) addBox(q.cx, q.cz, q.len, q.hd || 0.25, q.ang, q.y0, q.y1, { ref: r });
     }
     for (const wl of map.walls) { const f = wallFrame(wl), y0 = (wl.y || 0) + w.footY('walls', wl); addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); }
     for (const o of map.objects) {

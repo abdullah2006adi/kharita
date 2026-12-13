@@ -32,6 +32,42 @@ export function hillAt(a, x, z) {
   return hillLocal(a, dx * c - dz * s, dx * s + dz * c, H);
 }
 
+/** دقّة شبكة المجسّم: الدائرة [حلقات، قطاعات]، والمستطيل [أعمدة، صفوف] — يقرؤها المجسّم ودالّة ارتفاعه معاً */
+export function hillRes(a) {
+  const hw = a.size[0] / 2, hd = a.size[1] / 2;
+  if (a.shape === 'circle') return [Math.max(8, Math.min(90, Math.round(Math.min(hw, hd) / 1.5))), Math.max(64, Math.min(192, Math.round(Math.PI * 2 * Math.max(hw, hd) / 6)))];
+  const seg = (len) => Math.max(10, Math.min(160, Math.round(len / 1.5)));
+  return [seg(a.size[0]), seg(a.size[1])];
+}
+/**
+ * ارتفاع السطح المرسوم نفسه عند (x, z): من مثلثات المجسّم لا من المنحنى — فلا يختلف ما يُرى عمّا تقف عليه السيارة والشارع
+ * (في التلّ أو المنخفض الواسع يبعد المثلث المستقيم عن المنحنى عشرات السنتيمترات: كان يدفن الشارع ويُغرق السيارة)
+ */
+export function hillMeshAt(a, x, z) {
+  const H = hillH(a); if (!H) return 0;
+  const hw = a.size[0] / 2, hd = a.size[1] / 2, dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot);
+  const lx = dx * c - dz * s, lz = dx * s + dz * c, f = (px, pz) => hillLocal(a, px, pz, H);
+  const tri = (ax, az, bx, bz, cx, cz) => {                     // ارتفاع النقطة في مستوى المثلث
+    const ha = f(ax, az), hb = f(bx, bz), hc = f(cx, cz), d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+    if (Math.abs(d) < 1e-12) return ha;
+    const l1 = ((bz - cz) * (lx - cx) + (cx - bx) * (lz - cz)) / d, l2 = ((cz - az) * (lx - cx) + (ax - cx) * (lz - cz)) / d;
+    return l1 * ha + l2 * hb + (1 - l1 - l2) * hc;
+  };
+  if (a.shape === 'circle') {
+    const u = lx / hw, v = lz / hd, rho = Math.hypot(u, v); if (rho >= 1) return 0;
+    const [nr, ns] = hillRes(a), th = ((Math.atan2(u, v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), j = Math.min(ns - 1, Math.floor(th / (Math.PI * 2) * ns)), k = Math.min(nr - 1, Math.floor(rho * nr));
+    const V = (kk, jj) => { const an = (jj % ns) / ns * Math.PI * 2, r = kk / nr; return [Math.sin(an) * hw * r, Math.cos(an) * hd * r]; };
+    if (k === 0) { const A = V(1, j), B = V(1, j + 1); return tri(A[0], A[1], B[0], B[1], 0, 0); }
+    const A = V(k + 1, j), B = V(k + 1, j + 1), C = V(k, j + 1), D = V(k, j);
+    // القطعة بين القطر (k+1,j)–(k,j+1): المثلثان كما في المجسّم
+    const side = (C[0] - A[0]) * (lz - A[1]) - (C[1] - A[1]) * (lx - A[0]), sB = (C[0] - A[0]) * (B[1] - A[1]) - (C[1] - A[1]) * (B[0] - A[0]);
+    return side * sB >= 0 ? tri(A[0], A[1], B[0], B[1], C[0], C[1]) : tri(A[0], A[1], C[0], C[1], D[0], D[1]);
+  }
+  if (Math.abs(lx) >= hw || Math.abs(lz) >= hd) return 0;
+  const [nx, nz] = hillRes(a), fu = (lx + hw) / (2 * hw) * nx, fv = (lz + hd) / (2 * hd) * nz, i = Math.min(nx - 1, Math.floor(fu)), j = Math.min(nz - 1, Math.floor(fv));
+  const X = (ii) => -hw + 2 * hw * ii / nx, Z = (jj) => -hd + 2 * hd * jj / nz;
+  return fv - j >= fu - i ? tri(X(i), Z(j), X(i), Z(j + 1), X(i + 1), Z(j + 1)) : tri(X(i), Z(j), X(i + 1), Z(j + 1), X(i + 1), Z(j));
+}
 /** مجسّم التلّ: شبكة تتبع الارتفاع، بأسطح ناعمة (اتجاهات محسوبة من الميل) وخامة مفروشة من فوق. t: مقاس بلاطة الخامة بالمتر */
 export function hillGeometry(a, t) {
   const H = hillH(a), hw = a.size[0] / 2, hd = a.size[1] / 2, P = [], N = [], U = [], I = [];
@@ -40,14 +76,14 @@ export function hillGeometry(a, t) {
     P.push(lx, hillLocal(a, lx, lz, H), lz); N.push(-s[0] / l, 1 / l, -s[1] / l); U.push(lx / t, lz / t);
   };
   if (a.shape === 'circle') {
-    const nr = Math.max(8, Math.min(40, Math.round(Math.min(hw, hd) / 1.5))), ns = 64;
+    const [nr, ns] = hillRes(a);
     put(0, 0);
     for (let k = 1; k <= nr; k++) for (let j = 0; j < ns; j++) { const an = j / ns * Math.PI * 2, r = k / nr; put(Math.sin(an) * hw * r, Math.cos(an) * hd * r); }
     const at = (k, j) => 1 + (k - 1) * ns + (j % ns);
     for (let j = 0; j < ns; j++) I.push(at(1, j), at(1, j + 1), 0);
     for (let k = 1; k < nr; k++) for (let j = 0; j < ns; j++) I.push(at(k + 1, j), at(k + 1, j + 1), at(k, j + 1), at(k + 1, j), at(k, j + 1), at(k, j));
   } else {
-    const seg = (len) => Math.max(10, Math.min(96, Math.round(len / 1.5))), nx = seg(a.size[0]), nz = seg(a.size[1]);
+    const [nx, nz] = hillRes(a);
     for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) put(-hw + 2 * hw * i / nx, -hd + 2 * hd * j / nz);
     const at = (i, j) => j * (nx + 1) + i;
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) I.push(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i + 1, j));

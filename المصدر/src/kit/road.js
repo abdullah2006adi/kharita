@@ -555,13 +555,15 @@ export function buildRoad(shape, ctx = {}) {
           mb.quad(O(j, b, gj), O(j, b, tj), O(i, b, ti), O(i, b, gi), C_TWALL);
           mb.quad(O(i, a, ti), O(i, b, ti), O(j, b, tj), O(j, a, tj), C_TCAP);
         }
-        const ax = (x[i] + x[j]) / 2 + (nx[i] + nx[j]) / 2 * sg * (hw + TUN_WALL / 2), az = (z[i] + z[j]) / 2 + (nz[i] + nz[j]) / 2 * sg * (hw + TUN_WALL / 2);
-        walls.push({ cx: ax, cz: az, len: Math.hypot(x[j] - x[i], z[j] - z[i]) / 2 + 0.05, ang: Math.atan2(-(z[j] - z[i]), x[j] - x[i]), y0: Math.min(y[i], y[j]) - 1, y1: cov ? Math.max(y[i], y[j]) + TUN_H + TUN_ROOF : Math.max(ti, tj) });
+        const ax = (x[i] + x[j]) / 2 + (nx[i] + nx[j]) / 2 * sg * (hw + 2), az = (z[i] + z[j]) / 2 + (nz[i] + nz[j]) / 2 * sg * (hw + 2);
+        walls.push({ cx: ax, cz: az, hd: 2, len: Math.hypot(x[j] - x[i], z[j] - z[i]) / 2 + 0.05, ang: Math.atan2(-(z[j] - z[i]), x[j] - x[i]), y0: Math.min(y[i], y[j]) - 1, y1: cov ? Math.max(y[i], y[j]) + TUN_H + TUN_ROOF : Math.max(ti, tj) });
       }
       if (cov) mb.quad(O(i, hw, y[i] + TUN_H), O(i, -hw, y[i] + TUN_H), O(j, -hw, y[j] + TUN_H), O(j, hw, y[j] + TUN_H), C_TCEIL);
       if ((tk[i] === 2) !== (tk[j] === 2)) {                        // وجه المدخل: فوق فتحة النفق إلى ما فوق الأرض
         const k = tk[i] === 2 ? i : j, kn = k === i ? (i - 1 + N) % N : (j + 1) % N, b0 = y[k] + TUN_H, b1 = Math.max(tHi[k], y[k] + TUN_H + TUN_ROOF) + TUN_PAR;
         mb.quad(O(k, ow, b0), O(k, -ow, b0), O(k, -ow, b1), O(k, ow, b1), C_THEAD);
+        // ووجه المدخل صلبٌ أيضاً: صندوق بعرض الفتحة من سقفها إلى ما فوق الأرض، وعمقه 3 م داخل الصخر
+        { const tx = -nz[k], tz = nx[k], dir = k === i ? -1 : 1; walls.push({ cx: x[k] + tx * dir * 1.5, cz: z[k] + tz * dir * 1.5, hd: 1.5, len: ow + 2, ang: Math.atan2(-(nz[k]), nx[k]), y0: b0, y1: b1 }); }
         if (closed || (kn >= 0 && kn < N && tk[kn] === 2)) mb.quad(O(k, ow, b1), O(k, -ow, b1), O(kn, -ow, b1), O(kn, ow, b1), C_TCAP);
       }
     }
