@@ -46,11 +46,12 @@ export const MARKER_UNITS = -190, DECAL_UNITS = -196;
 export function surfaceMat(texName, hex, offset = 0, extra) {
   const key = `s|${texName}|${hex}|${offset}|${extra ? JSON.stringify(extra) : ''}`;
   return get(key, () => {
-    const { bright, exact, soft, ruts, st, layer, pw, back, cut, ...rest } = extra || {};
+    const { bright, exact, soft, ruts, st, layer, pw, back, cut, asoft, ...rest } = extra || {};
     const m = new THREE.MeshLambertMaterial({ map: texName ? getTexture(texName) : null, color: color(hex).clone(), ...rest });
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
     if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st, !!pw); } else if (pw && m.map) planarLook(m);
     if (soft) softLook(m, !!ruts);
+    if (asoft) areaSoftLook(m, asoft);
     if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
     if (back) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 8; }   // أرض ما خلف الحدود: تحت أرض العالم دائماً
     if (cut) cutLook(m, cut !== 'tun');
@@ -181,6 +182,45 @@ float sN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   // الجهة الحادّة (vSoft = 0): قصٌّ مستقيم عند نصف العرض وامتداده (vE.y)، بحافة بعرض بكسل — والانتقال بينها وبين الناعمة مزجٌ
   float cw = max(fwidth(lat), 1e-3), cut = 1.0 - smoothstep(hw, hw + 2.0 * cw, abs(lat));   // (معتم تماماً حتى الحافة: نقاط الحافة نفسها لا تصير نصف شفافة)
   diffuseColor.a *= mix(cut, a, vSoft);
+}`);
+  };
+}
+/** عرض شريط الاختلاط عند حدود المساحة (م): بحسب صغر المساحة، كأطراف الطريق */
+export const areaFeather = (hw, hd) => Math.min(4.5, Math.max(1.2, Math.min(hw, hd) * 0.3));
+/**
+ * حدود مختلطة للمساحة: تذوب حافتها فيما تحتها بحافة متعرّجة وبقع وحبيبات متناثرة، كما تذوب أطراف الطريق في الرمل.
+ * p = [نصف العرض، نصف العمق، دائرة؟، تلّ؟]: المسطّحة يمتدّ مجسّمها خارج حدّها فيكون الاختلاط على جانبي الحدّ،
+ * والتلّ (لا يمتدّ مجسّمه) يختلط داخل حدّه فقط
+ */
+function areaSoftLook(m, p) {
+  const [hw, hd, circ, hill] = p, F = areaFeather(hw, hd), f = (v) => Number(v).toFixed(3);
+  m.transparent = true;
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
+  m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-asoft' + p.join(',');
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vAL; varying vec2 vAW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAL = position.xz; vAW = (modelMatrix * vec4(position, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec2 vAL; varying vec2 vAW;
+float aH(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5453); }
+float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(aH(i), aH(i + vec2(1.0, 0.0)), f.x), mix(aH(i + vec2(0.0, 1.0)), aH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+      .replace(sh.fragmentShader.includes('/*KSOFT*/') ? '/*KSOFT*/' : '#include <map_fragment>', `${sh.fragmentShader.includes('/*KSOFT*/') ? '' : '#include <map_fragment>'}
+{
+  float F = ${f(F)};
+  vec2 W = vAW, L = vAL;
+  // البعد عن الحدّ إلى الداخل (سالب خارجه)
+  float d = ${circ ? `(1.0 - length(L / vec2(${f(hw)}, ${f(hd)}))) * ${f(Math.min(hw, hd))}` : `min(${f(hw)} - abs(L.x), ${f(hd)} - abs(L.y))`};
+  float px = max(length(fwidth(W)), 1e-4), k1 = 1.0 - smoothstep(0.12, 0.5, px), k2 = 1.0 - smoothstep(0.03, 0.12, px), k3 = 1.0 - smoothstep(0.012, 0.045, px);
+  float wob = (aN(W * 0.16 + 7.0) - 0.5) * F * 1.25 + (aN(W * 0.9 + 11.0) - 0.5) * F * 0.55 * k1;
+  float e = d ${hill ? `- F * 1.1` : ''} + wob;
+  float a = smoothstep(-F * 0.85, F * 1.05, e);
+  float blot = aN(W * 0.85) * 0.65 + mix(0.5, aN(W * 2.6), k1) * 0.35;
+  float g = mix(0.5, aN(W * 6.0), k2) * 0.6 + mix(0.5, aH(floor(W * 24.0)), k3) * 0.4;
+  float mid = 1.0 - abs(a * 2.0 - 1.0);
+  a = smoothstep(0.08, 0.92, a + (blot - 0.5) * mid + (g - 0.5) * 0.4 * mid);
+  diffuseColor.a *= a;
 }`);
   };
 }

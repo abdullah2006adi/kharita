@@ -75,7 +75,7 @@ export class Physics {
       addBox(0, hz + T, hx + 2 * T, T, 0, -5, 60, { border: true }); addBox(0, -hz - T, hx + 2 * T, T, 0, -5, 60, { border: true });
       addBox(hx + T, 0, T, hz + 2 * T, 0, -5, 60, { border: true }); addBox(-hx - T, 0, T, hz + 2 * T, 0, -5, 60, { border: true });
     }
-    this.shapes = map.roads.map((r) => w.shapeOf(r)).filter(Boolean);
+    this.shapes = map.roads.map((r) => w.shapeOf(r)).filter((sh) => sh && !sh.merged);   // المدمج بالمساحة ليس حافةً ولا ردماً: لا يُصطدم به
   }
 
   /** ارتفاع سطح المجسّم المستورد عند (x,z) في العالم، أو null خارجه (تداخل خطّي بين عقد الشبكة الموجودة) */

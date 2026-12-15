@@ -23,6 +23,7 @@ let showNums = false;
 const presetToArea = (k, A) => { A.road = k; A.type = ROAD_GROUND[ROAD_PRESETS[k].type] || 'asphalt'; delete A.color; };
 /** نمط مساحة → طريق */
 const groundToRoad = (g, R) => { R.ground = g; delete R.color; if (softGround(g)) R.edge = 'soft'; else delete R.edge; };   // المرصوف والماء: أطراف تلقائية
+const AEDG = [{ id: 'auto', name: 'تلقائية', icon: 'sparkle' }, { id: 'soft', name: 'مختلطة', icon: 'wave-sine' }, { id: 'sharp', name: 'حادّة', icon: 'line-segment' }];
 const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : id === 'auto' ? 'sparkle' : 'line-segment' }));
 const GRO = (g) => GR.find((o) => o.id === g);
 const PRO = (k) => C.pr.find((o) => o.id === k);
@@ -81,11 +82,28 @@ const layerBtns = (es) => [{ t: 'label', icon: 'stack', text: 'ترتيب الط
   { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'فوق الطريق أو المساحة المتداخلة معه التي فوقه', fn: () => moveLayer(es, 'up') },
   { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'تحت الطريق أو المساحة المتداخلة معه التي تحته', fn: () => moveLayer(es, 'down') },
   { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'تحت كل الطرق والمساحات', fn: () => moveLayer(es, 'bottom') }];
+/** دمج الطبقات: كل طريق بين المحدَّد يصير جزءاً من سطح المساحة تحته (على مستواها تماماً كلونٍ من ألوانها، لا طبقة فوقها) — أو يُفكّ دمجه */
+function mergeLayers(es, on) {
+  const R = es.filter((o) => o.points), A = es.filter((o) => !o.points);
+  if (on && (!R.length || (!A.length && es.length < 2))) { toast('حدِّد طريقاً ومساحة معاً (أو أكثر) ثم اضغط «دمج الطبقات»'); return; }
+  const todo = R.filter((r) => !!r.merge !== on); if (!todo.length) { toast(on ? 'الطرق المحدَّدة مدمجة من قبل' : 'لا طريق مدمج بين المحدَّد'); return; }
+  for (const r of todo) { if (on) { r.merge = true; delete r.tunnel; } else delete r.merge; touch(r, 'roads'); }
+  commit(); ed.emit('select');
+  toast(on ? (todo.length > 1 ? 'دُمجت ' + countAr(todo.length) + ' بالمساحة: صارت على مستواها تماماً' : 'دُمج الطريق بالمساحة: صار على مستواها تماماً كلون من ألوانها')
+    : (todo.length > 1 ? 'فُكّ دمج ' + countAr(todo.length) : 'فُكّ دمج الطريق: رجع طبقة مستقلة'));
+}
+const mergeBtns = (es) => {
+  const R = es.filter((o) => o.points), anyOn = R.some((r) => r.merge), anyOff = R.some((r) => !r.merge), B = [];
+  if (anyOff) B.push({ t: 'btn', icon: 'stack-plus', label: 'دمج الطبقات', title: 'اجعل الطريق جزءاً من المساحة التي تحته: على مستواها تماماً كأنه لون من ألوانها، فلا تصطدم به السيارة ولا تصعد عليه، ويبقى له نوعه وخطوطه', fn: () => mergeLayers(es, true) });
+  if (anyOn) B.push({ t: 'btn', icon: 'stack', label: 'فكّ الدمج', title: 'أرجع الطريق طبقة مستقلة فوق المساحة كما كان', fn: () => mergeLayers(es, false) });
+  return B;
+};
 /** خيارات المحدَّد المتعدّد: عدده، ترتيب طبقاته معاً، نسخة، حذف */
 function groupSpecs() {
   const G = ed.group, lay = G.filter((g) => g.kind === 'areas' || g.kind === 'roads').map((g) => g.e);
   const S = [{ t: 'label', icon: 'selection-all', text: 'المحدَّد: ' + countAr(G.length) }];
   if (lay.length) S.push({ t: 'sep' }, ...layerBtns(lay));
+  if (lay.some((o) => o.points) && lay.length > 1) S.push({ t: 'sep' }, { t: 'label', icon: 'stack-plus', text: 'دمج الطبقات' }, ...mergeBtns(lay));
   S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', title: 'نسخة من المحدَّد كله بجانبه (Ctrl+D)', fn: duplicateSelection },
     { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', title: 'احذف المحدَّد كله (Delete)', fn: deleteSelection });
   return S;
@@ -112,12 +130,15 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => e.width, set: (v) => { e.width = v; D.road.width = v; } });
     if (e.points.length >= 3) S.push({ t: 'toggle', icon: 'infinity', label: 'حلقة مغلقة', get: () => !!e.closed, set: (v) => { e.closed = v; } });
-    S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
-    S.push({ t: 'toggle', icon: 'subway', label: 'نفق', title: 'نفق: أنزل نقاط الطريق تحت الصفر فيدخل تحت الأرض بجدران وسقف، أو مرّره في تلّ فيُفتح له مدخل', get: () => !!e.tunnel,
+    S.push({ t: 'toggle', icon: 'stack-plus', label: 'مدمج بالمساحة', title: 'الطريق جزء من المساحة التي تحته: على مستواها تماماً كلون من ألوانها (بلا ارتفاع ولا نفق ولا جسر)، فلا تصطدم به السيارة ولا تصعد عليه كطبقة',
+      get: () => !!e.merge, set: (v) => { if (v) { e.merge = true; delete e.tunnel; } else delete e.merge; } });
+    if (!e.merge) S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
+    if (!e.merge) S.push({ t: 'toggle', icon: 'subway', label: 'نفق', title: 'نفق: أنزل نقاط الطريق تحت الصفر فيدخل تحت الأرض بجدران وسقف، أو مرّره في تلّ فيُفتح له مدخل', get: () => !!e.tunnel,
       set: (v) => { if (v) e.tunnel = true; else { delete e.tunnel; for (const q of e.points) if (q[1] < 0) q[1] = 0; } } });
     const p = e.points[ed.selPoint];
     if (p) {
-      S.push({ t: 'sep' }, { t: 'step', label: e.tunnel ? 'ارتفاع النقطة (سالب: تحت الأرض)' : 'ارتفاع النقطة', unit: ' م', step: 0.5, min: e.tunnel ? -200 : 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
+      S.push({ t: 'sep' });
+      if (!e.merge) S.push({ t: 'step', label: e.tunnel ? 'ارتفاع النقطة (سالب: تحت الأرض)' : 'ارتفاع النقطة', unit: ' م', step: 0.5, min: e.tunnel ? -200 : 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
     S.push(...layerBtns([e]));
@@ -150,6 +171,7 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الشكل', options: C.ash, get: () => e.shape, set: (v) => { e.shape = v; D.area.shape = v; } });
     S.push(...areaExtra(e, { t: 'step', label: 'تلّ أو وادٍ', step: 0.5, min: -hillMax(e), max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
+    if (!isWater(e) && !(e.road && ROAD_PRESETS[e.road])) S.push({ t: 'chips', label: 'الحدود', title: 'حدود المساحة مع ما تحتها: مختلطة تذوب فيه بحافة متعرّجة كأطراف الطريق، أو حادّة، أو تلقائية (تختلط حيث تقع على رمل أو تراب)', options: AEDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; } });
     S.push(...layerBtns([e]));
     tail();
     if (showNums) S.push({ t: 'nums', fields: [

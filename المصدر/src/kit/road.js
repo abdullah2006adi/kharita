@@ -104,7 +104,10 @@ export class RoadShape {
     const P = road.points, n = P.length;
     const T = ROAD_TYPES[road.type] || ROAD_TYPES.asphalt;
     this.road = road; this.type = T;
-    this.width = road.width || T.width; this.hw = this.width / 2; this.lift = T.lift;
+    // الطريق المدمج بالمساحة (merge): جزءٌ من سطح الأرض نفسها كأنه لونٌ من ألوانها — على مستواها تماماً بلا ارتفاع ولا نفق ولا جسر،
+    // فلا تصطدم به السيارة ولا تصعد عليه كطبقة، ويبقى له نوعه وخطوطه وأثره في القيادة
+    this.merged = !!road.merge;
+    this.width = road.width || T.width; this.hw = this.width / 2; this.lift = this.merged ? 0 : T.lift;
     this.closed = !!road.closed && n >= 3; this.rails = road.rails !== false;
     const xs = [], zs = [], node = [0], o = [0, 0];
     const get = (i) => {
@@ -130,9 +133,9 @@ export class RoadShape {
     this.node = node;
     // الارتفاع
     const S = [], H = [];
-    const drape = this.drape = !road.tunnel && terr ? terr : null;     // الشارع مطبوعٌ على الأرض: ارتفاعه فوق سطحها (التلّ والوادي)
+    const drape = this.drape = (this.merged || !road.tunnel) && terr ? terr : null;     // الشارع مطبوعٌ على الأرض: ارتفاعه فوق سطحها (التلّ والوادي)
     const yMin = this.yMin = road.tunnel || drape ? -1000 : 0;          // النفق ينزل تحت الأرض، والمطبوع ينزل مع الوادي
-    for (let k = 0; k < n; k++) { S.push(s[node[k]] || 0); H.push(Math.max(yMin, P[k][1] || 0)); }
+    for (let k = 0; k < n; k++) { S.push(s[node[k]] || 0); H.push(this.merged ? 0 : Math.max(yMin, P[k][1] || 0)); }
     if (this.closed) { S.push(this.total); H.push(H[0]); }
     this.nodeS = S;
     const m = pchip(S, H, this.closed);
@@ -158,7 +161,7 @@ export class RoadShape {
     // على ارتفاع نقطة المستخدم التي فيه (كقدم القوس على الأرض) أو ارتفاع وسطه، ويُنقل ما كان فيه من نزول أو صعود إلى ما قبله وما بعده:
     // يُضغط منحنى الارتفاع نفسه أفقياً بين النقطة السابقة وبداية المنعطف (وبين نهايته والنقطة التالية)، فيبقى شكله الذي رسمه المستخدم
     // ويبلغ المنعطفَ مستوياً بانحناءٍ رأسي ناعم كما تُبنى الطرق، لا بزاويةٍ حادّة يرتطم بها السائق
-    if (!this.closed) {
+    if (!this.closed && !this.merged) {
       const hw = this.hw;
       const R = [...tightRanges(this, hw), ...tightRanges(this, -hw)].filter(([a, b]) => a >= 0 && b < N && b > a).sort((p, q) => p[0] - q[0]), M = [];
       for (const r of R) { const L = M[M.length - 1]; if (L && r[0] <= L[1] + 1) L[1] = Math.max(L[1], r[1]); else M.push([r[0], r[1]]); }
@@ -349,7 +352,7 @@ export function buildRoad(shape, ctx = {}) {
   // الأطراف التلقائية للطريق المرصوف: تذوب ناعمةً حيث يلاقي رملاً أو تراباً (كأن الرمل زحف على حافته)، وتبقى حادّة حيث سواه
   // النفق: كل صفّ مكشوف (0)، أو في خندقٍ بين جدارين (1: تحت الأرض ولا مكان لسقف)، أو مغطّى (2: الأرض فوق سقفه)
   const tk = new Uint8Array(N), tLo = new Float32Array(N), tHi = new Float32Array(N), tSL = new Float32Array(N), tSR = new Float32Array(N);
-  const TUN = !!shape.road.tunnel && !!ctx.terrainAt; shape.tun = null;
+  const TUN = !!shape.road.tunnel && !shape.merged && !!ctx.terrainAt; shape.tun = null;
   if (TUN) {
     const ow = hw + TUN_WALL;
     for (let i = 0; i < N; i++) {
@@ -421,7 +424,7 @@ export function buildRoad(shape, ctx = {}) {
   const cols = [], cW = [];
   for (let c = 0; c < base.length; c++) {
     cols.push(base[c]); cW.push([c, c, 0]);
-    const gap = c < base.length - 1 ? base[c] - base[c + 1] : 0, m = yHi - yLo > 0.05 ? Math.ceil(gap / 3.2) : 1;
+    const gap = c < base.length - 1 ? base[c] - base[c + 1] : 0, m = shape.merged ? Math.ceil(gap / 1.5) : yHi - yLo > 0.05 ? Math.ceil(gap / 3.2) : 1;
     for (let k = 1; k < m; k++) { cols.push(base[c] - gap * k / m); cW.push([c, c + 1, k / m]); }
   }
   const nc = cols.length;

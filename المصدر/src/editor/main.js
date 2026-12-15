@@ -12,7 +12,7 @@ import { initAutosave, saveNow, welcomeDialog } from './dialogs.js';
 import { loadMap } from './actions.js';
 import { loadStoredModels } from './io.js';
 import { store, askPersist } from './store.js';
-import { newMap, restore, registerPrefab, onPhotoLoad } from '../kit/index.js';
+import { newMap, restore, registerPrefab, onPhotoLoad, normalizeMap } from '../kit/index.js';
 onPhotoLoad(() => ed.invalidate && ed.invalidate());
 import { $, toast } from './dom.js';
 
@@ -43,5 +43,5 @@ async function boot() {
 addEventListener('error', (e) => { try { toast('حدث خطأ غير متوقع: ' + (e.message || ''), 'err'); } catch (x) { /* */ } });
 addEventListener('unhandledrejection', (e) => { try { toast('حدث خطأ غير متوقع: ' + (e.reason && e.reason.message ? e.reason.message : e.reason), 'err'); } catch (x) { /* */ } });
 // للتجارب الآلية وللتشخيص
-window.kharita = { ed, rig, startPlay, stopPlay, toast, play: _debug };
+window.kharita = { ed, rig, startPlay, stopPlay, toast, play: _debug, open: (raw) => loadMap(normalizeMap(raw)) };
 boot();

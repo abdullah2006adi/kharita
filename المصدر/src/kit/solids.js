@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { MeshBuilder, DEG, color, shade } from './util.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
 import { straightMarks } from './road.js';
-import { surfaceMat, groundOpts, layerY, layerOrder } from './materials.js';
+import { surfaceMat, groundOpts, layerY, layerOrder, areaFeather } from './materials.js';
 import { hillH, hillGeometry, waterMax, waterBeach, WATER_OUT, WAVE_AMP } from './terrain.js';
 import { waterMaterial } from './water.js';
 
@@ -124,23 +124,32 @@ function buildWater(a, index) {
 }
 
 /** مساحة أرضية (عشب، ماء، رمل...): مسطّحة، أو تلّ إن كان لها ارتفاع "height" */
-export function buildArea(a, index = 0) {
+/** soft: حدود مختلطة بما تحت المساحة (يقرّرها العالم من edge وما تحتها) */
+export function buildArea(a, index = 0, soft = false) {
   if (a.type === 'water' && !(a.road && ROAD_PRESETS[a.road])) return buildWater(a, index);
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
   const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
   const hill = hillH(a) !== 0, mb = new MeshBuilder();
+  const sf = soft && !RT, ex = sf && !hill ? areaFeather(hw, hd) * 1.3 : 0, ew = hw + ex, ed = hd + ex;   // المختلطة: يمتدّ المسطّح خارج حدّه ليذوب فيما حوله
   if (hill) { /* الشبكة تُبنى في hillGeometry */ } else if (a.shape === 'circle') {
     const n = 44;
     for (let k = 0; k < n; k++) {
       const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
-      const p0 = [Math.sin(a0) * hw, 0, Math.cos(a0) * hd], p1 = [Math.sin(a1) * hw, 0, Math.cos(a1) * hd];
+      const p0 = [Math.sin(a0) * ew, 0, Math.cos(a0) * ed], p1 = [Math.sin(a1) * ew, 0, Math.cos(a1) * ed];
       mb.tri(p0, p1, [0, 0, 0], null, [[p0[0] / t, p0[2] / t], [p1[0] / t, p1[2] / t], [0, 0]]);
     }
   } else {
-    mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[-hw / t, hd / t], [hw / t, hd / t], [hw / t, -hd / t], [-hw / t, -hd / t]]);
+    mb.quad([-ew, 0, ed], [ew, 0, ed], [ew, 0, -ed], [-ew, 0, -ed], null, [[-ew / t, ed / t], [ew / t, ed / t], [ew / t, -ed / t], [-ew / t, -ed / t]]);
   }
   const cut = hill ? { cut: 'tun' } : { cut: true };              // المسطّحة تنفتح فوق الأودية وخنادق الأنفاق؛ التلّ والوادي لخنادق الأنفاق فقط
-  const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut }));
+  const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, hill ? 1 : 0] } : null) }));
+  if (sf) {
+    mesh.renderOrder = layerOrder(index);                       // الشفاف يُرسم بترتيب طبقته فوق ما تحته
+    if (ex) {                                                   // النقر يلتقط المساحة داخل حدّها فقط، لا شريطها الممتدّ خارجه
+      const rc = mesh.raycast.bind(mesh), _l = new THREE.Vector3();
+      mesh.raycast = (r, out) => { const tmp = []; rc(r, tmp); for (const h of tmp) { mesh.worldToLocal(_l.copy(h.point)); if (a.shape === 'circle' ? (_l.x * _l.x) / (hw * hw) + (_l.z * _l.z) / (hd * hd) <= 1 : Math.abs(_l.x) <= hw && Math.abs(_l.z) <= hd) out.push(h); } };
+    }
+  }
   if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله (وجدار الوادي على قاعه)
   if (RT && RT.marks && a.shape !== 'circle' && !hill) {                 // الخطوط على طول الضلع الأطول
     const along = w >= d, len = along ? w : d, wid = along ? d : w;

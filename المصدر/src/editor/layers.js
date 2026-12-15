@@ -17,9 +17,9 @@ function info(e, kind) {
     if (e.road && ROAD_PRESETS[e.road]) return { name: ROAD_PRESETS[e.road].name, img: PHOTO_THUMBS.asphalt, kind: 'مساحة' };
     const G = GROUNDS[e.type] || {}; return { name: G.name || e.type, img: PHOTO_THUMBS[G.tex], color: e.color || G.dot || G.color, kind: 'مساحة' };
   }
-  if (e.ground && GROUNDS[e.ground]) { const G = GROUNDS[e.ground]; return { name: G.name, img: PHOTO_THUMBS[G.tex], color: G.dot || G.color, kind: 'طريق' }; }
+  if (e.ground && GROUNDS[e.ground]) { const G = GROUNDS[e.ground]; return { name: G.name, img: PHOTO_THUMBS[G.tex], color: G.dot || G.color, kind: e.merge ? 'طريق مدمج' : 'طريق' }; }
   const P = ROAD_PRESETS[roadPreset(e)], T = ROAD_TYPES[e.type] || ROAD_TYPES.asphalt;
-  return { name: P ? P.name : T.name, img: PHOTO_THUMBS[T.tex], color: T.color, kind: 'طريق' };
+  return { name: P ? P.name : T.name, img: PHOTO_THUMBS[T.tex], color: T.color, kind: e.merge ? 'طريق مدمج' : 'طريق' };
 }
 
 export function initLayers() {

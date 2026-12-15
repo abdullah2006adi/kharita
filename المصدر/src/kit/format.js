@@ -141,7 +141,8 @@ export function normalizeMap(raw) {
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
     if (rd.center !== undefined && (!ROAD_CENTERS[rd.center] || rd.center === 'dash')) delete rd.center;
     if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;
-    if (tun) rd.tunnel = true; else delete rd.tunnel;
+    if (r.merge === true) { rd.merge = true; delete rd.tunnel; } else delete rd.merge;   // مدمج بالمساحة: على مستوى الأرض تماماً كلونٍ من ألوانها
+    if (tun && !rd.merge) rd.tunnel = true; else delete rd.tunnel;
     if (rd.edge !== 'soft' && rd.edge !== 'sharp') delete rd.edge;          // الأطراف: ناعمة تذوب في الأرض، أو حادّة، أو (بلا قيمة) تلقائية: تذوب حيث يلاقي الطريق رملاً
     if (Number.isFinite(+r.z) && r.z !== null && r.z !== '') rd.z = +r.z; else delete rd.z;   // رتبة الطبقة بين الطرق والمساحات
     m.roads.push(rd);
@@ -162,6 +163,7 @@ export function normalizeMap(raw) {
     if (A.type === 'water' && num(a.depth, 0) > 0) A.depth = Math.min(50, Math.max(0.2, a.depth)); else delete A.depth;   // ماء: عمقه الأقصى بالمتر
     if (A.type === 'water' && a.waves === true) A.waves = true; else delete A.waves;           // ماء: أمواج الشاطئ تتقدّم على اليابسة وتنحسر
     if (Number.isFinite(+a.z) && a.z !== null && a.z !== '') A.z = +a.z; else delete A.z;     // رتبة الطبقة بين الطرق والمساحات
+    if (A.edge !== 'soft' && A.edge !== 'sharp') delete A.edge;          // الأطراف: مختلطة بما تحتها، أو حادّة، أو (بلا قيمة) تلقائية
     m.areas.push(A);
   }
   for (const o of raw.objects || []) {
@@ -202,7 +204,7 @@ const ORDER = {
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
 const SKIP = {
-  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'tunnel' && !v),
+  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'tunnel' && !v) || (k === 'merge' && !v),
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
   walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain'),
   areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !v) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),
