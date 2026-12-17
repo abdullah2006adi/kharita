@@ -18,7 +18,8 @@ export function tunnelFrame(t) {
 }
 
 const _cache = new WeakMap();
-const SEG_MAX = 24;                    // أقصى عدد قطع للنفق الواحد (قطعُه المستقيمة هي ما تنفتح له الأرض في الظلّ)
+const SEG_MAX = 24;                    // أقصى عدد قطع للنفق الواحد
+export const CUT_TOL = 1.3;            // زيغ المسار الأخشن الذي تنفتح به الأرض (م): يُعوَّض بزيادة عرض الفتح، وهي لا تُرى لأن الفتح لا يبدأ إلا فوق أرضية النفق
 /**
  * مسار النفق كما يُبنى: خطّ منكسر من قطع مستقيمة تلتقي بزوايا مشطوفة (المنحنى الناعم المارّ بنقاط التحكّم، مبسَّطاً بحيث لا يبتعد عنه
  * أكثر من 10 سم تقريباً). من القطع نفسها يُبنى المجسّم وتُحسب الفيزياء وتنفتح الأرض، فتتطابق كلها.
@@ -59,15 +60,30 @@ export function tunnelPath(t) {
     const dx = X[i + 1] - X[i], dz = Z[i + 1] - Z[i], len = Math.max(1e-4, Math.hypot(dx, dz)), ux = dx / len, uz = dz / len;
     seg.push({ i, ax: X[i], az: Z[i], bx: X[i + 1], bz: Z[i + 1], ya: Y[i], yb: Y[i + 1], ux, uz, len, ang: Math.atan2(-uz, ux), s0: S[i] }); S.push(S[i] + len);
   }
-  // العمودي الأيسر عند كل رأس: منصّف الزاوية بين القطعتين، ممدوداً (mk) ليبقى عرض النفق ثابتاً على طول القطعتين. th = ظلّ نصف زاوية الانعطاف
+  // العمودي الأيسر عند كل رأس: منصّف الزاوية بين القطعتين، ممدوداً (mk) ليبقى عرض النفق ثابتاً على طول القطعتين.
+  // th = ظلّ نصف زاوية الانعطاف، موجباً إن كان الانعطاف إلى اليسار: منه يُعرف أيّ الجدارين هو الخارجيّ عند الزاوية (يطول) وأيّهما الداخليّ (يقصر)
   for (let i = 0; i < n; i++) {
     const a = seg[Math.max(0, i - 1)], b = seg[Math.min(n - 2, i)];
     let tx = a.ux + b.ux, tz = a.uz + b.uz; const l = Math.hypot(tx, tz);
     if (l < 1e-6) { tx = b.ux; tz = b.uz; } else { tx /= l; tz /= l; }
     const cs = Math.max(0.4, tx * b.ux + tz * b.uz);                // جيب تمام نصف الانعطاف
-    mx[i] = tz; mz[i] = -tx; mk[i] = 1 / cs; th[i] = i === 0 || i === n - 1 ? 0 : Math.sqrt(Math.max(0, 1 - cs * cs)) / cs;
+    const lf = b.ux * a.uz - b.uz * a.ux;                           // > 0: انعطاف إلى اليسار
+    mx[i] = tz; mz[i] = -tx; mk[i] = 1 / cs; th[i] = i === 0 || i === n - 1 ? 0 : Math.sign(lf) * Math.sqrt(Math.max(0, 1 - cs * cs)) / cs;
   }
-  const out = { key, n, X, Y, Z, S, total: S[n - 1], mx, mz, mk, th, seg, flat2 };
+  // مسار أخشن لفتح الأرض في الظلّ: كل فتحة تُكلّف في كل نقطة من الأرض تُرسم، فتُدمج القطع المتقاربة ويُعوَّض زيغها بزيادة العرض (CUT_TOL)
+  const CK = [0]; { let a = 0;
+    while (a < n - 1) {
+      let b = a + 1;
+      for (let e = a + 2; e < n; e++) {
+        const dx = X[e] - X[a], dz = Z[e] - Z[a], dy = Y[e] - Y[a], L2 = dx * dx + dz * dz || 1e-9; let ok = true;
+        if (L2 > 200 * 200) break;
+        for (let q = a + 1; q < e; q++) { const u = ((X[q] - X[a]) * dx + (Z[q] - Z[a]) * dz) / L2, ex = X[q] - X[a] - dx * u, ez = Z[q] - Z[a] - dz * u; if (ex * ex + ez * ez > CUT_TOL * CUT_TOL || Math.abs(Y[q] - Y[a] - dy * u) > CUT_TOL * 0.5) { ok = false; break; } }
+        if (!ok) break; b = e;
+      }
+      CK.push(b); a = b;
+    }
+  }
+  const out = { key, n, X, Y, Z, S, total: S[n - 1], mx, mz, mk, th, seg, flat2, cut: CK };
   _cache.set(t, out); return out;
 }
 /** نقطة من مقطع النفق عند الرأس i: إزاحة جانبية o (+ يسار) وارتفاع h فوق أرضية المسار → [x, y, z] */

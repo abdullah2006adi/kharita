@@ -138,10 +138,10 @@ export function buildArea(a, index = 0, soft = false, base = null, er = null) {
   const erase = er && er.id ? { erase: er.id } : null;
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
   const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
-  const hill = hillH(a) !== 0, mb = new MeshBuilder();
-  const sf = soft && !RT, ex = sf && !hill ? areaFeather(hw, hd) * 1.3 : 0, ew = hw + ex, ed = hd + ex;   // المختلطة: يمتدّ المسطّح خارج حدّه ليذوب فيما حوله
+  const H0 = hillH(a), hill = H0 !== 0, dig = H0 < 0, mb = new MeshBuilder();   // الوادي يمتدّ مجسّمه خارج حدّه كالمسطّحة: فلا يبقى عند حافته شريطٌ شفاف تُرى منه السماء
+  const sf = soft && !RT, ex = sf && (!hill || dig) ? areaFeather(hw, hd) * 1.3 : 0, ew = hw + ex, ed = hd + ex;   // المختلطة: يمتدّ المسطّح خارج حدّه ليذوب فيما حوله
   let grid = null, hy = null;
-  if (hill || base) { grid = areaGrid(a, hill ? hillRes(a) : drapeRes(a, ex), hill ? 0 : ex); hy = gridHeights(a, grid, base, er && er.fade); if (!hill) drapeLift(a, grid, hy, base); }   // تلّ أو وادٍ، أو مسطّحة تُفرش على تضاريس
+  if (hill || base) { grid = areaGrid(a, hill ? hillRes(a) : drapeRes(a, ex), hill ? (dig ? ex : 0) : ex); hy = gridHeights(a, grid, base, er && er.fade); if (!hill) drapeLift(a, grid, hy, base); }   // تلّ أو وادٍ، أو مسطّحة تُفرش على تضاريس
   else if (a.shape === 'circle') {
     const n = 44;
     for (let k = 0; k < n; k++) {
@@ -153,7 +153,7 @@ export function buildArea(a, index = 0, soft = false, base = null, er = null) {
     mb.quad([-ew, 0, ed], [ew, 0, ed], [ew, 0, -ed], [-ew, 0, -ed], null, [[-ew / t, ed / t], [ew / t, ed / t], [ew / t, -ed / t], [-ew / t, -ed / t]]);
   }
   const cut = { cut: true };                                    // كل طبقة تنفتح داخل الأودية التي فوقها في الترتيب، وداخل أجواف الأنفاق
-  const mesh = new THREE.Mesh(grid ? gridGeometry(grid, hy, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut, ...erase }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...erase, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, hill ? 1 : 0] } : null) }));
+  const mesh = new THREE.Mesh(grid ? gridGeometry(grid, hy, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut, ...erase }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...erase, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, dig ? 2 : hill ? 1 : 0] } : null) }));
   if (sf) {
     mesh.renderOrder = layerOrder(index);                       // الشفاف يُرسم بترتيب طبقته فوق ما تحته
     if (ex) {                                                   // النقر يلتقط المساحة داخل حدّها فقط، لا شريطها الممتدّ خارجه

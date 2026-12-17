@@ -70,14 +70,19 @@ export class Physics {
       for (const q of T.segs) {
         const dy = Math.abs(q.yb - q.ya), parts = Math.max(1, Math.ceil(dy / 0.8)), s = Math.sin(q.ang), c = Math.cos(q.ang);
         const yAt = (sv) => q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, (sv - q.s0) / q.len));
-        // مدى القطعة على المسار مع امتدادها عند الزاوية (ليلتقي الجداران في الركن الخارجي)
-        const e0 = ho * q.th0, e1 = ho * q.th1, S0 = q.s0 - e0, S1 = q.s0 + q.len + e1;
+        // عند كل زاوية يطول الجدار الخارجيّ ويقصر الداخليّ بقدرٍ واحد (كما يلتقيان في المجسّم)، وإلا امتدّ الجدار الداخليّ عبر جوف النفق فصدم السيارة في الهواء
+        const shCap = q.len * 0.45, exCap = Math.max(shCap, off * 0.5), lim = (v) => (v > 0 ? Math.min(v, shCap) : Math.max(v, -exCap));          // (th موجبٌ للانعطاف يساراً، ولا يتجاوز الامتداد نصف القطعة: المنعطف الحادّ يلتوي على نفسه)
+        const S0 = q.s0, S1 = q.s0 + q.len, r0 = off * q.th0, r1 = off * q.th1;
         const piece = (sa, sb, lat, hw, y0, y1, extra) => { const m = (sa + sb) / 2 - q.s0, hl = (sb - sa) / 2; if (hl < 0.02) return; addBox(q.ax + q.ux * m + lat * s, q.az + q.uz * m + lat * c, hl, hw, q.ang, y0, y1, { ref: wl, tun: true, ...extra }); };
         for (let k = 0; k < parts; k++) {
           const a = S0 + (S1 - S0) * k / parts, b = S0 + (S1 - S0) * (k + 1) / parts, lo = Math.min(yAt(a), yAt(b)), hi = Math.max(yAt(a), yAt(b));
-          for (const [sg, list] of [[1, G.L], [-1, G.R]]) { const C = cutsOf(list, a, b); for (let j = 0; j < C.length - 1; j++) if (!inGap(list, C[j], C[j + 1])) piece(C[j], C[j + 1], -sg * off, TW / 2, lo, hi + H); }
-          const CR = cutsOf(G.roof, a, b); for (let j = 0; j < CR.length - 1; j++) if (!inGap(G.roof, CR[j], CR[j + 1])) piece(CR[j], CR[j + 1], 0, ho, hi + H - TUNNEL.roof, hi + H, { roof: true });
-          piece(a, b, 0, ho, lo - 0.6, lo + TUNNEL.floor);
+          for (const [sg, list] of [[1, G.L], [-1, G.R]]) {
+            const a2 = k === 0 ? a + lim(sg * r0) : a, b2 = k === parts - 1 ? b - lim(sg * r1) : b;
+            const C = cutsOf(list, a2, b2); for (let j = 0; j < C.length - 1; j++) if (!inGap(list, C[j], C[j + 1])) piece(C[j], C[j + 1], -sg * off, TW / 2, lo, hi + H);
+          }
+          const w0 = k === 0 ? a - Math.min(Math.abs(r0), exCap) : a, w1 = k === parts - 1 ? b + Math.min(Math.abs(r1), exCap) : b;    // السقف والأرضية بلاطتان تملآن الركن من الجهتين
+          const CR = cutsOf(G.roof, w0, w1); for (let j = 0; j < CR.length - 1; j++) if (!inGap(G.roof, CR[j], CR[j + 1])) piece(CR[j], CR[j + 1], 0, ho, hi + H - TUNNEL.roof, hi + H, { roof: true });
+          piece(w0, w1, 0, ho, lo - 0.6, lo + TUNNEL.floor);
         }
       }
     }

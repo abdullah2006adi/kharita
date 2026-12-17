@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { KINDS, GROUNDS, TUNNEL, tunnelFloor } from './format.js';
 import { RoadShape, buildRoad, DECK_H, DECK_T, pavedRoad } from './road.js';
-import { buildTunnel, tunnelPath, tunnelDims, tunnelPoints, ringPoint } from './tunnel.js';
+import { buildTunnel, tunnelPath, tunnelDims, tunnelPoints, ringPoint, CUT_TOL } from './tunnel.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
 import { LIBRARY } from './library.js';
@@ -12,7 +12,7 @@ import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
 import { hillH, gridLocate, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
-import { CUT_U, CUT_MAX, TUN_MAX } from './materials.js';
+import { CUT_U, CUT_MAX, TUN_MAX, areaFeather } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
 import { ROAD_PRESETS } from './format.js';
 
@@ -178,17 +178,23 @@ export class World {
     if (this.map) for (const a of this.A) {
       if (n >= CUT_MAX || !(hillH(a) < 0)) continue;
       const rot = (a.rot || 0) * DEG, circ = a.shape === 'circle', k = circ ? 0.9985 : 1;   // الدائرة: حدّ مجسّمها مضلّع داخل الدائرة
-      A[n].set(a.pos[0], a.pos[1], Math.cos(rot), Math.sin(rot)); B[n].set(Math.max(0.01, a.size[0] / 2 * k - 0.01), Math.max(0.01, a.size[1] / 2 * k - 0.01), circ ? 1 : 0, this.rankOf(a)); n++;
+      // والوادي المختلط حدّه: يُنقص الفتح بقدر شريط الاختلاط، فلا تنفتح الأرض تحت ما صار من الوادي شفافاً (وإلا رُئيت السماء من شقٍّ عند حافته)
+      const sh = this.areaSoft(a) ? Math.min(areaFeather(a.size[0] / 2, a.size[1] / 2) * 0.95, Math.min(a.size[0], a.size[1]) * 0.12) : 0;
+      A[n].set(a.pos[0], a.pos[1], Math.cos(rot), Math.sin(rot)); B[n].set(Math.max(0.01, a.size[0] / 2 * k - 0.01 - sh), Math.max(0.01, a.size[1] / 2 * k - 0.01 - sh), circ ? 1 : 0, this.rankOf(a)); n++;
     }
     CUT_U.uCutN.value = n;
     this._channels();
     this._tunnels();
     let t = 0; const TA = CUT_U.uTunA.value, TB = CUT_U.uTunB.value;
-    for (const q of this.tuns) {                                   // لكل قطعة مستقيمة من كل نفق (ممدودةً عند الزوايا لتملأ ركنها) — حتى منتصف سماكة الجدار والسقف: لا يبقى من الأرض خطٌّ على وجهيهما من الداخل
-      if (t >= TUN_MAX) break; const w = q.hi + TUNNEL.wall * 0.5, a = w * q.th0, b = w * q.th1, sl = (q.yb - q.ya) / q.len;
-      TA[t].set(q.ax - q.ux * a, q.ya - sl * a + TUNNEL.floor, q.az - q.uz * a, w); TB[t].set(q.bx + q.ux * b, q.yb + sl * b + TUNNEL.floor, q.bz + q.uz * b, q.Hi - TUNNEL.floor + TUNNEL.roof * 0.5); t++;
+    // الأنفاق: من مسارها الأخشن (قطعٌ أقلّ: كل فتحة تُكلّف في رسم كل نقطة من الأرض) — حتى منتصف سماكة الجدار والسقف، فلا يبقى من الأرض خطٌّ على وجهيهما من الداخل
+    let bx0 = 1, bz0 = 1, bx1 = -1, bz1 = -1;
+    for (const T of this.tunList) for (const q of T.cuts) {
+      if (t >= TUN_MAX) break;
+      TA[t].set(q.ax, q.ya + TUNNEL.floor, q.az, q.hw); TB[t].set(q.bx, q.yb + TUNNEL.floor, q.bz, q.top); t++;
+      if (bx1 < bx0) { bx0 = Math.min(q.ax, q.bx) - q.hw; bx1 = Math.max(q.ax, q.bx) + q.hw; bz0 = Math.min(q.az, q.bz) - q.hw; bz1 = Math.max(q.az, q.bz) + q.hw; }
+      else { bx0 = Math.min(bx0, q.ax - q.hw, q.bx - q.hw); bx1 = Math.max(bx1, q.ax + q.hw, q.bx + q.hw); bz0 = Math.min(bz0, q.az - q.hw, q.bz - q.hw); bz1 = Math.max(bz1, q.az + q.hw, q.bz + q.hw); }
     }
-    CUT_U.uTunN.value = t;
+    CUT_U.uTunN.value = t; CUT_U.uTunBox.value.set(bx0, bz0, bx1, bz1);
   }
   /** قناع مجاري الأنهار: تنفتح له كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (فيُرى المجرى المنخفض وضفّتاه) */
   _channels() {
@@ -215,8 +221,19 @@ export class World {
     for (const e of this.map.walls) {
       if (!e.tunnel) continue;
       const P = tunnelPoints(e); if (e.points) { e.from = [P[0][0], P[0][2]]; e.to = [P[P.length - 1][0], P[P.length - 1][2]]; }   // فوهتاه: أول نقطة وآخرها
-      const p = tunnelPath(e), D = tunnelDims(e), y0 = (e.y || 0) + this.footY('walls', e), T = { e, p, y0, D, segs: [], G: { L: [], R: [], roof: [], joined: [false, false], lift: 0 } };
+      const p = tunnelPath(e), D = tunnelDims(e), y0 = (e.y || 0) + this.footY('walls', e), T = { e, p, y0, D, segs: [], cuts: [], G: { L: [], R: [], roof: [], joined: [false, false], lift: 0 } };
       for (const q of p.seg) { const r = { e, T, ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, ya: y0 + q.ya, yb: y0 + q.yb, ux: q.ux, uz: q.uz, len: q.len, ang: q.ang, s0: q.s0, th0: p.th[q.i], th1: p.th[q.i + 1], ho: D.ho, hi: D.hi, H: D.H, Hi: D.Hi }; T.segs.push(r); S.push(r); }
+      // صناديق فتح الأرض: من المسار الأخشن، أعرضَ بقدر زيغه، وممدودةً عند زواياه لتملأ أركانها
+      const CK = p.cut, hw0 = D.hi + TUNNEL.wall * 0.5 + CUT_TOL;
+      for (let k = 0; k < CK.length - 1; k++) {
+        const i = CK[k], j = CK[k + 1]; let lo = Infinity, hi2 = -Infinity;
+        for (let q = i; q <= j; q++) { if (p.Y[q] < lo) lo = p.Y[q]; if (p.Y[q] > hi2) hi2 = p.Y[q]; }
+        const dx = p.X[j] - p.X[i], dz = p.Z[j] - p.Z[i], len = Math.max(0.01, Math.hypot(dx, dz)), ux = dx / len, uz = dz / len;
+        const prev = k > 0 ? [p.X[i] - p.X[CK[k - 1]], p.Z[i] - p.Z[CK[k - 1]]] : null, next = k + 2 < CK.length ? [p.X[CK[k + 2]] - p.X[j], p.Z[CK[k + 2]] - p.Z[j]] : null;
+        const bend = (v) => { if (!v) return 0; const l = Math.hypot(v[0], v[1]) || 1, c = Math.max(-1, Math.min(1, (v[0] * ux + v[1] * uz) / l)); return hw0 * Math.sqrt(Math.max(0, 1 - c * c)) / Math.max(0.35, 1 + c) * 2; };
+        const e0 = bend(prev), e1 = bend(next), sl = (p.Y[j] - p.Y[i]) / len;
+        T.cuts.push({ ax: p.X[i] - ux * e0, az: p.Z[i] - uz * e0, ya: y0 + Math.min(lo, p.Y[i] - sl * e0), bx: p.X[j] + ux * e1, bz: p.Z[j] + uz * e1, yb: y0 + Math.min(lo, p.Y[j] + sl * e1), hw: hw0, top: D.Hi - TUNNEL.floor + TUNNEL.roof * 0.5 + (hi2 - lo) });
+      }
       L.push(T);
     }
     if (L.length > 1) this._tunnelGaps();
@@ -242,7 +259,7 @@ export class World {
         // فوهةُ B التي تقابل فوهةً لـ A (التحام طرفٍ بطرف): لا تُمدّ — المدّ لفوهةٍ تخترق جنب نفق آخر
         const m2m = eb.map((b) => ea.some((a) => Math.hypot(a[0] - b[0], a[1] - b[1]) < R));
         B.segs.forEach((q, qi) => {
-          const e0 = qi === 0 ? (m2m[0] ? 0.05 : EXT) : q.hi * q.th0 + 0.05, e1 = qi === lastB ? (m2m[1] ? 0.05 : EXT) : q.hi * q.th1 + 0.05;
+          const e0 = qi === 0 ? (m2m[0] ? 0.05 : EXT) : q.hi * Math.abs(q.th0) + 0.05, e1 = qi === lastB ? (m2m[1] ? 0.05 : EXT) : q.hi * Math.abs(q.th1) + 0.05;
           // فوهة A داخل B (أو عند فوهته): التحمت به فلا إطار لها
           for (const end of [0, 1]) {
             const vi = end ? n - 1 : 0, rx = p.X[vi] - q.ax, rz = p.Z[vi] - q.az, al = rx * q.ux + rz * q.uz, ac = rz * q.ux - rx * q.uz;
@@ -273,7 +290,7 @@ export class World {
   _tunAt(x, z, from = 0) {
     const L = this.tuns;
     for (let i = from; i < L.length; i++) {
-      const q = L[i], rx = x - q.ax, rz = z - q.az, al = rx * q.ux + rz * q.uz; if (al < -q.ho * q.th0 || al > q.len + q.ho * q.th1) continue;
+      const q = L[i], rx = x - q.ax, rz = z - q.az, al = rx * q.ux + rz * q.uz; if (al < -q.ho * Math.abs(q.th0) || al > q.len + q.ho * Math.abs(q.th1)) continue;
       const ac = rz * q.ux - rx * q.uz; if (ac < -q.ho || ac > q.ho) continue;
       const y0 = q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, al / q.len)), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
       this._tAc = Math.abs(ac); this._tI = i; o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;

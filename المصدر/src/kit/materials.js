@@ -211,7 +211,7 @@ export const areaFeather = (hw, hd) => Math.min(4.5, Math.max(1.2, Math.min(hw, 
  * والتلّ (لا يمتدّ مجسّمه) يختلط داخل حدّه فقط
  */
 function areaSoftLook(m, p) {
-  const [hw, hd, circ, hill] = p, F = areaFeather(hw, hd), f = (v) => Number(v).toFixed(3);
+  const [hw, hd, circ, hill] = p, F = areaFeather(hw, hd), f = (v) => Number(v).toFixed(3);   // hill: 1 تلّ (يختلط داخل حدّه)، 2 وادٍ (يختلط خارج حدّه: فما تحته مفتوحٌ لقاعه لا يبقى منه شيء شفاف)
   m.transparent = true;
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-asoft' + p.join(',');
@@ -232,7 +232,7 @@ float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   float d = ${circ ? `(1.0 - length(L / vec2(${f(hw)}, ${f(hd)}))) * ${f(Math.min(hw, hd))}` : `min(${f(hw)} - abs(L.x), ${f(hd)} - abs(L.y))`};
   float px = max(length(fwidth(W)), 1e-4), k1 = 1.0 - smoothstep(0.12, 0.5, px), k2 = 1.0 - smoothstep(0.03, 0.12, px), k3 = 1.0 - smoothstep(0.012, 0.045, px);
   float wob = (aN(W * 0.16 + 7.0) - 0.5) * F * 1.25 + (aN(W * 0.9 + 11.0) - 0.5) * F * 0.55 * k1;
-  float e = d ${hill ? `- F * 1.1` : ''} + wob;
+  float e = d ${hill === 2 ? `+ F * 1.1` : hill ? `- F * 1.1` : ''} + wob;
   float a = smoothstep(-F * 0.85, F * 1.05, e);
   float blot = aN(W * 0.85) * 0.65 + mix(0.5, aN(W * 2.6), k1) * 0.35;
   float g = mix(0.5, aN(W * 6.0), k2) * 0.6 + mix(0.5, aH(floor(W * 24.0)), k3) * 0.4;
@@ -304,10 +304,10 @@ export function basicMat(hex, opts = {}) {
  * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والأنفاق):
  * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · جوف النفق [x0، y أرضيته، z0، نصف عرضه من الداخل] و[x1، y، z1، ارتفاعه من الداخل]
  */
-export const CUT_MAX = 16, TUN_MAX = 48;
+export const CUT_MAX = 12, TUN_MAX = 64;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
 // ومجاري الأنهار: صورةٌ واحدة بإحداثيات العالم (uChan) تغطّي مجرى كل نهر؛ تنفتح لها كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (uChanRank)
-export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX), uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };
+export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX), uTunBox: { value: new THREE.Vector4(1, 1, -1, -1) }, uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };
 function cutLook(m, valleys, rank = -1) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + (valleys ? '-cut' : '-tcut');
@@ -317,7 +317,7 @@ function cutLook(m, valleys, rank = -1) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}]; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank;`)
+varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}]; uniform vec4 uTunBox; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (i >= uCutN) break;
@@ -326,13 +326,14 @@ ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (uCutB[i].z > 0.5 ? dot(l, l) < 1.0 : max(abs(l.x), abs(l.y)) < 1.0) discard;
 }
 if (uChanO.z > 0.0 && uCutRank < uChanRank) { vec2 cu = (vCutW.xz - uChanO.xy) * uChanO.zw; if (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0 && texture2D(uChan, cu).r > 0.5) discard; }` : ''}
-for (int i = 0; i < ${TUN_MAX}; i++) {
+// أكثر الأرض بعيدٌ عن كل نفق: صندوقٌ واحد يحيط بها جميعاً يُعفي تلك النقاط من الدوران على الأنفاق
+if (vCutW.x > uTunBox.x && vCutW.x < uTunBox.z && vCutW.z > uTunBox.y && vCutW.z < uTunBox.w) for (int i = 0; i < ${TUN_MAX}; i++) {
   if (i >= uTunN) break;
   vec2 a = uTunA[i].xz, ab = uTunB[i].xz - a; float L2 = max(dot(ab, ab), 1e-6), t = dot(vCutW.xz - a, ab) / L2;
   if (t < 0.0 || t > 1.0) continue;
   vec2 q = a + ab * t; if (length(vCutW.xz - q) > uTunA[i].w) continue;
   float ry = mix(uTunA[i].y, uTunB[i].y, t);
-  if (vCutW.y > ry - 0.8 && vCutW.y < ry + uTunB[i].w) discard;
+  if (vCutW.y > ry + 0.12 && vCutW.y < ry + uTunB[i].w) discard;
 }`);
   };
 }
