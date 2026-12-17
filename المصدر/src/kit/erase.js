@@ -23,21 +23,21 @@ export function toLocal(a, x, z) { const rot = (a.rot || 0) * DEG, c = Math.cos(
 export class EraseMask {
   constructor(id) { this.id = id; this.uni = eraseUniforms(id); this.sig = ''; this.data = null; this.dist = null; this.w = this.h = 0; this.x0 = this.z0 = 0; this.res = 1; this.empty = true; }
   /** يرسم القناع من الضربات. fall > 0: يُحسب معه بُعد كل نقطة عن أقرب ممسوح حتى fall متراً (لتنخفض التضاريس نحو ما مُسح منها) */
-  update(S, fall = 0) {
+  update(S, fall = 0, maxpx = MAXPX) {
     const sig = JSON.stringify(S) + '|' + fall; if (sig === this.sig) return this; this.sig = sig;
     this.empty = !S.length; this.dist = null;
     if (this.empty) { this.data = null; this.uni.uErO.value.set(0, 0, 0, 0); return this; }
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, rmin = Infinity;
     for (const st of S) { rmin = Math.min(rmin, st.r); for (let i = 0; i < st.pts.length; i += 2) { x0 = Math.min(x0, st.pts[i] - st.r); x1 = Math.max(x1, st.pts[i] + st.r); z0 = Math.min(z0, st.pts[i + 1] - st.r); z1 = Math.max(z1, st.pts[i + 1] + st.r); } }
     const m = fall + 1; x0 -= m; z0 -= m; x1 += m; z1 += m;
-    const res = Math.max(Math.min(0.25, rmin / 6), 0.04, (x1 - x0) / MAXPX, (z1 - z0) / MAXPX), w = Math.max(4, Math.ceil((x1 - x0) / res)), h = Math.max(4, Math.ceil((z1 - z0) / res));
+    const res = Math.max(Math.min(0.25, rmin / 6), 0.04, (x1 - x0) / maxpx, (z1 - z0) / maxpx), w = Math.max(4, Math.ceil((x1 - x0) / res)), h = Math.max(4, Math.ceil((z1 - z0) / res));
     const cv = this.cv && this.cv.width === w && this.cv.height === h ? this.cv : Object.assign(document.createElement('canvas'), { width: w, height: h });
     const g = cv.getContext('2d', { willReadFrequently: true });
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#fff'; g.fillStyle = '#fff'; g.lineCap = 'round'; g.lineJoin = 'round';
     for (const st of S) {
       const P = st.pts, X = (i) => (P[i] - x0) / res, Z = (i) => (P[i + 1] - z0) / res;
-      g.beginPath(); g.arc(X(0), Z(0), st.r / res, 0, Math.PI * 2); g.fill(); if (P.length === 2) continue;       // (بقعة عند أول الضربة: والنقرة بلا سحب بقعةٌ وحدها)
+      if (st.butt) { g.lineCap = 'butt'; } else { g.lineCap = 'round'; g.beginPath(); g.arc(X(0), Z(0), st.r / res, 0, Math.PI * 2); g.fill(); if (P.length === 2) continue; }       // (بقعة عند أول الضربة: والنقرة بلا سحب بقعةٌ وحدها)
       g.lineWidth = 2 * st.r / res; g.beginPath(); g.moveTo(X(0), Z(0)); for (let i = 2; i < P.length; i += 2) g.lineTo(X(i), Z(i)); g.stroke();
     }
     const img = g.getImageData(0, 0, w, h).data, D = this.data = new Uint8Array(w * h);

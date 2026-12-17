@@ -4,7 +4,7 @@ import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
 import { surfaceMat, structMat, lineMat, groundOpts, layerY, layerOrder, layerUnits } from './materials.js';
 import { waterMaterial } from './water.js';
-import { WATER_DEPTH, waterBank } from './terrain.js';
+import { WATER_DEPTH, waterBank, RIVER_DROP, RIVER_LIP, riverBank, riverRamp } from './terrain.js';
 
 const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
 // الجسر كما يُبنى: بلاطة على كمرات طولية تحملها عوارضُ الأعمدة. DECK_H أدنى ارتفاع يصير عنده الطريق جسراً على أعمدة (دونه ردمٌ بجدارين
@@ -143,7 +143,10 @@ export class RoadShape {
     // drape: ما يُفرش عليه الطريق (ما تحته في ترتيب الطبقات) — ارتفاع نقطته فوقه. ground: الأرض الفعلية بكل طبقاتها: منها يُعرف
     // أهو على الأرض أم جسرٌ فوقها (وادٍ أعلى منه رتبةً حُفر تحته) أم مدفونٌ فيها (تلٌّ أعلى منه رتبةً غطّاه). والطريق المستقيم (level) لا drape له
     const TF = typeof terr === 'function' ? { drape: terr, ground: terr } : (terr || {});
-    const drape = this.drape = TF.drape || null, ground = this.ground = TF.ground || drape;
+    // النهر (طريق بستايل الماء، على الأرض): مجرى بضفّتين مائلتين إلى الداخل، وماؤه أخفض من الأرض قليلاً
+    this.river = !this.merged && road.ground === 'water' && !road.level && this.hw >= 2.6 && P.every((q) => !(q[1] > 0.05));
+    if (this.river) { this.lip = Math.min(TF.lip || RIVER_LIP, this.hw * 0.45); this.bank = riverBank(this.hw, this.lip); this.drop = RIVER_DROP; }
+    const drape = this.drape = TF.drape || null, ground = this.ground = this.river ? drape : (TF.ground || drape);
     const yMin = this.yMin = drape || road.level ? -1000 : 0;          // المطبوع ينزل مع الوادي (والمستقيم يبدأ من حيث رُسم ولو في قاعه)
     for (let k = 0; k < n; k++) { S.push(s[node[k]] || 0); H.push(this.merged ? 0 : Math.max(yMin, P[k][1] || 0)); }
     if (this.closed) { S.push(this.total); H.push(H[0]); }
@@ -229,6 +232,25 @@ export class RoadShape {
     this.pillars = [];
   }
 
+  /** النهر يضيق مجراه إلى الصفر عند طرفيه المفتوحين: نسبة عمق المجرى عند المسافة sv على محوره */
+  taperAt(sv) { if (this.closed) return 1; const t = Math.max(0, Math.min(1, Math.min(sv, this.total - sv) / (this.bank + 3))); return t * t * (3 - 2 * t); }
+  /** النهر: انخفاض الأرض (بالمتر، ≥ 0) عند (px, pz) — صفر خارج مجراه، وينزل مع ميل الضفّة حتى مستوى الماء. يملأ this._e ببُعد النقطة إلى الداخل من حافته */
+  dipAt(px, pz) {
+    this._e = -1; if (!this.river) return 0;
+    const cell = this.grid.at(px, pz); if (!cell) return 0;
+    const { x, z, s, N, hw } = this; let bd = hw * hw, bs = -1;
+    for (let q = 0; q < cell.length; q++) {
+      const i = cell[q], j = (i + 1) % N, ex = x[j] - x[i], ez = z[j] - z[i], L2 = ex * ex + ez * ez || 1e-9;
+      let t = ((px - x[i]) * ex + (pz - z[i]) * ez) / L2;
+      if (!this.closed && ((i === 0 && t < 0) || (i === this.segs - 1 && t > 1))) continue;       // وراء نهايته
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dx = px - x[i] - ex * t, dz = pz - z[i] - ez * t, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; bs = s[i] + Math.sqrt(L2) * t; }
+    }
+    if (bs < 0) return 0;
+    const e = this._e = hw - Math.sqrt(bd);
+    return this.drop * riverRamp(e, this.bank, this.lip) * this.taperAt(bs);
+  }
   /** أقرب نقطة على المحور: القطعة i والنسبة t والبعد الجانبي d (+ يسار) وارتفاع المحور */
   locate(px, pz, margin = 0) {
     const b = this.box;
@@ -360,6 +382,7 @@ export function buildRoad(shape, ctx = {}) {
   const G = shape.road.ground && GROUNDS[shape.road.ground], tile = G ? G.tile : T.tile;   // خامة مساحة على الطريق
   const gkey = shape.road.ground || '', wet = gkey === 'water';
   const paved = pavedRoad(shape.road);
+  const river = !!shape.river, RB = river ? shape.bank - 0.25 : 0;   // (النهر: خطّ الماء حيث تبلغه الضفّة المائلة)
   // الأطراف التلقائية للطريق المرصوف: تذوب ناعمةً حيث يلاقي رملاً أو تراباً (كأن الرمل زحف على حافته)، وتبقى حادّة حيث سواه
   const rows = closed ? N + 1 : N, sideL = new Uint8Array(N), sideR = new Uint8Array(N);
   let anyLoose = false;
@@ -442,13 +465,13 @@ export function buildRoad(shape, ctx = {}) {
   for (let c = nc - 2; c >= 0; c--) if (cols[c] > 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c + 1][i]) < 1e-5) { colP[c][2 * i] = colP[c + 1][2 * i]; colP[c][2 * i + 1] = colP[c + 1][2 * i + 1]; }
   for (let c = 1; c < nc; c++) if (cols[c] < 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c - 1][i]) < 1e-5) { colP[c][2 * i] = colP[c - 1][2 * i]; colP[c][2 * i + 1] = colP[c - 1][2 * i + 1]; }
   for (let r = 0; r < rows; r++) {
-    const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = rel(i) < 0.08 ? 1 : 0;
+    const i = r % N, sv = r === N ? shape.total : s[i], yy = y[i] + yo - (river ? shape.drop * shape.taperAt(sv) : 0), v = sv / tile, ground = rel(i) < 0.08 ? 1 : 0;
     const endD = closed ? 1e4 : Math.min(sv, shape.total - sv), fw = flatW(i);
     for (let c = 0; c < nc; c++) {
       const o = cols[c], k = r * nc + c, sd = (b) => allSoft ? 1 : b > 0 ? sideL[i] : b < 0 ? sideR[i] : 0, [ca, cb, cw] = cW[c], side = sd(base[ca]) * (1 - cw) + sd(base[cb]) * cw;
       const oo = offOf(i, o);
       pos.set([colP[c][2 * i], yy + gcor(i, colP[c][2 * i], colP[c][2 * i + 1]), colP[c][2 * i + 1]], k * 3);
-      uv.set([(hw - oo) / tile, v], k * 2); aPw.set([colP[c][2 * i] / tile, colP[c][2 * i + 1] / tile, fw], k * 3);
+      uv.set([(hw - RB - oo) / tile, v], k * 2); aPw.set([colP[c][2 * i] / tile, colP[c][2 * i + 1] / tile, fw], k * 3);
       if (soft) { aE.set([oo, hw + (o > 0 ? extL[i] : o < 0 ? extR[i] : 0), sv, endD], k * 4); aS[k] = ground * side; }
     }
     if (r < rows - 1) for (let c = 0; c < nc - 1; c++) { const a = r * nc + c, b = a + nc; idx.push(a, a + 1, b, a + 1, b + 1, b); }
@@ -472,10 +495,31 @@ export function buildRoad(shape, ctx = {}) {
   sg.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   const sx = { pw: true, ...(soft && !wet ? { soft: true, ruts: !paved } : null), ...(ctx.erase ? { erase: ctx.erase } : null) };
   // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
-  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4, erase: ctx.erase })
+  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw: hw - RB, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw - RB, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4, erase: ctx.erase })
     : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx, layer: rank }) : surfaceMat(T.tex, shape.road.color || T.color, 2, { ...(sx || {}), layer: rank }));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
   if (soft || wet) surf.renderOrder = layerOrder(rank);              // الشفاف يُرسم بترتيب طبقته: لا يحجب طرفُ طريقٍ الطريقَ الذي تحته عند التقاطع
+  // ----- ضفّتا النهر: شريطان من الأرض يميلان إلى الداخل من حافته حتى تحت سطح الماء (والأرض تحتهما مفتوحة للمجرى) -----
+  if (river) {
+    const B = shape.bank, lip = shape.lip, D = shape.drop, w3 = (B - lip) / 3, bb = new MeshBuilder();
+    const offs = [hw, hw - lip, hw - lip - w3, hw - lip - 2 * w3, hw - B, Math.max(0.2, hw - B - 1.8)], dips = [0, 0, D * 0.259, D * 0.741, D, D + 0.55];
+    // خامة الضفّة: نوع الأرض الغالب بجانب النهر (أغمق قليلاً كالتراب المبتلّ)؛ والماء أو ما لا يُعرف: رمل
+    const cnt = {}; if (ctx.groundAt) for (let i = 0; i < N; i += Math.max(1, Math.floor(N / 12))) for (const sg of [1, -1]) { const k = ctx.groundAt(x[i] + nx[i] * sg * (hw + 2.5), z[i] + nz[i] * sg * (hw + 2.5)); cnt[k] = (cnt[k] || 0) + 1; }
+    let gk = 'sand', gn = 0; for (const k in cnt) if (cnt[k] > gn && GROUNDS[k] && k !== 'water') { gn = cnt[k]; gk = k; }
+    const BG = GROUNDS[gk] || GROUNDS.sand, bt = BG.tile || 4, by = layerY(rank);
+    const P = (i, c, sg) => { const sv = s[i], pt = ptAt(i, sg * offs[c], 0); pt[1] = y[i] + by - dips[c] * shape.taperAt(sv) + gcor(i, pt[0], pt[2]); return pt; };
+    const U = (p) => [p[0] / bt, p[2] / bt];
+    for (const sg of [1, -1]) for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % N;
+      for (let c = 0; c < offs.length - 1; c++) {
+        const a = P(i, c, sg), b = P(j, c, sg), cc = P(j, c + 1, sg), d = P(i, c + 1, sg);
+        if (sg < 0) bb.quad(a, b, cc, d, null, [U(a), U(b), U(cc), U(d)]); else bb.quad(a, d, cc, b, null, [U(a), U(d), U(cc), U(b)]);   // الوجه إلى الأعلى
+      }
+    }
+    const hex = '#' + color(BG.color).clone().multiplyScalar(0.86).getHexString();
+    const bank = new THREE.Mesh(bb.geometry(), surfaceMat(BG.tex, hex, 2, { ...(groundOpts(BG, true) || {}), layer: rank, ...(ctx.erase ? { erase: ctx.erase } : null) }));
+    bank.receiveShadow = true; bank.userData.part = 'bank'; bank.raycast = () => {}; grp.add(bank);
+  }
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
   if (T.marks && width >= 5 && (!G || /^asphalt/.test(shape.road.ground))) {   // الخطوط على الأسفلت فقط

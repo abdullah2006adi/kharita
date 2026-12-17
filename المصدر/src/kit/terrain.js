@@ -212,6 +212,13 @@ export function gridGeometry(g, hy, t) {
 
 // ---------------- الماء: قاع يميل من الشاطئ إلى العمق ----------------
 export const WATER_DEPTH = 1.5;           // العمق الافتراضي (م)
+// النهر (طريق بستايل الماء) يجري في مجرى: ضفّتاه تميلان قليلاً إلى الداخل حتى سطح الماء المنخفض عن الأرض RIVER_DROP، كالنهر الحقيقي.
+// lip: شريط مستوٍ عند حافة الضفّة (تحته تنفتح الأرض للمجرى) · riverBank: عرض الضفّة المائلة (مع الشريط)
+export const RIVER_DROP = 0.45, RIVER_LIP = 1.2;
+export const riverBank = (hw, lip = RIVER_LIP) => Math.max(lip + 0.8, Math.min(hw - 0.6, Math.max(lip + 1.4, Math.min(5.5, hw * 0.45))));
+const RK = [0, 0.259, 0.741, 1];          // نزول الضفّة عند أثلاثها (والمجسّم مثلثاتُه بين هذه النقاط نفسها: ما يُرى هو ما يُقاد عليه)
+/** نسبة نزول الضفّة (0 عند حافتها ← 1 عند الماء) على بُعد e إلى الداخل من حافة النهر */
+export function riverRamp(e, bank, lip = RIVER_LIP) { const t = (e - lip) / Math.max(0.1, bank - lip); if (t <= 0) return 0; if (t >= 1) return 1; const k = Math.min(2, Math.floor(t * 3)), u = t * 3 - k; return RK[k] + (RK[k + 1] - RK[k]) * u; }
 export const WATER_OUT = 1 / 14;          // ميل اليابسة خارج حدّ الماء (تصعد عليه أمواج الشاطئ)
 export const WAVE_AMP = 0.38;             // ارتفاع مدّ موجة الشاطئ (م) ⇒ تتقدّم على اليابسة نحو 5 أمتار
 /** أقصى عمق لمساحة الماء */

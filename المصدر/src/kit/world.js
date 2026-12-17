@@ -11,7 +11,7 @@ import { buildModel } from './models.js';
 import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
-import { hillH, gridLocate, waterDepthAt, WATER_DEPTH, waterBank } from './terrain.js';
+import { hillH, gridLocate, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
 import { CUT_U, CUT_MAX, TUN_MAX } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
 import { ROAD_PRESETS } from './format.js';
@@ -158,7 +158,11 @@ export class World {
     if (areas || envChanged) roads = true;                    // أطراف الطرق التلقائية تتبع ما حولها من رمل
     // المساحات أولاً، من أدنى طبقة إلى أعلاها (كلٌّ تجلس على ما تحتها)؛ وإن تغيّر تلّ أو وادٍ أُعيدت كلها. ثم الطرق (تُفرش على التضاريس)، ثم ما يقف على الأرض
     const byRank = (p, q) => this.rankOf(p) - this.rankOf(q);
-    for (const e of (hills ? this.A.slice() : todo.filter((t) => t[0] === 'areas').map((t) => t[1])).sort(byRank)) this._build('areas', e);
+    // (والنهر بين الطبقات: يُفرش على ما تحته، وما فوقه يُفرش على مجراه — فشكله يُحسب في دوره)
+    const RV = (this._rivers || []).filter((q) => this.map.roads.includes(q.r)), rivCh = RV.some((q) => { const v = this.views.get(q.r._id); return !v || !v.shape || v.sig !== JSON.stringify(q.r); });
+    const AB = hills || (rivCh && RV.length) ? this.A.slice() : todo.filter((t) => t[0] === 'areas').map((t) => t[1]);
+    const seq = [...AB.map((e) => [this.rankOf(e), 0, e]), ...(roads || rivCh ? RV.map((q) => [q.rank, 1, q.r]) : [])].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+    for (const [, isRiver, e] of seq) { if (isRiver) this._shape(e); else this._build('areas', e); }
     for (const a of map.areas) { const v = this.views.get(a._id); if (v) v.relParts = !!(a.parts && (a.parts.areas || []).some((q) => q.height)); }
     if (roads) { for (const r of this.R) this._shape(r); for (const r of this.R) this._build('roads', r); }
     this._tunnels();                                              // (بعد التضاريس: قاعدة كل نفق من أرضها) — ومنها فتحات الأنفاق المتقاطعة
@@ -177,6 +181,7 @@ export class World {
       A[n].set(a.pos[0], a.pos[1], Math.cos(rot), Math.sin(rot)); B[n].set(Math.max(0.01, a.size[0] / 2 * k - 0.01), Math.max(0.01, a.size[1] / 2 * k - 0.01), circ ? 1 : 0, this.rankOf(a)); n++;
     }
     CUT_U.uCutN.value = n;
+    this._channels();
     this._tunnels();
     let t = 0; const TA = CUT_U.uTunA.value, TB = CUT_U.uTunB.value;
     for (const q of this.tuns) {                                   // لكل قطعة مستقيمة من كل نفق (ممدودةً عند الزوايا لتملأ ركنها) — حتى منتصف سماكة الجدار والسقف: لا يبقى من الأرض خطٌّ على وجهيهما من الداخل
@@ -184,6 +189,20 @@ export class World {
       TA[t].set(q.ax - q.ux * a, q.ya - sl * a + TUNNEL.floor, q.az - q.uz * a, w); TB[t].set(q.bx + q.ux * b, q.yb + sl * b + TUNNEL.floor, q.bz + q.uz * b, q.Hi - TUNNEL.floor + TUNNEL.roof * 0.5); t++;
     }
     CUT_U.uTunN.value = t;
+  }
+  /** قناع مجاري الأنهار: تنفتح له كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (فيُرى المجرى المنخفض وضفّتاه) */
+  _channels() {
+    const S = []; let low = 1e9;
+    for (const q of this._rivers || []) {
+      const sh = (this.views.get(q.r._id) || {}).shape; if (!sh || !sh.river) continue;
+      const pts = [], cut = sh.closed ? 0 : sh.lip + 1.2;                 // (لا تنفتح الأرض وراء طرفَي النهر)
+      for (let i = 0; i < sh.N; i++) { if (sh.s[i] < cut || sh.total - sh.s[i] < cut) continue; pts.push(sh.x[i], sh.z[i]); }
+      if (sh.closed && pts.length) pts.push(pts[0], pts[1]);
+      if (pts.length >= 4) { S.push({ r: sh.hw - sh.lip * 0.5, pts, butt: true }); low = Math.min(low, q.rank); }
+    }
+    if (!S.length) { if (this._chan) { this._chan.dispose(); this._chan = null; } CUT_U.uChan.value = null; CUT_U.uChanO.value.set(0, 0, 0, 0); CUT_U.uChanRank.value = 1e9; return; }
+    const m = this._chan || (this._chan = new EraseMask('\u0000channel')); m.update(S, 0, 1536);
+    CUT_U.uChan.value = m.tex; CUT_U.uChanO.value.copy(m.uni.uErO.value); CUT_U.uChanRank.value = low;
   }
   /**
    * الأنفاق (جدران عليها tunnel): tunList لكل نفق { e, p مساره, y0 قاعدته, D مقاساته, G فتحاته }، و tuns قطعُها المستقيمة كلها
@@ -262,7 +281,7 @@ export class World {
     }
     return null;
   }
-  clear() { for (const v of this.views.values()) disposeObject(v.obj); this.views.clear(); for (const m of this._er.values()) m.dispose(); this._er.clear(); CUT_U.uCutN.value = 0; CUT_U.uTunN.value = 0; this.tuns = []; this.tunList = []; }
+  clear() { for (const v of this.views.values()) disposeObject(v.obj); this.views.clear(); for (const m of this._er.values()) m.dispose(); this._er.clear(); CUT_U.uCutN.value = 0; CUT_U.uTunN.value = 0; this.tuns = []; this.tunList = []; if (this._chan) { this._chan.dispose(); this._chan = null; } CUT_U.uChanO.value.set(0, 0, 0, 0); CUT_U.uChan.value = null; }
   dispose() { this.clear(); this.scene.remove(this.root); }
 
   /**
@@ -282,20 +301,32 @@ export class World {
         L.push({ a, v: this.views.get(a._id), er: a.height < 0 ? null : this._er.get(a._id) || null, hill, rank: this.rankOf(a), px: a.pos[0], pz: a.pos[1], c: Math.cos(rot), s: Math.sin(rot), x0, x1, z0, z1 });
       }
     }
-    L.sort((p, q) => q.rank - p.rank); this._rel = L;
+    // والأنهار (طرق بستايل الماء على الأرض): مجرى يحفر الأرض تحته — ومنها تُعرف دقّة قناع المجاري وعرض شريط الضفّة المستوي
+    let rx0 = Infinity, rx1 = -Infinity, rz0 = Infinity, rz1 = -Infinity; const RV = [];
+    if (this.map) for (const r of this.map.roads) {
+      if (r.ground !== 'water' || r.level || r.merge || (r.width || 0) < 5.2 || r.points.some((p) => p[1] > 0.05)) continue;
+      const hw = r.width / 2 + 6; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const p of r.points) { x0 = Math.min(x0, p[0] - hw); x1 = Math.max(x1, p[0] + hw); z0 = Math.min(z0, p[2] - hw); z1 = Math.max(z1, p[2] + hw); }
+      RV.push({ river: true, r, a: r, v: this.views.get(r._id), rank: this.rankOf(r), x0, x1, z0, z1 });
+      rx0 = Math.min(rx0, x0); rx1 = Math.max(rx1, x1); rz0 = Math.min(rz0, z0); rz1 = Math.max(rz1, z1);
+    }
+    this._lip = RV.length ? Math.max(RIVER_LIP, 1.7 * Math.max(rx1 - rx0, rz1 - rz0) / 1536) : RIVER_LIP;
+    for (const q of RV) L.push(q);
+    L.sort((p, q) => q.rank - p.rank); this._rel = L; this._rivers = RV;
   }
   /** ارتفاع الأرض من التضاريس التي رتبتها دون below (أو كلها) عند (x,z) */
   _terrain(x, z, below = Infinity) {
-    const L = this._rel, o = this._loc;
+    const L = this._rel, o = this._loc; let dip = 0;
     for (let i = 0; i < L.length; i++) {
       const q = L[i]; if (q.rank >= below || x < q.x0 || x > q.x1 || z < q.z0 || z > q.z1) continue;
+      if (q.river) { const sh = (q.v || (q.v = this.views.get(q.r._id)) || {}).shape; if (sh && sh.river) { const d = sh.dipAt(x, z); if (d > dip) dip = d; } continue; }   // مجرى نهر: تنخفض الأرض بميل ضفّته
       const v = q.v; if (!v || !v.hy) continue;
       const dx = x - q.px, dz = z - q.pz;
       if (!gridLocate(v.grid, dx * q.c - dz * q.s, dx * q.s + dz * q.c, o)) continue;
       if (q.er && q.er.at(x, z)) continue;                           // مُسح هذا الجزء منها: الأرض هنا ما تحتها
-      const hy = v.hy; return hy[o.i0] * o.w0 + hy[o.i1] * o.w1 + hy[o.i2] * o.w2;
+      const hy = v.hy; return hy[o.i0] * o.w0 + hy[o.i1] * o.w1 + hy[o.i2] * o.w2 - dip;
     }
-    return 0;
+    return -dip;
   }
   /** ارتفاع الأرض نفسها عند (x,z): 0 في السهل، وسطح التلّ فوق التلال، وقاع الوادي (سالباً) في الأودية (دون الطرق) */
   terrainY(x, z) { return this._rel.length ? this._terrain(x, z) : 0; }
@@ -316,9 +347,9 @@ export class World {
   /** أدنى وأعلى ارتفاع في مجسّم المساحة [lo, hi] */
   spanY(e) { const v = this.views.get(e._id); return (v && v.span) || [Math.min(0, hillH(e)), Math.max(0, hillH(e))]; }
   /** أعلى قمة تلّ في الخريطة (0 إن لم يكن فيها تلال) */
-  hillTop() { let t = 0; for (const q of this._rel) if (q.v && q.v.span) t = Math.max(t, q.v.span[1]); return t; }
+  hillTop() { let t = 0; for (const q of this._rel) if (!q.river && q.v && q.v.span) t = Math.max(t, q.v.span[1]); return t; }
   /** أعمق قاع وادٍ في الخريطة (0 أو سالب) */
-  valleyBottom() { let t = 0; for (const q of this._rel) if (q.v && q.v.span) t = Math.min(t, q.v.span[0]); return t; }
+  valleyBottom() { let t = 0; for (const q of this._rel) { if (q.river) t = Math.min(t, -0.5); else if (q.v && q.v.span) t = Math.min(t, q.v.span[0]); } return t; }
   /**
    * قاعدة المبنى أو الجدار الواقف على الأرض: أدنى ارتفاع للأرض تحته، فلا يطفو منه شيء فوق منحدر التلّ.
    * (المبنى الذي حُدّد له ارتفاع قاعدة صريح لا يمرّ من هنا.)
@@ -352,7 +383,7 @@ export class World {
     const roads = this.R, yM = yBase === undefined ? yMax : Math.min(yMax, yBase + DECK_T + 0.15);
     let best = -Infinity;
     for (let i = 0; i < roads.length; i++) {
-      const v = this.views.get(roads[i]._id); if (!v || !v.shape || v.shape.merged) continue;       // المدمج بالمساحة: أرضه أرضها نفسها
+      const v = this.views.get(roads[i]._id); if (!v || !v.shape || v.shape.merged || v.shape.river) continue;       // المدمج بالمساحة: أرضه أرضها نفسها (والنهر: مجراه من الأرض)
       const h = v.shape.heightAt(x, z, yM); if (h !== null && h > best && !(roads[i].erase && this.erasedAt(roads[i], x, z))) best = h;
     }
     // النفق: من كان فيه (تحت سطحه الأعلى) أرضُه أرضيةُ النفق — والأرضُ التي يخترقها النفق أو تغطّيه (التلّ فوقه، الرمل حوله) ليست أرضاً له.
@@ -384,7 +415,7 @@ export class World {
   /** ارتفاع سطح الردم الذي تقع فيه النقطة (طريق مرتفع دون DECK_H، صلبٌ من سطحه إلى الأرض)، أو null */
   fillAt(x, z, y) {
     for (const r of this.R) {
-      const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      const v = this.views.get(r._id); if (!v || !v.shape || v.shape.river) continue;
       const h = v.shape.heightAt(x, z), ry = h === null ? 0 : h - v.shape.lift - this._terr(x, z);
       if (h !== null && ry > 0.08 && ry < DECK_H && y < h) return h;
     }
@@ -393,7 +424,7 @@ export class World {
   /** بلاطة الجسر التي يقع فيها الارتفاع y عند (x,z): { top, bot } أو null */
   slabAt(x, z, y) {
     for (const r of this.R) {
-      const v = this.views.get(r._id); if (!v || !v.shape) continue;
+      const v = this.views.get(r._id); if (!v || !v.shape || v.shape.river) continue;
       const h = v.shape.heightAt(x, z, y + DECK_T); if (h !== null && h > y && h - DECK_T < y && h > 0.5) return { top: h, bot: h - DECK_T };
     }
     return null;
@@ -421,7 +452,11 @@ export class World {
     const m = this.map; if (info) info.color = null; if (!m) return 'none';
     const t = this.topAt(x, z, y);
     if (t && t.kind === 'tunnel') { if (info) info.color = t.e.floorColor || null; return tunnelFloor(t.e.floor); }
-    if (t && t.kind === 'roads') { const r = t.e; if (r.ground && GROUNDS[r.ground]) { if (info) info.color = r.color || null; return r.ground; } return 'road:' + r.type; }
+    if (t && t.kind === 'roads') {
+      const r = t.e;
+      if (t.shape && t.shape.river) { const L = t.shape.locate(x, z); if (L && t.shape.hw - Math.abs(L.d) < t.shape.bank - 0.4) { const k = this.groundKeyAt(x, z); return GROUNDS[k] && k !== 'water' ? k : 'sand'; } }   // ضفّة النهر الجافّة: أرضٌ لا ماء
+      if (r.ground && GROUNDS[r.ground]) { if (info) info.color = r.color || null; return r.ground; } return 'road:' + r.type;
+    }
     if (t) { if (info) info.color = t.e.color || null; return t.e.road && ROAD_PRESETS[t.e.road] ? 'road:' + (ROAD_PRESETS[t.e.road].type || 'asphalt') : (GROUNDS[t.e.type] ? t.e.type : 'grass'); }
     if (y > this.terrainY(x, z) + 0.5) return 'none';
     const w = m.world, out = Math.abs(x) > w.size[0] / 2 || Math.abs(z) > w.size[1] / 2;
@@ -435,7 +470,7 @@ export class World {
     if (t.kind === 'roads') {
       if (t.e.ground !== 'water') return 0;
       const L = t.shape.locate(x, z); if (!L) return 0;
-      const hw = t.shape.hw, e = hw - Math.abs(L.d), tt = Math.min(1, Math.max(0, e / waterBank(hw, t.e.edge !== 'sharp')));
+      const RB = t.shape.river ? t.shape.bank - 0.25 : 0, hw = t.shape.hw - RB, e = hw - Math.abs(L.d), tt = Math.min(1, Math.max(0, e / waterBank(hw, t.e.edge !== 'sharp')));   // (النهر: الماء يبدأ عند قدم ضفّته)
       return WATER_DEPTH * tt * tt * (3 - 2 * tt);
     }
     const a = t.e; if (a.type !== 'water' || (a.road && ROAD_PRESETS[a.road])) return 0;
@@ -472,7 +507,7 @@ export class World {
    */
   _terrOf(r) {
     const rank = this.rankOf(r), up = this._up8;
-    return { drape: r.level ? null : (x, z) => up(this._terrain(x, z, rank)), ground: this._terr };
+    return { drape: r.level ? null : (x, z) => up(this._terrain(x, z, rank)), ground: this._terr, lip: this._lip };
   }
   _shape(r) { let v = this.views.get(r._id); if (!v) this.views.set(r._id, v = { kind: 'roads', e: r, obj: null }); v.shape = new RoadShape(r, this._rel.length ? this._terrOf(r) : (r.level ? { drape: null, ground: this._terr } : this._terr), this._host.has(r._id)); v.e = r; return v; }
 
@@ -498,7 +533,7 @@ export class World {
       const rank = v.layer = this.rankOf(e), under = this._reliefUnder(e, rank), er = this._mask(e, 'areas'), dig = e.height < 0;
       o = buildArea(e, rank, this.areaSoft(e), under ? (x, z) => this._terrain(x, z, rank) : null, er ? { id: dig ? '' : e._id, fade: hillH(e) ? (x, z) => er.fade(x, z) : null } : null); v.hill = hillH(e) !== 0; v.soft = this.areaSoft(e);
       v.grid = o.userData.grid || null; v.hy = e.type === 'water' && !e.road ? null : o.userData.hy || null; v.span = o.userData.span || null; v.under = under;
-      for (const q of this._rel) if (q.a === e) { q.v = v; q.er = dig ? null : er; }
+      for (const q of this._rel) if (q.a === e && !q.river) { q.v = v; q.er = dig ? null : er; }
       const sp = v.span || [Math.min(0, hillH(e)), Math.max(0, hillH(e))];
       o.userData.box = new THREE.Box3(new THREE.Vector3(-e.size[0] / 2, sp[0], -e.size[1] / 2), new THREE.Vector3(e.size[0] / 2, Math.max(sp[0] + 0.06, sp[1]), e.size[1] / 2));
     } else if (kind === 'objects') {
@@ -519,7 +554,10 @@ export class World {
   refresh(kind, e, fast = false) {
     this._flat(); this._ranks(); this._relief();
     if (kind === 'roads') {
+      const v0 = this.views.get(e._id), wasRiver = !!(v0 && v0.shape && v0.shape.river);
       this._shape(e); this._build(kind, e);
+      const isRiver = !!this.views.get(e._id).shape.river;
+      if (isRiver || wasRiver) { this._channels(); if (!fast) this._overRiver(e); }       // مجرى النهر تغيّر: قناعه، وما فُرش فوقه
       if (!fast) for (const r of this.R) if (r !== e) this._build('roads', r);
       this.restick();
     } else {
@@ -543,6 +581,12 @@ export class World {
     const L = this.A.filter((a) => { if (a === e || !(this.rankOf(a) > r0) || this._host.get(a._id) === e) return false; const q = Math.hypot(a.size[0], a.size[1]) / 2 + 8; return a.pos[0] - q <= b[2] && a.pos[0] + q >= b[0] && a.pos[1] - q <= b[3] && a.pos[1] + q >= b[1]; });
     L.sort((p, q) => this.rankOf(p) - this.rankOf(q));
     for (const a of L) { const v = this.views.get(a._id); if (v && (v.hill || v.under || this._reliefUnder(a, this.rankOf(a)))) this._build('areas', a); }
+  }
+  /** المساحات التي فوق نهرٍ تغيّر (في الترتيب) وتتقاطع معه تُعاد: تُفرش على مجراه الجديد */
+  _overRiver(r) {
+    const rk = this.rankOf(r), sh = this.shapeOf(r), b = sh && sh.box; if (!b) return;
+    const L = this.A.filter((a) => { if (!(this.rankOf(a) > rk)) return false; const q = Math.hypot(a.size[0], a.size[1]) / 2 + 8; return a.pos[0] - q <= b.x1 && a.pos[0] + q >= b.x0 && a.pos[1] - q <= b.z1 && a.pos[1] + q >= b.z0; }).sort((p, q) => this.rankOf(p) - this.rankOf(q));
+    for (const a of L) this._build('areas', a);
   }
   /** الأنفاق التي تغيّرت فتحاتها (لأن نفقاً آخر قطعها أو ابتعد عنها) يُعاد بناؤها */
   _retun(skip) {
@@ -573,7 +617,7 @@ export class World {
     if (lay) this._cuts();
     if (tun) this._retun();
   }
-  refreshAllRoads() { this._flat(); for (const r of this.R) this._shape(r); for (const r of this.R) this._build('roads', r); this.restick(); }
+  refreshAllRoads() { this._flat(); this._ranks(); this._relief(); for (const r of this.R) this._shape(r); for (const r of this.R) this._build('roads', r); this._channels(); this.restick(); }
   refreshEnv() { this.env.apply(this.map.world); for (const r of this.R) if (!r.edge) this._build('roads', r); }
   remove(e) {
     this._flat();
@@ -583,6 +627,7 @@ export class World {
     this._ranks(); this._relief();
     if (v.hill || v.relParts) { this.rank.set(e._id, -1); this._areasOver(e, v.box2); this.rank.delete(e._id); this.restick(); }
     if (v.kind === 'areas') { this._roadsNear(e, v.box2); this.relayer(); this._cuts(); } else if (v.tun) { this._cuts(); this._retun(); this.restick(); }
+    else if (v.kind === 'roads' && v.shape && v.shape.river) { this._channels(); const L = this.A.filter((a) => { const w = this.views.get(a._id); return w && w.under; }).sort((p, q) => this.rankOf(p) - this.rankOf(q)); for (const a of L) this._build('areas', a); this.restick(); }
   }
   /** بعد تغيير ترتيب المساحات (أو حذف إحداها): يُعاد بناء ما تغيّرت طبقته */
   relayer() {

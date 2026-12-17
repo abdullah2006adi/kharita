@@ -306,7 +306,8 @@ export function basicMat(hex, opts = {}) {
  */
 export const CUT_MAX = 16, TUN_MAX = 48;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
-export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX) };
+// ومجاري الأنهار: صورةٌ واحدة بإحداثيات العالم (uChan) تغطّي مجرى كل نهر؛ تنفتح لها كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (uChanRank)
+export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX), uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };
 function cutLook(m, valleys, rank = -1) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + (valleys ? '-cut' : '-tcut');
@@ -316,14 +317,15 @@ function cutLook(m, valleys, rank = -1) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}];`)
+varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}]; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (i >= uCutN) break;
   if (uCutB[i].w <= uCutRank) continue;
   vec2 d = vCutW.xz - uCutA[i].xy; vec2 l = vec2(d.x * uCutA[i].z - d.y * uCutA[i].w, d.x * uCutA[i].w + d.y * uCutA[i].z) / uCutB[i].xy;
   if (uCutB[i].z > 0.5 ? dot(l, l) < 1.0 : max(abs(l.x), abs(l.y)) < 1.0) discard;
-}` : ''}
+}
+if (uChanO.z > 0.0 && uCutRank < uChanRank) { vec2 cu = (vCutW.xz - uChanO.xy) * uChanO.zw; if (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0 && texture2D(uChan, cu).r > 0.5) discard; }` : ''}
 for (int i = 0; i < ${TUN_MAX}; i++) {
   if (i >= uTunN) break;
   vec2 a = uTunA[i].xz, ab = uTunB[i].xz - a; float L2 = max(dot(ab, ab), 1e-6), t = dot(vCutW.xz - a, ab) / L2;

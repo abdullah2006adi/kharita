@@ -117,7 +117,7 @@ export const eraseTool = {
       const p = surfaceHit(ev.ray), sh = ed.world.shapeOf(hit.e), R = p ? BRUSH_PX * mPerPxAt(p) : 1, loc = p && sh ? sh.locate(p.x, p.z, sh.hw + R) : null;
       const raised = !!(loc && sh && loc.y - ed.world.terrainY(p.x, p.z) > 0.6);
       // الفرشاة بعرض الطريق تقريباً، أو طريقٌ مرتفع (جسر): يُقصّ الطريق بعرضه كله كما كان — وإلا يُمسح منه ما تلمسه فقط
-      if (!sh || raised || R >= sh.hw * 0.85) { st.mode = 'cut'; st.road = hit.e; } else { st.mode = 'mask'; st.targets = [{ e: hit.e, kind: 'roads' }]; }
+      if (!sh || raised || sh.river || R >= sh.hw * 0.85) { st.mode = 'cut'; st.road = hit.e; } else { st.mode = 'mask'; st.targets = [{ e: hit.e, kind: 'roads' }]; }   // (والنهر مجرى محفور: يُقصّ بعرضه)
     } else if (hit && hit.kind === 'areas') {
       st.mode = 'mask'; const a = hit.e; st.host = a; st.targets = [{ e: a, kind: 'areas' }];
       if (a.parts) { for (const q of a.parts.areas || []) st.targets.push({ e: q, kind: 'areas' }); for (const q of a.parts.roads || []) st.targets.push({ e: q, kind: 'roads' }); }   // المدمجة كيانٌ واحد: يُمسح منها كلها
