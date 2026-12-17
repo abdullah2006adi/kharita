@@ -3,11 +3,11 @@ import { ed, PALETTE } from './core.js';
 import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList } from './actions.js';
+import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts } from './actions.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
-import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG, hillH, hillMax, waterMax, WATER_DEPTH } from '../kit/index.js';
+import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG, hillH, hillMax, waterMax, WATER_DEPTH, TUNNEL, flatRoad, wallFrame } from '../kit/index.js';
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
@@ -19,6 +19,8 @@ const opt = (o) => Object.keys(o).map((id) => ({ id, name: o[id].name }));
 const C = { pr: opt(ROAD_PRESETS), ce: opt(ROAD_CENTERS), ln: [1, 2, 3, 4, 5, 6].map((n) => ({ id: n, name: String(n) })), st: opt(STYLES), sh: opt(SHAPES), rf: opt(ROOFS), rd: opt(ROAD_TYPES), ash: opt(AREA_SHAPES) };
 const GR = Object.keys(GROUNDS).map((id) => ({ id, name: GROUNDS[id].name, color: GROUNDS[id].dot || GROUNDS[id].color, img: PHOTO_THUMBS[GROUNDS[id].tex] }));
 let showNums = false;
+const FLO = GR.filter((o) => o.id !== 'water');                    // ستايلات أرضية النفق: كل أنواع الأرض إلا الماء
+const TW2 = TUNNEL.wall * 2, TRF = TUNNEL.roof;
 /** نمط الطريق → مساحة (نوع الأرض تحت العجلات + نمط الطريق للمظهر) */
 const presetToArea = (k, A) => { A.road = k; A.type = ROAD_GROUND[ROAD_PRESETS[k].type] || 'asphalt'; delete A.color; };
 /** نمط مساحة → طريق */
@@ -82,28 +84,60 @@ const layerBtns = (es) => [{ t: 'label', icon: 'stack', text: 'ترتيب الط
   { t: 'btn', icon: 'arrow-up', label: 'للأعلى', title: 'فوق الطريق أو المساحة المتداخلة معه التي فوقه', fn: () => moveLayer(es, 'up') },
   { t: 'btn', icon: 'arrow-down', label: 'للأسفل', title: 'تحت الطريق أو المساحة المتداخلة معه التي تحته', fn: () => moveLayer(es, 'down') },
   { t: 'btn', icon: 'arrow-line-down', label: 'تحت الكل', title: 'تحت كل الطرق والمساحات', fn: () => moveLayer(es, 'bottom') }];
-/** دمج الطبقات: كل طريق بين المحدَّد يصير جزءاً من سطح المساحة تحته (على مستواها تماماً كلونٍ من ألوانها، لا طبقة فوقها) — أو يُفكّ دمجه */
-function mergeLayers(es, on) {
-  const R = es.filter((o) => o.points), A = es.filter((o) => !o.points);
-  if (on && (!R.length || (!A.length && es.length < 2))) { toast('حدِّد طريقاً ومساحة معاً (أو أكثر) ثم اضغط «دمج الطبقات»'); return; }
-  const todo = R.filter((r) => !!r.merge !== on); if (!todo.length) { toast(on ? 'الطرق المحدَّدة مدمجة من قبل' : 'لا طريق مدمج بين المحدَّد'); return; }
-  for (const r of todo) { if (on) { r.merge = true; delete r.tunnel; } else delete r.merge; touch(r, 'roads'); }
-  commit(); ed.emit('select');
-  toast(on ? (todo.length > 1 ? 'دُمجت ' + countAr(todo.length) + ' بالمساحة: صارت على مستواها تماماً' : 'دُمج الطريق بالمساحة: صار على مستواها تماماً كلون من ألوانها')
-    : (todo.length > 1 ? 'فُكّ دمج ' + countAr(todo.length) : 'فُكّ دمج الطريق: رجع طبقة مستقلة'));
+/** المساحة التي تحت الطريق: أعلى ما يمرّ به رتبةً (لا الماء)، أو null */
+function areaUnder(r) {
+  let host = null, hr = -1;
+  for (const p of r.points) for (const a of ed.map.areas) if (!isWater(a) && ed.world.inArea(a, p[0], p[2])) { const k = ed.world.rankOf(a); if (k > hr) { hr = k; host = a; } }
+  return host;
 }
-const mergeBtns = (es) => {
-  const R = es.filter((o) => o.points), anyOn = R.some((r) => r.merge), anyOff = R.some((r) => !r.merge), B = [];
-  if (anyOff) B.push({ t: 'btn', icon: 'stack-plus', label: 'دمج الطبقات', title: 'اجعل الطريق جزءاً من المساحة التي تحته: على مستواها تماماً كأنه لون من ألوانها، فلا تصطدم به السيارة ولا تصعد عليه، ويبقى له نوعه وخطوطه', fn: () => mergeLayers(es, true) });
-  if (anyOn) B.push({ t: 'btn', icon: 'stack', label: 'فكّ الدمج', title: 'أرجع الطريق طبقة مستقلة فوق المساحة كما كان', fn: () => mergeLayers(es, false) });
-  return B;
-};
+/**
+ * دمج الطبقات: المحدَّد كله يصير طبقةً واحدة هي المساحة — الطريق لونٌ على سطحها (على مستواها تماماً، بلا ارتفاع ولا حافّة تُصدم)،
+ * والمساحة الأخرى تتّحد بها فيبقى شكلهما كما هو. لا تبقى طبقةٌ ملتصقة بطبقة: ما دُمج يصير من أجزاء المساحة (parts) يتحرّك ويُحذف معها.
+ */
+function mergeLayers(es) {
+  const R = es.filter((o) => o.points), A = es.filter((o) => !o.points);
+  let host = null;
+  if (A.length) { for (const a of A) if (!host || ed.world.rankOf(a) < ed.world.rankOf(host)) host = a; }       // أدنى المساحات المحدَّدة هي الأساس، وما فوقها يُدمج فيها
+  else for (const r of R) { host = areaUnder(r); if (host) break; }
+  if (!host) { toast('لا مساحة تحت الطريق ليُدمج فيها — ارسم مساحة تحته، أو حدِّدها معه (Ctrl مع النقر) ثم اضغط «دمج الطبقات»'); return; }
+  const rest = [...A.filter((a) => a !== host), ...R]; if (!rest.length) { toast('حدِّد مع المساحة طريقاً أو مساحة أخرى لتدمجهما'); return; }
+  const P = host.parts || (host.parts = {}); P.roads = P.roads || []; P.areas = P.areas || [];
+  let bridge = false;
+  for (const o of layerList().filter((x) => rest.includes(x))) {                // من الأسفل إلى الأعلى: ما كان فوق يبقى ظاهراً فوق
+    if (o.points) {
+      const i = ed.map.roads.indexOf(o); if (i >= 0) ed.map.roads.splice(i, 1);
+      if (o.points.some((p) => p[1] > 0)) bridge = true; flatRoad(o); P.roads.push(o);
+    } else {
+      const i = ed.map.areas.indexOf(o); if (i >= 0) ed.map.areas.splice(i, 1);
+      const q = o.parts; delete o.parts; delete o.z; P.areas.push(o);
+      if (q) { P.areas.push(...(q.areas || [])); P.roads.push(...(q.roads || [])); }      // وما كان مدمجاً فيها يصير من أجزاء الأساس
+    }
+  }
+  ed.world.refresh('areas', host); ed.world.refreshAllRoads(); ed.world.relayer();
+  select(host, 'areas'); commit(); ed.emit('map'); ed.emit('select'); ed.invalidate();
+  toast((rest.length > 1 ? 'صار المحدَّد كله طبقة واحدة: مساحة' : rest[0].points ? 'صار الطريق لوناً على المساحة: طبقة واحدة (مساحة)' : 'صارت المساحتان مساحة واحدة، وشكلهما كما هو')
+    + (bridge ? ' — وما كان مرتفعاً من الطريق نزل إلى سطحها' : ''));
+}
+/** فكّ الدمج: ما دُمج في المساحة يرجع طبقاتٍ مستقلة كما كان (المساحات فوقها، والطرق فوق الكل) */
+function unmergeArea(a) {
+  const P = a.parts; if (!P) return; delete a.parts;
+  ed.world.refresh('areas', a);
+  const L = [];
+  for (const q of P.areas || []) { add('areas', q, true); L.push(q); }
+  for (const r of P.roads || []) { add('roads', r, true); L.push(r); }
+  ed.world.refreshAllRoads(); ed.world.relayer();
+  select(a, 'areas'); commit(); ed.emit('map'); ed.emit('select'); ed.invalidate();
+  toast('فُكّ الدمج: رجع ' + countAr(L.length) + ' طبقاتٍ مستقلة');
+}
+const partsCount = (a) => (a.parts ? (a.parts.roads || []).length + (a.parts.areas || []).length : 0);
+const MERGE_TIP = 'اجعل المحدَّد كله طبقة واحدة هي المساحة: الطريق يصير لوناً على سطحها (على مستواها تماماً، فلا تصطدم به السيارة ولا تصعد عليه) ويبقى له نوعه وخطوطه، والمساحة الأخرى تتّحد بها ويبقى شكلهما كما هو';
+const mergeBtns = (es) => [{ t: 'btn', icon: 'stack-plus', label: 'دمج الطبقات', title: MERGE_TIP, fn: () => mergeLayers(es) }];
 /** خيارات المحدَّد المتعدّد: عدده، ترتيب طبقاته معاً، نسخة، حذف */
 function groupSpecs() {
   const G = ed.group, lay = G.filter((g) => g.kind === 'areas' || g.kind === 'roads').map((g) => g.e);
   const S = [{ t: 'label', icon: 'selection-all', text: 'المحدَّد: ' + countAr(G.length) }];
   if (lay.length) S.push({ t: 'sep' }, ...layerBtns(lay));
-  if (lay.some((o) => o.points) && lay.length > 1) S.push({ t: 'sep' }, { t: 'label', icon: 'stack-plus', text: 'دمج الطبقات' }, ...mergeBtns(lay));
+  if (lay.length > 1) S.push({ t: 'sep' }, ...mergeBtns(lay));
   S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', title: 'نسخة من المحدَّد كله بجانبه (Ctrl+D)', fn: duplicateSelection },
     { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', title: 'احذف المحدَّد كله (Delete)', fn: deleteSelection });
   return S;
@@ -130,20 +164,18 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => e.width, set: (v) => { e.width = v; D.road.width = v; } });
     if (e.points.length >= 3) S.push({ t: 'toggle', icon: 'infinity', label: 'حلقة مغلقة', get: () => !!e.closed, set: (v) => { e.closed = v; } });
-    S.push({ t: 'toggle', icon: 'stack-plus', label: 'مدمج بالمساحة', title: 'الطريق جزء من المساحة التي تحته: على مستواها تماماً كلون من ألوانها (بلا ارتفاع ولا نفق ولا جسر)، فلا تصطدم به السيارة ولا تصعد عليه كطبقة',
-      get: () => !!e.merge, set: (v) => { if (v) { e.merge = true; delete e.tunnel; } else delete e.merge; } });
+    if (e.merge) S.push({ t: 'btn', icon: 'stack', label: 'فكّ الدمج', title: 'أرجع الطريق طبقة عادية فوق الأرض', fn: () => { delete e.merge; touch(e, 'roads'); commit(); refreshCtx(); } });
+    else S.push({ t: 'btn', icon: 'stack-plus', label: 'دمج بالمساحة التي تحته', title: 'يصير الطريق لوناً على المساحة التي تحته: طبقة واحدة (مساحة) على مستواها تماماً، فلا تصطدم به السيارة ولا تصعد عليه', fn: () => mergeLayers([e]) });
     if (!e.merge) S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
-    if (!e.merge) S.push({ t: 'toggle', icon: 'subway', label: 'نفق', title: 'نفق: أنزل نقاط الطريق تحت الصفر فيدخل تحت الأرض بجدران وسقف، أو مرّره في تلّ فيُفتح له مدخل', get: () => !!e.tunnel,
-      set: (v) => { if (v) e.tunnel = true; else { delete e.tunnel; for (const q of e.points) if (q[1] < 0) q[1] = 0; } } });
     const p = e.points[ed.selPoint];
     if (p) {
       S.push({ t: 'sep' });
-      if (!e.merge) S.push({ t: 'step', label: e.tunnel ? 'ارتفاع النقطة (سالب: تحت الأرض)' : 'ارتفاع النقطة', unit: ' م', step: 0.5, min: e.tunnel ? -200 : 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
+      if (!e.merge) S.push({ t: 'step', label: 'ارتفاع النقطة', unit: ' م', step: 0.5, min: 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
     S.push(...layerBtns([e]));
     tail();
-    if (showNums && p) S.push({ t: 'nums', fields: [{ label: 'x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'z', get: () => p[2], set: (v) => { p[2] = v; } }, { label: 'الارتفاع y', get: () => p[1], set: (v) => { p[1] = Math.max(e.tunnel ? -200 : 0, v); } }] });
+    if (showNums && p) S.push({ t: 'nums', fields: [{ label: 'x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'z', get: () => p[2], set: (v) => { p[2] = v; } }, { label: 'الارتفاع y', get: () => p[1], set: (v) => { p[1] = Math.max(0, v); } }] });
   } else if (k === 'buildings') {
     S.push({ t: 'chips', label: 'الشكل', options: C.sh, get: () => e.shape, set: (v) => { e.shape = v; D.building.shape = v; if (v === 'ramp' && e.style === 'windows') e.style = 'plain'; } });
     S.push({ t: 'chips', label: 'الجدران', options: C.st, get: () => e.style, set: (v) => { e.style = v; D.building.style = v; } });
@@ -156,6 +188,20 @@ function selSpecs() {
       { label: 'ارتفاع القاعدة', get: () => (e.pos.length === 3 ? e.pos[1] : 0), set: (v) => setY(e, v > 0 ? v : null) },
       { label: 'العرض', get: () => e.size[0], set: (v) => { e.size[0] = Math.max(0.2, v); } }, { label: 'العمق', get: () => e.size[2], set: (v) => { e.size[2] = Math.max(0.2, v); } },
       { label: 'الدوران°', step: 5, get: () => e.rot || 0, set: (v) => { e.rot = v; } }] });
+  } else if (k === 'walls' && e.tunnel) {
+    S.push({ t: 'label', icon: 'subway', text: 'نفق' });
+    S.push({ t: 'chips', label: 'الأرضية', title: 'سطح أرضية النفق من الداخل، ولا يتأثر بما حوله: تحت الرمل يبقى أسفلتاً إن اخترت الأسفلت، فلا يثور تحت السيارة تراب', options: FLO, get: () => e.floor || 'asphalt', set: (v) => { e.floor = v; D.tunnel.floor = v; } });
+    S.push({ t: 'step', label: 'العرض من الداخل', unit: ' م', step: 1, min: 4, max: 100, get: () => r2(e.thick - TW2), set: (v) => { e.thick = v + TW2; D.tunnel.thick = e.thick; } });
+    S.push({ t: 'step', label: 'الارتفاع من الداخل', unit: ' م', step: 0.5, min: 2.5, max: 40, get: () => r2(e.height - TRF), set: (v) => { e.height = v + TRF; D.tunnel.height = e.height; } });
+    S.push({ t: 'step', label: 'الطول', unit: ' م', step: 5, min: 5, max: 5000, get: () => r2(wallFrame(e).len),
+      set: (v) => { const f = wallFrame(e), ux = (e.to[0] - e.from[0]) / f.len, uz = (e.to[1] - e.from[1]) / f.len; e.from = [r2(f.cx - ux * v / 2), r2(f.cz - uz * v / 2)]; e.to = [r2(f.cx + ux * v / 2), r2(f.cz + uz * v / 2)]; } });
+    S.push({ t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; } });
+    S.push({ t: 'toggle', icon: 'lightbulb', label: 'إنارة', get: () => e.lights !== false, set: (v) => { if (v) delete e.lights; else e.lights = false; } });
+    tail();
+    if (showNums) S.push({ t: 'nums', fields: [
+      { label: 'من x', get: () => e.from[0], set: (v) => { e.from[0] = v; } }, { label: 'من z', get: () => e.from[1], set: (v) => { e.from[1] = v; } },
+      { label: 'إلى x', get: () => e.to[0], set: (v) => { e.to[0] = v; } }, { label: 'إلى z', get: () => e.to[1], set: (v) => { e.to[1] = v; } },
+      { label: 'الرفع y', get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; } }] });
   } else if (k === 'walls') {
     S.push({ t: 'chips', label: 'الخامة', options: C.st.filter((o) => o.id !== 'windows' && o.id !== 'glass'), get: () => e.style, set: (v) => { e.style = v; D.wall.style = v; } });
     S.push({ t: 'colors', label: 'اللون', get: () => e.color, set: (v) => { e.color = v; D.wall.color = v; } });
@@ -172,12 +218,14 @@ function selSpecs() {
     S.push(...areaExtra(e, { t: 'step', label: 'تلّ أو وادٍ', step: 0.5, min: -hillMax(e), max: hillMax(e), fmt: HILL, get: () => hillH(e), set: (v) => { if (v) e.height = v; else delete e.height; } }));
     S.push({ t: 'colors', label: 'اللون', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'اللون الأصلي' });
     if (!isWater(e) && !(e.road && ROAD_PRESETS[e.road])) S.push({ t: 'chips', label: 'الحدود', title: 'حدود المساحة مع ما تحتها: مختلطة تذوب فيه بحافة متعرّجة كأطراف الطريق، أو حادّة، أو تلقائية (تختلط حيث تقع على رمل أو تراب)', options: AEDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; } });
+    if (e.parts) S.push({ t: 'sep' }, { t: 'label', icon: 'stack-plus', text: 'مساحة مدمجة: فيها ' + countAr(partsCount(e)) }, { t: 'btn', icon: 'stack', label: 'فكّ الدمج', title: 'أرجع ما دُمج فيها طبقاتٍ مستقلة كما كان', fn: () => unmergeArea(e) });
     S.push(...layerBtns([e]));
     tail();
+    const mv = (dx, dz) => { const p = e.parts; if (!p) return; for (const r of p.roads || []) for (const q of r.points) { q[0] += dx; q[2] += dz; } for (const b of p.areas || []) { b.pos[0] += dx; b.pos[1] += dz; } };   // ما دُمج فيها يتبعها
     if (showNums) S.push({ t: 'nums', fields: [
-      { label: 'x', get: () => e.pos[0], set: (v) => { e.pos[0] = v; } }, { label: 'z', get: () => e.pos[1], set: (v) => { e.pos[1] = v; } },
+      { label: 'x', get: () => e.pos[0], set: (v) => { mv(v - e.pos[0], 0); e.pos[0] = v; } }, { label: 'z', get: () => e.pos[1], set: (v) => { mv(0, v - e.pos[1]); e.pos[1] = v; } },
       { label: 'العرض', get: () => e.size[0], set: (v) => { e.size[0] = Math.max(0.5, v); } }, { label: 'العمق', get: () => e.size[1], set: (v) => { e.size[1] = Math.max(0.5, v); } },
-      { label: 'الدوران°', step: 5, get: () => e.rot || 0, set: (v) => { e.rot = v; } }] });
+      { label: 'الدوران°', step: 5, get: () => e.rot || 0, set: (v) => { turnParts(e, v - (e.rot || 0)); e.rot = v; } }] });
   } else if (k === 'objects') {
     const isModel = e.type.startsWith('model:'), def = isModel ? null : getPrefab(e.type), info = isModel ? null : prefabInfo(e.type);
     S.push({ t: 'label', text: isModel ? e.type.slice(6) : (def ? def.name : e.type) });
@@ -228,6 +276,9 @@ function toolSpecs() {
     { t: 'chips', label: 'الجدران', options: C.st, get: () => D.building.style, set: (v) => { D.building.style = v; } },
     { t: 'chips', label: 'السقف', options: C.rf, get: () => D.building.roof, set: (v) => { D.building.roof = v; } },
     { t: 'colors', label: 'اللون', get: () => D.building.color, set: (v) => { D.building.color = v; } }];
+  if (t === 'tunnel') return [{ t: 'chips', label: 'الأرضية', title: 'سطح أرضية النفق من الداخل، ولا يتأثر بما حوله', options: FLO, get: () => D.tunnel.floor, set: (v) => { D.tunnel.floor = v; } },
+    { t: 'step', label: 'العرض من الداخل', unit: ' م', step: 1, min: 4, max: 100, get: () => r2(D.tunnel.thick - TW2), set: (v) => { D.tunnel.thick = v + TW2; } },
+    { t: 'step', label: 'الارتفاع من الداخل', unit: ' م', step: 0.5, min: 2.5, max: 40, get: () => r2(D.tunnel.height - TRF), set: (v) => { D.tunnel.height = v + TRF; } }];
   if (t === 'wall') return [{ t: 'chips', label: 'الخامة', options: C.st.filter((o) => o.id !== 'windows' && o.id !== 'glass'), get: () => D.wall.style, set: (v) => { D.wall.style = v; } },
     { t: 'colors', label: 'اللون', get: () => D.wall.color, set: (v) => { D.wall.color = v; } },
     { t: 'step', label: 'الارتفاع', unit: ' م', step: 0.5, min: 0.5, max: 200, get: () => D.wall.height, set: (v) => { D.wall.height = v; } },

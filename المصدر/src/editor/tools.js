@@ -286,8 +286,33 @@ const wallTool = {
   up(ev) {
     tip();
     const st = this.st; this.st = null; if (!st) return;
-    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit) select(hit.e, 'walls'); else deselect(); } return; }
+    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit && !hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
     deselect(); commit(); hint();
+  },
+  hover(ev) { ed.lastGround = ev.ground; },
+  cancel() { this.st = null; revert(); },
+};
+
+// ---------------- النفق ----------------
+// جسم مستقل لا علاقة له برسم الطريق: يُرسم من فوهة إلى فوهة مفتوحاً من الجهتين، ثم يُمرَّر في تلّ أو يُنزل في الأرض وتبقى فوهتاه ظاهرتين
+const tunnelTool = {
+  id: 'tunnel', name: 'نفق', icon: 'subway', st: null,
+  hint() { return ed.sel && ed.sel.tunnel ? 'اسحب طرفَي النفق ليطول أو يقصر · السهم ↕ يرفعه أو يُنزله في الأرض · واختر أرضيته من الشريط' : 'اسحب من فوهة إلى فوهة لتبني نفقاً مفتوحاً من الجهتين · ثم مرّره في تلّ أو أنزله بالسهم ↕ · اضغط نفقاً لتعديله'; },
+  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { a: [snap(g.x, 0.5), snap(g.z, 0.5)], e: null }; },
+  move(ev) {
+    const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
+    let b = [snap(g.x, 0.5), snap(g.z, 0.5)];
+    if (ed.opts.snap) { const dx = g.x - st.a[0], dz = g.z - st.a[1], L = snap(Math.hypot(dx, dz), 0.5), an = Math.round(Math.atan2(dz, dx) / (15 * DEG)) * 15 * DEG; b = [r2(st.a[0] + Math.cos(an) * L), r2(st.a[1] + Math.sin(an) * L)]; }
+    if (dist2(st.a, b) < 4) return;
+    if (!st.e) { const D = ed.defaults.tunnel; st.e = add('walls', { tunnel: true, from: st.a.slice(), to: b, height: D.height, thick: D.thick, y: 0, floor: D.floor }); deselect(); }
+    else { st.e.to = b; touch(st.e, 'walls'); }
+    tip('طول النفق ' + r2(dist2(st.a, b)) + ' م', ev);
+  },
+  up(ev) {
+    tip();
+    const st = this.st; this.st = null; if (!st) return;
+    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit && hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
+    select(st.e, 'walls'); commit(); hint();
   },
   hover(ev) { ed.lastGround = ev.ground; },
   cancel() { this.st = null; revert(); },
@@ -386,7 +411,8 @@ const paintTool = {
       const info = e.type.startsWith('model:') ? null : prefabInfo(e.type);
       if (info && !info.tint && !info.texts.length) { toast('هذا الجسم لا يتلوّن'); return; }
     }
-    e.color = c; touch(e, kind); commit();
+    if (kind === 'walls' && e.tunnel) e.floorColor = c; else e.color = c;      // النفق: يُلوَّن سطح أرضيته
+    touch(e, kind); commit();
   },
   hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null); ed.canvas.style.cursor = 'crosshair'; ed.invalidate(); },
   exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
@@ -404,7 +430,7 @@ const reliefTool = {
   }, 1, (e, v) => { const h = snap(v, 0.5); if (h) e.height = h; else delete e.height; ed.defaults.relief.height = h || ed.defaults.relief.height; return h; }),
   hint() { return this.st && this.st.phase === 'height' ? 'حرّك الماوس للأعلى ليصير تلّاً، أو للأسفل ليصير وادياً، ثم اضغط للتثبيت' : 'اسحب على الأرض لتحدّد الجزء الذي تريد رفعه أو خفضه'; },
 };
-export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, areaTool, reliefTool, objectTool, markerTool, paintTool, eraseTool];
+export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, tunnelTool, areaTool, reliefTool, objectTool, markerTool, paintTool, eraseTool];
 export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; ed.setTool = setTool; }
 export function setTool(id) {
   if (ed.tool === id) return;

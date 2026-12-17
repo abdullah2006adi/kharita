@@ -228,6 +228,40 @@ float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 export function vertexMat(side = THREE.FrontSide) {
   return get('v|' + side, () => new THREE.MeshLambertMaterial({ vertexColors: true, side }));
 }
+/**
+ * خرسانة المنشآت (الجسور وأعمدتها وحواجزها والأنفاق): ألوان الرؤوس مع تفاوت الخرسانة الحقيقية — بقع واسعة أغمق وأفتح، وحبيبات،
+ * وسيلان ماء المطر خطوطاً قائمة على الوجوه الجانبية، وفواصل صبّ أفقية خافتة. يُحسب من موضع النقطة في العالم فلا يتكرّر ولا يحتاج صورة
+ */
+export function structMat(side = THREE.FrontSide) {
+  return get('struct|' + side, () => {
+    const m = new THREE.MeshLambertMaterial({ vertexColors: true, side });
+    m.customProgramCacheKey = () => 'struct';
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSW; varying vec3 vSN;')
+        .replace('#include <fog_vertex>', '#include <fog_vertex>\nvSW = (modelMatrix * vec4(transformed, 1.0)).xyz; vSN = normalize(mat3(modelMatrix) * objectNormal);');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vSW; varying vec3 vSN;
+float sH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float sN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(sH(i), sH(i + vec2(1.0, 0.0)), f.x), mix(sH(i + vec2(0.0, 1.0)), sH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float up = abs(vSN.y);
+  vec2 h = up > 0.7 ? vSW.xz : (abs(vSN.x) > abs(vSN.z) ? vSW.zy : vSW.xy);
+  float big = sN(h * 0.11) * 0.6 + sN(h * 0.37) * 0.4, fine = sN(h * 3.1);
+  float streak = up > 0.7 ? 0.0 : sN(vec2(h.x * 1.7, h.y * 0.07)) * smoothstep(0.35, 0.9, sN(vec2(h.x * 0.45, 3.0)));
+  float seam = up > 0.7 ? 0.0 : smoothstep(0.482, 0.5, abs(fract(h.y / 1.25) - 0.5)) * 0.05;
+  diffuseColor.rgb *= 0.9 + big * 0.17 + (fine - 0.5) * 0.05 - streak * 0.13 - seam;
+}`)
+        // الخرسانة في الظلّ رماديةٌ محايدة، لا تأخذ زرقة ضوء السماء كلها، وينيرها ما تعكسه الأرض حولها
+        .replace('#include <opaque_fragment>', `outgoingLight = mix(outgoingLight, vec3(dot(outgoingLight, vec3(0.3, 0.59, 0.11))) * vec3(1.03, 1.0, 0.95), 0.5);
+#if ( NUM_HEMI_LIGHTS > 0 )
+outgoingLight += diffuseColor.rgb * hemisphereLights[ 0 ].skyColor * vec3(0.26, 0.24, 0.2);   // ضوء الأرض المنعكس على الخرسانة: وجوهها في الظلّ ليست سوداء
+#endif
+#include <opaque_fragment>`);
+    };
+    return m;
+  });
+}
 export function tintMat(hex) {
   return get('t|' + hex, () => new THREE.MeshLambertMaterial({ vertexColors: true, color: color(hex).clone() }));
 }
@@ -246,9 +280,9 @@ export function basicMat(hex, opts = {}) {
 
 /**
  * الأودية والأنفاق: الأرض المسطّحة (أرض العالم وما خلف حدوده والمساحات المسطّحة) تنفتح فوق كل وادٍ فيُرى حوضه تحتها،
- * وكلّ أرضٍ (ومعها التلال والأودية) تنفتح داخل صناديق خندق النفق فيُرى الطريق النازل بين جداريه.
- * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والطرق):
- * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · قطعة الخندق [x0، y0، z0، نصف العرض] و[x1، y1، z1، ارتفاع الصندوق فوق الطريق]
+ * وكلّ أرضٍ (ومعها التلال والأودية) تنفتح داخل جوف كل نفق فلا يُرى فيه رمل التلّ الذي يخترقه ولا أرضُ ما حوله، وتبقى فوهتاه مفتوحتين.
+ * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والأنفاق):
+ * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · جوف النفق [x0، y أرضيته، z0، نصف عرضه من الداخل] و[x1، y، z1، ارتفاعه من الداخل]
  */
 export const CUT_MAX = 16, TUN_MAX = 48;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });

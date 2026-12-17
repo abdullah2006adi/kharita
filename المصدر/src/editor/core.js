@@ -10,6 +10,7 @@ export const ed = {
     road: { type: 'asphalt', width: 12, lanes: 1, center: 'dash' },
     building: { shape: 'box', style: 'windows', roof: 'flat', color: '#d8c7a6', height: 9 },
     wall: { height: 3, thick: 0.4, color: '#c9c3b6', style: 'plain' },
+    tunnel: { height: 6.8, thick: 13.2, floor: 'asphalt' },
     area: { type: 'grass', shape: 'rect' },
     relief: { shape: 'circle', height: 10 },
     object: { type: 'palm' },

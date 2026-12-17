@@ -14,8 +14,9 @@ const KEY = 'kharita-layers-open';
 /** اسم الطبقة وصورتها ونوعها */
 function info(e, kind) {
   if (kind === 'areas') {
-    if (e.road && ROAD_PRESETS[e.road]) return { name: ROAD_PRESETS[e.road].name, img: PHOTO_THUMBS.asphalt, kind: 'مساحة' };
-    const G = GROUNDS[e.type] || {}; return { name: G.name || e.type, img: PHOTO_THUMBS[G.tex], color: e.color || G.dot || G.color, kind: 'مساحة' };
+    const kd = e.parts ? 'مساحة مدمجة' : 'مساحة';                          // فيها ما دُمج فصار جزءاً منها (طريق أو مساحة)
+    if (e.road && ROAD_PRESETS[e.road]) return { name: ROAD_PRESETS[e.road].name, img: PHOTO_THUMBS.asphalt, kind: kd };
+    const G = GROUNDS[e.type] || {}; return { name: G.name || e.type, img: PHOTO_THUMBS[G.tex], color: e.color || G.dot || G.color, kind: kd };
   }
   if (e.ground && GROUNDS[e.ground]) { const G = GROUNDS[e.ground]; return { name: G.name, img: PHOTO_THUMBS[G.tex], color: G.dot || G.color, kind: e.merge ? 'طريق مدمج' : 'طريق' }; }
   const P = ROAD_PRESETS[roadPreset(e)], T = ROAD_TYPES[e.type] || ROAD_TYPES.asphalt;

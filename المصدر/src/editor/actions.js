@@ -53,11 +53,12 @@ export function groupBounds(L = picked()) {
   return b && { x0: b[0], z0: b[1], x1: b[2], z1: b[3] };
 }
 /** موضع العنصر ودورانه (نسخة) ليُطبَّق التحريك أو التدوير من الأصل أثناء السحب */
-export const poseOf = (e) => JSON.parse(JSON.stringify({ points: e.points, pos: e.pos, from: e.from, to: e.to, rot: e.rot, dir: e.dir }));
+export const poseOf = (e) => JSON.parse(JSON.stringify({ points: e.points, pos: e.pos, from: e.from, to: e.to, rot: e.rot, dir: e.dir, parts: e.parts }));
 export function setPose(e, o) {
   if (o.points) o.points.forEach((p, i) => { const q = e.points[i]; if (q) { q[0] = p[0]; q[1] = p[1]; q[2] = p[2]; } });
   for (const k of ['pos', 'from', 'to']) if (o[k]) e[k] = o[k].slice();
   for (const k of ['rot', 'dir']) { if (o[k] !== undefined) e[k] = o[k]; else delete e[k]; }
+  if (o.parts && e.parts) e.parts = JSON.parse(JSON.stringify(o.parts));          // وما دُمج في المساحة يرجع معها
 }
 const normDeg = (d) => { d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d; };
 /** يدوّر العنصر من حالته الأصلية o حول (cx, cz) بزاوية th (راديان): موضعه يدور حول المركز، ودورانه يزيد بالزاوية نفسها */
@@ -68,6 +69,10 @@ export function rotateFrom(e, kind, o, cx, cz, th) {
   if (!o.pos) return;
   const n = o.pos.length, x = o.pos[0], z = o.pos[n - 1], deg = th / DEG;
   e.pos[0] = X(x, z); e.pos[n - 1] = Z(x, z);
+  if (kind === 'areas' && o.parts && e.parts) {                          // ما دُمج في المساحة يدور معها حول المركز نفسه
+    (o.parts.roads || []).forEach((q, i) => { const r = e.parts.roads[i]; if (r) rotateFrom(r, 'roads', q, cx, cz, th); });
+    (o.parts.areas || []).forEach((q, i) => { const a = e.parts.areas[i]; if (a) rotateFrom(a, 'areas', q, cx, cz, th); });
+  }
   if (kind === 'markers') { if ((MARKERS[e.type] || {}).dir !== false) e.dir = normDeg(Math.round(((o.dir || 0) + deg) * 10) / 10); }
   else e.rot = normDeg(Math.round(((o.rot || 0) + deg) * 10) / 10);
 }
@@ -114,9 +119,20 @@ export function shift(e, kind, dx, dz) {
   if (e.points) for (const p of e.points) { p[0] += dx; p[2] += dz; }
   else if (kind === 'walls') { e.from[0] += dx; e.from[1] += dz; e.to[0] += dx; e.to[1] += dz; }
   else if (e.pos) { e.pos[0] += dx; e.pos[e.pos.length - 1] += dz; }
+  if (e.parts) { for (const r of e.parts.roads || []) shift(r, 'roads', dx, dz); for (const a of e.parts.areas || []) shift(a, 'areas', dx, dz); }   // وما دُمج في المساحة يتحرّك معها
 }
+/** يدير ما دُمج في المساحة حول مركزها بزاوية deg (درجات) — حين تُدار المساحة وحدها بمقبضها أو برقم دورانها */
+export function turnParts(a, deg) {
+  const p = a.parts; if (!p || !deg) return;
+  const th = deg * DEG, c = Math.cos(th), s = Math.sin(th), cx = a.pos[0], cz = a.pos[1];
+  const R = (x, z) => [cx + (x - cx) * c + (z - cz) * s, cz - (x - cx) * s + (z - cz) * c];
+  for (const r of p.roads || []) for (const q of r.points) { const v = R(q[0], q[2]); q[0] = v[0]; q[2] = v[1]; }
+  for (const b of p.areas || []) { const v = R(b.pos[0], b.pos[1]); b.pos[0] = v[0]; b.pos[1] = v[1]; b.rot = normDeg((b.rot || 0) + deg); }
+}
+/** معرّفات جديدة لما دُمج في المساحة (بعد نسخها أو لصقها: لا يتكرّر معرّف في الخريطة) */
+export function reidParts(e) { if (e.parts) for (const q of [...(e.parts.roads || []), ...(e.parts.areas || [])]) q._id = newId(); return e; }
 export function cloneEntity(e, kind, dx, dz, batch = false) {
-  const c = JSON.parse(JSON.stringify(e)); c._id = newId(); shift(c, kind, dx, dz); add(kind, c, batch);
+  const c = JSON.parse(JSON.stringify(e)); c._id = newId(); reidParts(c); shift(c, kind, dx, dz); add(kind, c, batch);
   if (kind === 'roads' && !batch) ed.world.refreshAllRoads();
   return c;
 }
@@ -143,7 +159,7 @@ function centerOf(e, kind) {
 }
 export function paste() {
   const C = ed.clip; if (!C) return;
-  const L = (C.items || [{ kind: C.kind, json: C.json }]).map(({ kind, json }) => { const e = JSON.parse(json); e._id = newId(); return { e, kind }; });
+  const L = (C.items || [{ kind: C.kind, json: C.json }]).map(({ kind, json }) => { const e = JSON.parse(json); e._id = newId(); reidParts(e); return { e, kind }; });
   const at = ed.lastGround || rig.target; let cx = 0, cz = 0;
   for (const { e, kind } of L) { const c = centerOf(e, kind); cx += c[0] / L.length; cz += c[1] / L.length; }
   const dx = snap(at.x - cx), dz = snap(at.z - cz), many = L.length > 1;

@@ -208,7 +208,7 @@ export function pick(ray, opts = {}) {
       }
       if (kind === 'areas' && hillH(e) > 0) { const q = heightHit(ray, hillH(e), (x, z) => hillAt(e, x, z), 0.02); if (q) take(kind, e, q.t + 0.05); continue; }   // التلّ يُلتقط من سطحه
       if (kind === 'areas' && hillH(e) < 0) { const H = hillH(e), q = heightHit(ray, 0, (x, z) => (ed.world.inArea(e, x, z) ? hillAt(e, x, z) : -1e9), H - 1, H - 0.01); if (q) take(kind, e, q.t + 0.05); continue; }   // والوادي من قاعه وجداره
-      if (kind === 'areas') { if (gt !== null && w.inArea(e, gx, gz) && !inValley) layer(kind, e, gt); continue; }   // فوق الوادي انفتح المسطّح: لا يُلتقط
+      if (kind === 'areas') { if (gt !== null && w.inAreaDeep(e, gx, gz) && !inValley) layer(kind, e, gt); continue; }   // فوق الوادي انفتح المسطّح: لا يُلتقط
       const f = w.frame(e); if (!f) continue;
       const t = rayBox(ray, f, pad);
       if (t !== null) take(kind, e, t);

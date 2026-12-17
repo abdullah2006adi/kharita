@@ -91,6 +91,7 @@ export const DEFAULTS = {
   world: { size: [400, 400], ground: 'white', border: 'none', sky: 'day', light: 1 },
   building: { shape: 'box', size: [12, 9, 12], rot: 0, color: '#d8c7a6', style: 'windows', roof: 'flat' },
   wall: { height: 3, thick: 0.4, color: '#c9c3b6', style: 'plain', y: 0 },
+  tunnel: { height: 6.8, thick: 13.2, floor: 'asphalt' },   // (من الداخل: 12 × 6 م)
   area: { type: 'grass', shape: 'rect', size: [20, 20], rot: 0 },
   object: { rot: 0, scale: 1 },
 };
@@ -116,6 +117,45 @@ function pos(a) {
 }
 const p3 = (a) => (Array.isArray(a) && a.every(isNum) ? (a.length === 2 ? [a[0], 0, a[1]] : a.length >= 3 ? [a[0], Math.max(0, a[1]), a[2]] : null) : null);
 
+/** هل النقطة (x,z) داخل شكل المساحة (مستطيلاً أو دائرة، بدورانها)؟ */
+export function inAreaXZ(a, x, z) {
+  const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
+  const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
+  return a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd;
+}
+/** الطريق حين يصير جزءاً من مساحة: لونٌ على سطحها — بلا ارتفاع ولا حواجز ولا رتبة طبقة */
+export function flatRoad(rd) { for (const p of rd.points) p[1] = 0; delete rd.merge; delete rd.rails; delete rd.z; delete rd.tunnel; return rd; }
+/** النفق: سماكة جداره وسقفه وأرضيته، وأصغر مقاس كلي له */
+export const TUNNEL = { wall: 0.6, roof: 0.8, floor: 0.1, minW: 5.2, minH: 3.3 };
+/** أرضية النفق: ستايل من ستايلات الأرض (لا الماء)، والأصل أسفلت */
+export const tunnelFloor = (k) => (GROUNDS[k] && k !== 'water' ? k : 'asphalt');
+/**
+ * صيغة قديمة: الطريق «المدمج» كان طبقةً عليها علامة merge. الآن يصير جزءاً من المساحة التي يمرّ بها — أعلاها رتبةً، فيبقى ظاهراً فوق كل ما يعبره
+ * كما كان؛ وإن لم تكن تحته مساحة بقي كما هو
+ */
+function mergeLegacy(m) {
+  const zOf = (A) => (Number.isFinite(A.z) ? A.z : m.areas.indexOf(A));
+  for (const rd of (m.roads || []).filter((r) => r.merge)) {
+    let host = null; const P = rd.points;
+    for (let i = 0; i < P.length; i++) {                                  // على طول محوره كل 8 م تقريباً، لا عند نقاط التحكّم وحدها
+      const q = P[Math.min(P.length - 1, i + 1)], n = Math.max(1, Math.ceil(Math.hypot(q[0] - P[i][0], q[2] - P[i][2]) / 8));
+      for (let k = 0; k < n; k++) { const x = P[i][0] + (q[0] - P[i][0]) * k / n, z = P[i][2] + (q[2] - P[i][2]) * k / n; for (const A of m.areas) if (A.type !== 'water' && inAreaXZ(A, x, z) && (!host || zOf(A) >= zOf(host))) host = A; }
+    }
+    if (!host) continue;
+    m.roads.splice(m.roads.indexOf(rd), 1); flatRoad(rd);
+    const H = host.parts || (host.parts = {}); (H.roads || (H.roads = [])).push(rd);
+  }
+}
+/**
+ * يرقّي خريطةً محفوظة من نسخة سابقة (لقطة تُفتح بلا تدقيق) إلى الصيغة الحالية، في مكانها: طريق «النفق» القديم يصير طريقاً عادياً على الأرض
+ * (النفق الآن جسم مستقل يُرسم بأداته)، والطريق «المدمج» ينتقل إلى أجزاء مساحته. يُنادى عند فتح خريطة محفوظة، لا مع التراجع والإعادة
+ */
+export function upgradeMap(m) {
+  for (const r of m.roads || []) { delete r.tunnel; for (const p of r.points || []) if (p[1] < 0) p[1] = 0; }
+  for (const w of m.walls || []) if (!w.tunnel && w.y < 0) w.y = 0;
+  mergeLegacy(m);
+  return m;
+}
 /** يحوّل أي ملف (ولو ناقصاً أو مكتوباً باليد) إلى خريطة كاملة بقيم افتراضية */
 export function normalizeMap(raw) {
   if (typeof raw === 'string') raw = JSON.parse(raw);
@@ -132,31 +172,38 @@ export function normalizeMap(raw) {
   m.world.light = Math.max(0.2, Math.min(2, num(w.light, 1)));
   if (w.outside && !GROUNDS[w.outside]) delete m.world.outside;
 
-  for (const r of raw.roads || []) {
-    if (!r || !Array.isArray(r.points)) continue;
-    const tun = r.tunnel === true;                                       // نفق: نقاطه تنزل تحت الأرض (ارتفاع سالب)
-    const pts = r.points.map((p) => (tun && Array.isArray(p) && p.length >= 3 && p.every(isNum) ? [p[0], Math.max(-1000, p[1]), p[2]] : p3(p))).filter(Boolean); if (pts.length < 2) continue;
+  // (النفق لم يعد صفةً للطريق: صار جسماً مستقلاً يُرسم بأداته — انظر الجدران. طريقُ نفقٍ قديم يُقرأ طريقاً عادياً على الأرض)
+  const road = (r) => {
+    if (!r || !Array.isArray(r.points)) return null;
+    const pts = r.points.map(p3).filter(Boolean); if (pts.length < 2) return null;
     const type = ROAD_TYPES[r.type] ? r.type : 'asphalt';
     const rd = { ...r, _id: newId(), type, width: Math.max(2, Math.min(60, num(r.width, ROAD_TYPES[type].width))), closed: !!r.closed && pts.length >= 3, points: pts };
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
     if (rd.center !== undefined && (!ROAD_CENTERS[rd.center] || rd.center === 'dash')) delete rd.center;
     if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;
-    if (r.merge === true) { rd.merge = true; delete rd.tunnel; } else delete rd.merge;   // مدمج بالمساحة: على مستوى الأرض تماماً كلونٍ من ألوانها
-    if (tun && !rd.merge) rd.tunnel = true; else delete rd.tunnel;
+    delete rd.tunnel;
+    if (r.merge === true) rd.merge = true; else delete rd.merge;          // (صيغة قديمة: طريق مدمج بالمساحة يبقى طبقةً — يُنقل أدناه إلى مساحته)
     if (rd.edge !== 'soft' && rd.edge !== 'sharp') delete rd.edge;          // الأطراف: ناعمة تذوب في الأرض، أو حادّة، أو (بلا قيمة) تلقائية: تذوب حيث يلاقي الطريق رملاً
     if (Number.isFinite(+r.z) && r.z !== null && r.z !== '') rd.z = +r.z; else delete rd.z;   // رتبة الطبقة بين الطرق والمساحات
-    m.roads.push(rd);
-  }
+    return rd;
+  };
+  for (const r of raw.roads || []) { const rd = road(r); if (rd) m.roads.push(rd); }
   for (const b of raw.buildings || []) {
     if (!b) continue; const D = DEFAULTS.building;
     m.buildings.push({ ...b, _id: newId(), shape: SHAPES[b.shape] ? b.shape : 'box', pos: pos(b.pos), size: vec(b.size, 3, D.size).map((v) => Math.max(0.2, v)), rot: num(b.rot, 0), color: b.color || D.color, style: STYLES[b.style] ? b.style : (b.shape === 'ramp' ? 'plain' : D.style), roof: ROOFS[b.roof] ? b.roof : 'flat' });
   }
   for (const wl of raw.walls || []) {
     if (!wl) continue; const D = DEFAULTS.wall; const a = vec(wl.from, 2), b = vec(wl.to, 2); if (!a || !b) continue;
+    if (wl.tunnel === true) {                                             // نفق: جسم مستقل مفتوح من طرفيه (from و to فوهتاه). thick عرضه الكلي وheight ارتفاعه الكلي
+      const T = DEFAULTS.tunnel, t = { ...wl, _id: newId(), tunnel: true, from: a, to: b, height: Math.max(TUNNEL.minH, Math.min(60, num(wl.height, T.height))), thick: Math.max(TUNNEL.minW, Math.min(120, num(wl.thick, T.thick))), y: Math.max(-2000, Math.min(2000, num(wl.y, 0))), floor: tunnelFloor(wl.floor) };
+      delete t.color; delete t.style; if (wl.lights === false) t.lights = false; else delete t.lights;
+      m.walls.push(t); continue;
+    }
+    delete wl.tunnel; delete wl.floor;
     m.walls.push({ ...wl, _id: newId(), from: a, to: b, height: Math.max(0.2, num(wl.height, D.height)), thick: Math.max(0.1, num(wl.thick, D.thick)), y: Math.max(0, num(wl.y, 0)), color: wl.color || D.color, style: STYLES[wl.style] ? wl.style : D.style });
   }
-  for (const a of raw.areas || []) {
-    if (!a) continue; const D = DEFAULTS.area;
+  const area = (a, part) => {
+    if (!a) return null; const D = DEFAULTS.area;
     if (a.road !== undefined && !ROAD_PRESETS[a.road]) delete a.road;     // مساحة بنمط طريق (شارع، طريق سريع...)
     const A = { ...a, _id: newId(), type: GROUNDS[a.type] ? a.type : D.type, shape: AREA_SHAPES[a.shape] ? a.shape : 'rect', pos: vec(a.pos, 2, [0, 0]), size: vec(a.size, 2, D.size).map((v) => Math.max(0.5, v)), rot: num(a.rot, 0) };
     if (num(a.height, 0) !== 0) A.height = Math.max(-100000, Math.min(100000, a.height)); else delete A.height;      // موجب: تلّ (ارتفاع قمته بالمتر)، سالب: وادٍ (عمقه) — بلا حدّ للمقاس
@@ -164,8 +211,19 @@ export function normalizeMap(raw) {
     if (A.type === 'water' && a.waves === true) A.waves = true; else delete A.waves;           // ماء: أمواج الشاطئ تتقدّم على اليابسة وتنحسر
     if (Number.isFinite(+a.z) && a.z !== null && a.z !== '') A.z = +a.z; else delete A.z;     // رتبة الطبقة بين الطرق والمساحات
     if (A.edge !== 'soft' && A.edge !== 'sharp') delete A.edge;          // الأطراف: مختلطة بما تحتها، أو حادّة، أو (بلا قيمة) تلقائية
-    m.areas.push(A);
-  }
+    // parts: ما دُمج في هذه المساحة فصار جزءاً منها — طرقٌ هي لونٌ على سطحها (بلا ارتفاع ولا حافّة) ومساحاتٌ اتّحدت بها. بإحداثيات العالم،
+    // وليست طبقاتٍ: تتحرّك وتُحذف مع مساحتها. (لا أجزاء داخل الأجزاء)
+    delete A.parts;
+    if (!part && a.parts && typeof a.parts === 'object') {
+      const P = { roads: [], areas: [] };
+      for (const r of Array.isArray(a.parts.roads) ? a.parts.roads : []) { const rd = road(r); if (rd) { flatRoad(rd); P.roads.push(rd); } }
+      for (const q of Array.isArray(a.parts.areas) ? a.parts.areas : []) { const B = area(q, true); if (B) { delete B.z; P.areas.push(B); } }
+      if (P.roads.length || P.areas.length) A.parts = P;
+    }
+    return A;
+  };
+  for (const a of raw.areas || []) { const A = area(a, false); if (A) m.areas.push(A); }
+  mergeLegacy(m);
   for (const o of raw.objects || []) {
     if (!o || typeof o.type !== 'string') continue;
     const sc = Array.isArray(o.scale) ? vec(o.scale, 3, [1, 1, 1]) : Math.max(0.01, num(o.scale, 1));
@@ -196,26 +254,30 @@ function js(v) {
   return 'null';
 }
 const ORDER = {
-  roads: ['type', 'width', 'closed', 'rails', 'tunnel', 'z', 'points'],
+  roads: ['type', 'width', 'closed', 'rails', 'z', 'points'],
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
-  walls: ['from', 'to', 'height', 'thick', 'y', 'color', 'style'],
+  walls: ['tunnel', 'from', 'to', 'height', 'thick', 'y', 'floor', 'color', 'style'],
   areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color', 'z'],
   objects: ['type', 'pos', 'rot', 'scale', 'color', 'text', 'move', 'mass'],
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
 const SKIP = {
-  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'tunnel' && !v) || (k === 'merge' && !v),
+  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'merge' && !v) || k === 'tunnel',
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
-  walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain'),
+  walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain') || (k === 'tunnel' && !v),
   areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !v) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),
   objects: (k, v) => (k === 'rot' && !v) || (k === 'scale' && v === 1) || (k === 'text' && !v) || (k === 'move' && !v),
   markers: (k, v) => (k === 'dir' && !v) || (k === 'loop' && !v),
 };
 function ent(kind, e) {
-  const out = {}; const ord = ORDER[kind];
-  for (const k of ord) if (e[k] !== undefined && e[k] !== null && !SKIP[kind](k, e[k])) out[k] = e[k];
-  for (const k in e) if (k[0] !== '_' && !ord.includes(k) && e[k] !== undefined) out[k] = e[k];
-  return js(out);
+  const out = []; const ord = ORDER[kind], put = (k, v) => out.push(JSON.stringify(k) + ':' + v);
+  for (const k of ord) if (e[k] !== undefined && e[k] !== null && !SKIP[kind](k, e[k])) put(k, js(e[k]));
+  for (const k in e) if (k[0] !== '_' && !ord.includes(k) && e[k] !== undefined && k !== 'parts') put(k, js(e[k]));
+  if (kind === 'areas' && e.parts) {                                     // الأجزاء المدمجة: تُكتب بصيغة الطرق والمساحات نفسها
+    const P = []; for (const q of ['roads', 'areas']) if ((e.parts[q] || []).length) P.push(JSON.stringify(q) + ':[' + e.parts[q].map((x) => ent(q, x)).join(',') + ']');
+    if (P.length) put('parts', '{' + P.join(',') + '}');
+  }
+  return '{' + out.join(',') + '}';
 }
 
 /**
@@ -273,9 +335,9 @@ export function contentBounds(m) {
   let b = null;
   const P = (x, z, r = 0) => { if (!b) b = { x0: x - r, z0: z - r, x1: x + r, z1: z + r }; else { b.x0 = Math.min(b.x0, x - r); b.z0 = Math.min(b.z0, z - r); b.x1 = Math.max(b.x1, x + r); b.z1 = Math.max(b.z1, z + r); } };
   for (const r of m.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2);
-  for (const a of m.areas || []) P(a.pos[0], a.pos[1], Math.hypot(a.size[0], a.size[1]) / 2);
+  for (const a of m.areas || []) { P(a.pos[0], a.pos[1], Math.hypot(a.size[0], a.size[1]) / 2); if (a.parts) { for (const q of a.parts.areas || []) P(q.pos[0], q.pos[1], Math.hypot(q.size[0], q.size[1]) / 2); for (const r of a.parts.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2); } }
   for (const o of m.buildings || []) P(o.pos[0], o.pos[o.pos.length - 1], Math.hypot(o.size[0], o.size[2]) / 2);
-  for (const w of m.walls || []) { P(w.from[0], w.from[1]); P(w.to[0], w.to[1]); }
+  for (const w of m.walls || []) { const r = w.tunnel ? w.thick / 2 : 0; P(w.from[0], w.from[1], r); P(w.to[0], w.to[1], r); }
   for (const o of m.objects || []) P(o.pos[0], o.pos[o.pos.length - 1], 3);
   for (const k of m.markers || []) { if (k.points) for (const p of k.points) P(p[0], p[2]); else if (k.pos) P(k.pos[0], k.pos[k.pos.length - 1], 3); }
   return b;
@@ -291,8 +353,9 @@ export function fitWorldSize(m, margin = 30) {
 export function restore(str) {
   const m = JSON.parse(str), seen = new Set();
   // المعرّفات المحفوظة من جلسة سابقة: يتقدّم العدّاد بعدها، وإلا أخذ العنصر الجديد معرّف عنصر قديم فاختلطا
-  for (const kind of KINDS) for (const e of m[kind] || []) { const k = /^e([0-9a-z]+)$/.exec(e._id || ''); if (k) _idc = Math.max(_idc, parseInt(k[1], 36) + 1); }
-  for (const kind of KINDS) for (const e of m[kind] || []) { if (!e._id || seen.has(e._id)) e._id = newId(); seen.add(e._id); }   // ويُصلَح ما تكرّر من قبل
+  const all = []; for (const kind of KINDS) for (const e of m[kind] || []) { all.push(e); if (kind === 'areas' && e.parts) all.push(...(e.parts.areas || []), ...(e.parts.roads || [])); }   // (ومعها الأجزاء المدمجة في المساحات)
+  for (const e of all) { const k = /^e([0-9a-z]+)$/.exec(e._id || ''); if (k) _idc = Math.max(_idc, parseInt(k[1], 36) + 1); }
+  for (const e of all) { if (!e._id || seen.has(e._id)) e._id = newId(); seen.add(e._id); }   // ويُصلَح ما تكرّر من قبل
   return m;
 }
 

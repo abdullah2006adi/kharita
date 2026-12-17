@@ -4,6 +4,7 @@ import { getPrefab, prefabInfo } from './prefabs.js';
 import { getModel, modelSurface } from './models.js';
 import { wallFrame } from './solids.js';
 import { DECK_H, DECK_T, RAIL_H, RAIL_T } from './road.js';
+import { TUNNEL } from './format.js';
 
 const RAIL_MIN = 1.0;
 
@@ -46,11 +47,15 @@ export class Physics {
       if (b.shape === 'cylinder' && Math.abs(bw - bd) < 0.15 * Math.max(bw, bd)) addCircle(x, z, (bw + bd) / 4, y0, y0 + bh, { ref: b });
       else addBox(x, z, bw / 2, bd / 2, (b.rot || 0) * DEG, y0, y0 + bh, { ref: b, top: b.shape === 'ramp' ? 'wedge' : 'flat' });
     }
-    for (const r of map.roads) {                                    // جدران النفق وخندقه
-      const v = w.views.get(r._id), tu = v && v.shape && v.shape.tun; if (!tu) continue;
-      for (const q of tu.walls) addBox(q.cx, q.cz, q.len, q.hd || 0.25, q.ang, q.y0, q.y1, { ref: r });
+    for (const wl of map.walls) {
+      const f = wallFrame(wl), y0 = (wl.y || 0) + w.footY('walls', wl);
+      if (!wl.tunnel) { addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); continue; }
+      // النفق: جداراه يصدّان من الداخل والخارج، وأرضيته وسقفه بلاطتان (يُوقف على سطحه إن برز عن الأرض، ويُصدم بحافّة أرضيته إن علت)
+      const ho = wl.thick / 2, TW = TUNNEL.wall, s = Math.sin(f.ang), c = Math.cos(f.ang), off = ho - TW / 2, H = wl.height;
+      for (const sg of [1, -1]) addBox(f.cx + sg * off * s, f.cz + sg * off * c, f.len / 2, TW / 2, f.ang, y0, y0 + H, { ref: wl, tun: true });
+      addBox(f.cx, f.cz, f.len / 2, ho, f.ang, y0 + H - TUNNEL.roof, y0 + H, { ref: wl, tun: true, roof: true });
+      addBox(f.cx, f.cz, f.len / 2, ho, f.ang, y0 - 0.6, y0 + TUNNEL.floor, { ref: wl, tun: true });
     }
-    for (const wl of map.walls) { const f = wallFrame(wl), y0 = (wl.y || 0) + w.footY('walls', wl); addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); }
     for (const o of map.objects) {
       if (o.move) continue;                                         // يتزحزح مع قوة الاصطدام: جسم حيّ تحسبه اللعبة، لا عائق ثابت
       const v = w.views.get(o._id); if (!v || !v.obj) continue;
@@ -65,7 +70,7 @@ export class Physics {
       else if (def.hitRadius) addCircle(px, pz, def.hitRadius * Math.max(sx, sz), py, py + info.box.max.y * sy, extra);
       else boxAt(info.box, extra);
     }
-    for (const r of map.roads) {                                   // أعمدة الجسر وعوارضها: تحت سطح الطريق نفسه (تصدّ من يمرّ تحته لا من يسير فوقه)
+    for (const r of w.R || map.roads) {                                   // أعمدة الجسر وعوارضها: تحت سطح الطريق نفسه (تصدّ من يمرّ تحته لا من يسير فوقه)
       const sh = w.shapeOf(r); if (!sh) continue;
       for (const p of sh.pillars) addCircle(p.x, p.z, p.r, p.y0, p.y1, { under: sh });
       for (const c of sh.caps || []) addBox(c.cx, c.cz, c.hw, c.hd, c.rot, c.y0, c.y1, { under: sh });
@@ -75,7 +80,7 @@ export class Physics {
       addBox(0, hz + T, hx + 2 * T, T, 0, -5, 60, { border: true }); addBox(0, -hz - T, hx + 2 * T, T, 0, -5, 60, { border: true });
       addBox(hx + T, 0, T, hz + 2 * T, 0, -5, 60, { border: true }); addBox(-hx - T, 0, T, hz + 2 * T, 0, -5, 60, { border: true });
     }
-    this.shapes = map.roads.map((r) => w.shapeOf(r)).filter((sh) => sh && !sh.merged);   // المدمج بالمساحة ليس حافةً ولا ردماً: لا يُصطدم به
+    this.shapes = (w.R || map.roads).map((r) => w.shapeOf(r)).filter((sh) => sh && !sh.merged);   // المدمج بالمساحة ليس حافةً ولا ردماً: لا يُصطدم به
   }
 
   /** ارتفاع سطح المجسّم المستورد عند (x,z) في العالم، أو null خارجه (تداخل خطّي بين عقد الشبكة الموجودة) */
@@ -182,6 +187,7 @@ export class Physics {
     const cell = this.grid.at(x, z);
     if (cell) for (let i = 0; i < cell.length; i++) {
       const it = cell[i]; if (it.gone || it.border || it.under || (car && it.push)) continue;   // أعمدة الجسر وعوارضها تحت سطحه: ليست أرضاً يُوقف عليها
+      if (it.roof && yMax < it.y1 - 0.05) continue;                    // سقف النفق ليس أرضاً لمن تحته
       if (it.t === 'surf') { const t = this._surfTop(it, x, z, yMax); if (t != null && t > best) best = t; continue; }
       if (!this._inside(it, x, z)) continue;
       const top = this._top(it, x, z); if (top <= yMax && top > best) best = top;
@@ -201,7 +207,10 @@ export class Physics {
       this.grid.each(a.x - a.r, a.z - a.r, a.x + a.r, a.z + a.r, (it) => {
         if (it.gone || it._p === this._stamp) return; it._p = this._stamp;
         if (a.y + a.h <= it.y0 || a.y >= it.y1) return;
-        if (it.under && a.on === it.under && a.y > 1) return;     // من يسير فوق الجسر لا تصدمه أعمدته التي تحته (في المنحدر الحادّ يكون أخفض من رأس العمود القريب)
+        if (it.roof && a.y < it.y0) return;                             // من تحت سقف النفق لا يدفعه السقف جانباً (يحدّه ceilY من فوق)
+        // من يقف على سطح الجسر لا تصدمه أعمدته ولا عوارضها التي تحته: على المنحدر الحادّ تعلو العارضةُ (صندوقها أفقي) سطحَ الطريق من جهتها المنخفضة،
+        // وكان الشرط «ارتفاعه فوق 1 م» يُسقط الاستثناء عن الجسر القائم في وادٍ (ارتفاعاته سالبة) فتصطدم السيارة بعارضةٍ لا تراها وهي على الطريق
+        if (it.under) { const hr = it.under.heightAt(a.x, a.z, a.y + 2.2); if (hr !== null && a.y >= hr - 1.3) return; }
         const dx = a.x - it.cx, dz = a.z - it.cz;
         let nx, nz, push;
         if (it.t === 'surf') { const r = this._surfPush(it, a); if (!r) return; nx = r.nx; nz = r.nz; push = r.push; }
@@ -240,13 +249,14 @@ export class Physics {
           const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : Math.hypot(a.x - cxp, a.z - czp);
           // مع الطرق متعدّدة الطوابق نختار القطعة الأقرب عمودياً إلى مستوى الجسم
           const score = d + Math.abs(ry - a.y) * 0.02;
-          if (score < bd) { bd = score; best = { tx, tz, lat, ry, g, beyond, end, d, sl: (y[j] - y[i]) / L }; }
+          if (score < bd) { bd = score; best = { tx, tz, lat, ry, g, beyond, end, d, sl: (y[j] - y[i]) / L, i, j }; }
         }
         if (!best) continue;
         const top = best.ry + sh.lift, sgn = best.lat >= 0 ? 1 : -1, nx = best.tz * sgn, nz = -best.tx * sgn, al = Math.abs(best.lat);
         const along = a.on === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
         if (top <= a.y + a.step || along) {
-          if (sh.rails && best.ry - best.g >= RAIL_MIN && a.y < top + RAIL_H - 0.05 && a.y > top - 1.5 && !best.end) {
+          const rl = best.lat >= 0 ? sh.railL : sh.railR;               // الحاجز مقطوعٌ حيث يلاصق الطريقَ طريقٌ آخر على مستواه (وصلة لا حافّة)
+          if (sh.rails && best.ry - best.g >= RAIL_MIN && a.y < top + RAIL_H - 0.05 && a.y > top - 1.5 && !best.end && (!rl || (rl[best.i] && rl[best.j]))) {
             const lim = hw - RAIL_T - a.r;
             if (al < hw && al > lim && lim > 0) { const p = al - lim; a.x -= nx * p; a.z -= nz * p; moved = true; note(-nx, -nz, p, { rail: true }); }
             else if (al >= hw && al < hw + a.r) { const p = hw + a.r - al; a.x += nx * p; a.z += nz * p; moved = true; note(nx, nz, p, { rail: true }); }

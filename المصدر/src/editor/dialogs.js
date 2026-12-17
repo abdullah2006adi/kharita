@@ -2,7 +2,7 @@
 import { ed } from './core.js';
 import { rig } from './view.js';
 import { $, el, icon, toast, modal, confirmBox } from './dom.js';
-import { newMap, normalizeMap, snapshot, restore, getModel, MARKERS, KINDS } from '../kit/index.js';
+import { newMap, normalizeMap, snapshot, restore, upgradeMap, getModel, MARKERS, KINDS } from '../kit/index.js';
 import { loadMap, add, select, commit } from './actions.js';
 import { store } from './store.js';
 import { takeFiles, readMapText, mapText, mapParts, download, copyText, safeName, syncMeta } from './io.js';
@@ -59,7 +59,7 @@ export async function mapsDialog() {
   for (const m of all) {
     const d = new Date(m.updated), when = d.toLocaleDateString('ar', { day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' });
     const c = el('div', { class: 'card' + (m.id === ed.mapId ? ' cur' : '') },
-      el('button', { class: 'copen', title: 'افتح', onclick: async () => { close(); if (m.id !== ed.mapId) { await leaveCurrent(); loadMap(restore(m.snap), m.id); await store.set('kv', 'last', m.id); setTool('select'); } } },
+      el('button', { class: 'copen', title: 'افتح', onclick: async () => { close(); if (m.id !== ed.mapId) { await leaveCurrent(); loadMap(upgradeMap(restore(m.snap)), m.id); await store.set('kv', 'last', m.id); setTool('select'); } } },
         m.thumb ? el('img', { src: m.thumb, alt: '' }) : el('span', { class: 'cthumb', html: icon('image-square') }), el('b', { text: m.name }), el('small', { text: (m.id === ed.mapId ? 'المفتوحة الآن · ' : '') + when })),
       m.id === ed.mapId ? null : el('button', { class: 'xbtn cdel', title: 'حذف', html: icon('trash'), onclick: () => confirmBox('حذف الخريطة', `هل تحذف «${m.name}» نهائياً من هذا المتصفح؟`, 'احذف', async () => { await store.del('maps', m.id); c.remove(); }) }));
     cards.append(c);

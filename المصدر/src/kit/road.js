@@ -2,21 +2,26 @@
 import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
-import { surfaceMat, vertexMat, lineMat, groundOpts, layerY, layerOrder } from './materials.js';
+import { surfaceMat, structMat, lineMat, groundOpts, layerY, layerOrder, layerUnits } from './materials.js';
 import { waterMaterial } from './water.js';
 import { WATER_DEPTH, waterBank } from './terrain.js';
 
 const STEP = 1.6;             // طول القطعة الواحدة تقريباً (متر)
-export const TUN_H = 6, TUN_ROOF = 0.8, TUN_WALL = 0.5, TUN_PAR = 0.7;   // النفق: ارتفاعه من الداخل، سُمك سقفه وجداره، وحاجز الجدار فوق الأرض
-export const DECK_H = 3.2;    // من هذا الارتفاع يصير الطريق جسراً على أعمدة
+// الجسر كما يُبنى: بلاطة على كمرات طولية تحملها عوارضُ الأعمدة. DECK_H أدنى ارتفاع يصير عنده الطريق جسراً على أعمدة (دونه ردمٌ بجدارين
+// استناديين)، وDECK_T سماكة البلاطة في الفيزياء (بطنها سقفُ من يمرّ تحتها). الكمرات تحتها رسمٌ يزداد عمقه مع ارتفاع الجسر (deckDepth):
+// الجسر الواطئ بلاطةٌ رقيقة يبقى تحتها خلوص 2.5 م، والعالي منشأٌ كامل بكمراته — وهي أعلى من أن تبلغها سيارة على الأرض
+export const DECK_H = 3.2;
 // عند التقاء الطرق المرصوفة: حافةٌ يقابلها طريقٌ مرصوف على GAP_SHARP م أو أقل حادّةٌ (لا يذوب أسفلتها في الرمل فيظهر الرمل غيمةً وسط التقاطع)،
 // والفجوة التي لا تزيد على GAP_FILL م تُسدّ بأسفلتٍ رسماً وفيزياءً (كانت شريط رمل ضيّقاً ترتجّ عليه السيارة ويطير منه الغبار)
 export const GAP_FILL = 4, GAP_SHARP = 8, GAP_OVER = 0.8, EXT_MAX = GAP_FILL + GAP_OVER;   // (GAP_OVER: يتجاوز الامتداد حافةَ الطريق المقابل فيسدّ تعرّجاتها الصغيرة)
 /** هل سطح الطريق مرصوف (أسفلت/خرسانة/أبيض)، لا ترابي ولا رملي ولا ماء؟ */
 export function pavedRoad(r) { const k = r.ground || ''; return k ? /^(asphalt|concrete|white)/.test(k) : r.type !== 'dirt'; }
-export const DECK_T = 0.7;    // سماكة بلاطة الجسر
-export const RAIL_H = 0.8;    // ارتفاع الحاجز الجانبي
-export const RAIL_T = 0.3;
+export const DECK_T = 0.7;
+const SLAB_T = 0.42, GIRDER_D = 1.6;
+/** عمق منشأ الجسر المرسوم (البلاطة وكمراتها) عند ارتفاع rel فوق الأرض */
+export const deckDepth = (rel) => clamp(DECK_T + (rel - DECK_H) * 0.5, DECK_T, GIRDER_D);
+export const RAIL_H = 0.85;   // ارتفاع الحاجز الخرساني الجانبي
+export const RAIL_T = 0.5;    // عرض قاعدته
 const RAIL_MIN = 1.0;         // يظهر الحاجز الجانبي فوق هذا الارتفاع
 
 const knot = (a, b) => Math.max(1e-3, Math.sqrt(Math.hypot(b[0] - a[0], b[2] - a[2])));
@@ -100,13 +105,13 @@ export function offsetCurve(shape, offs) {
 }
 
 export class RoadShape {
-  constructor(road, terr) {
+  constructor(road, terr, merged) {
     const P = road.points, n = P.length;
     const T = ROAD_TYPES[road.type] || ROAD_TYPES.asphalt;
     this.road = road; this.type = T;
     // الطريق المدمج بالمساحة (merge): جزءٌ من سطح الأرض نفسها كأنه لونٌ من ألوانها — على مستواها تماماً بلا ارتفاع ولا نفق ولا جسر،
     // فلا تصطدم به السيارة ولا تصعد عليه كطبقة، ويبقى له نوعه وخطوطه وأثره في القيادة
-    this.merged = !!road.merge;
+    this.merged = !!road.merge || !!merged;      // (merged: الطريق جزءٌ من مساحة دُمج فيها)
     this.width = road.width || T.width; this.hw = this.width / 2; this.lift = this.merged ? 0 : T.lift;
     this.closed = !!road.closed && n >= 3; this.rails = road.rails !== false;
     const xs = [], zs = [], node = [0], o = [0, 0];
@@ -133,8 +138,8 @@ export class RoadShape {
     this.node = node;
     // الارتفاع
     const S = [], H = [];
-    const drape = this.drape = (this.merged || !road.tunnel) && terr ? terr : null;     // الشارع مطبوعٌ على الأرض: ارتفاعه فوق سطحها (التلّ والوادي)
-    const yMin = this.yMin = road.tunnel || drape ? -1000 : 0;          // النفق ينزل تحت الأرض، والمطبوع ينزل مع الوادي
+    const drape = this.drape = terr || null;     // الشارع مطبوعٌ على الأرض: ارتفاعه فوق سطحها (التلّ والوادي)
+    const yMin = this.yMin = drape ? -1000 : 0;          // المطبوع ينزل مع الوادي
     for (let k = 0; k < n; k++) { S.push(s[node[k]] || 0); H.push(this.merged ? 0 : Math.max(yMin, P[k][1] || 0)); }
     if (this.closed) { S.push(this.total); H.push(H[0]); }
     this.nodeS = S;
@@ -310,8 +315,9 @@ export class RoadShape {
   spanAt(sv) { const S = this.nodeS; let k = 0; while (k < S.length - 2 && sv >= S[k + 1]) k++; return k; }
 }
 
-const C_TWALL = color('#bdb9ae'), C_TCEIL = color('#8d8a83'), C_TCAP = color('#cfcbc0'), C_THEAD = color('#b1ada2');
-const C_SIDE = color('#a9a79f'), C_UNDER = color('#7c7a73'), C_PILLAR = color('#9d9b93'), C_RAIL = color('#c9c6bc'), C_RAILTOP = color('#dedbd1'), C_CURB = color('#b3aea2');
+// ألوان الخرسانة كما تُرى في الجسور: فاتحة على الحواف والحواجز، أدكن في البطن والكمرات المظلّلة، وفولاذ مجلفن لأعمدة الإنارة
+const C_WALL = color('#a9a69c'), C_COPE = color('#c3c0b5'), C_FASCIA = color('#b8b5ab'), C_UNDER = color('#75736c'), C_GIRDER = color('#98958c'), C_GIRDER_B = color('#817f77');
+const C_PILLAR = color('#a29f96'), C_FOOT = color('#8d8a82'), C_RAIL = color('#c2bfb5'), C_RAILTOP = color('#d5d2c8'), C_CURB = color('#b3aea2'), C_POLE = color('#70757b'), C_LAMP = color('#3c4046');
 
 /**
  * يبني مجسّم الطريق: السطح + الخطوط + الدعامات والحواجز.
@@ -350,23 +356,12 @@ export function buildRoad(shape, ctx = {}) {
   const gkey = shape.road.ground || '', wet = gkey === 'water';
   const paved = pavedRoad(shape.road);
   // الأطراف التلقائية للطريق المرصوف: تذوب ناعمةً حيث يلاقي رملاً أو تراباً (كأن الرمل زحف على حافته)، وتبقى حادّة حيث سواه
-  // النفق: كل صفّ مكشوف (0)، أو في خندقٍ بين جدارين (1: تحت الأرض ولا مكان لسقف)، أو مغطّى (2: الأرض فوق سقفه)
-  const tk = new Uint8Array(N), tLo = new Float32Array(N), tHi = new Float32Array(N), tSL = new Float32Array(N), tSR = new Float32Array(N);
-  const TUN = !!shape.road.tunnel && !shape.merged && !!ctx.terrainAt; shape.tun = null;
-  if (TUN) {
-    const ow = hw + TUN_WALL;
-    for (let i = 0; i < N; i++) {
-      const tc = ctx.terrainAt(x[i], z[i]), tl = ctx.terrainAt(x[i] + nx[i] * ow, z[i] + nz[i] * ow), tr = ctx.terrainAt(x[i] - nx[i] * ow, z[i] - nz[i] * ow);
-      tLo[i] = Math.min(tc, tl, tr); tHi[i] = Math.max(tc, tl, tr); tSL[i] = tl; tSR[i] = tr;
-      tk[i] = tLo[i] >= y[i] + TUN_H + TUN_ROOF - 0.05 ? 2 : tHi[i] > y[i] + 0.05 ? 1 : 0;
-    }
-  }
   const rows = closed ? N + 1 : N, sideL = new Uint8Array(N), sideR = new Uint8Array(N);
   let anyLoose = false;
   if (!em && paved && !wet && T.lift <= 0.1 && ctx.groundAt) {
     const lo = (k) => { const g = GROUNDS[k]; return !!(g && g.loose); }, d = hw + 1.2;
     for (let i = 0; i < N; i++) {
-      if (rel(i) >= 0.08 || tk[i]) continue;
+      if (rel(i) >= 0.08) continue;
       sideL[i] = lo(ctx.groundAt(x[i] + nx[i] * d, z[i] + nz[i] * d)) ? 1 : 0; sideR[i] = lo(ctx.groundAt(x[i] - nx[i] * d, z[i] - nz[i] * d)) ? 1 : 0;
     }
   }
@@ -390,7 +385,7 @@ export function buildRoad(shape, ctx = {}) {
     };
     const hit = (i, sg, dd) => { const px = x[i] + nx[i] * sg * (hw + dd), pz = z[i] + nz[i] * sg * (hw + dd); return self(px, pz, i) || ctx.pavedAt(px, pz, y[i], shape); };
     for (let i = 0; i < N; i++) {
-      if (rel(i) >= 0.08 || tk[i]) continue;
+      if (rel(i) >= 0.08) continue;
       for (let sg = 1; sg >= -1; sg -= 2) {
         let g = -1;
         for (let dd = 0.15; dd <= GAP_SHARP + 1e-6; dd += 1) if (hit(i, sg, dd)) { g = dd; break; }
@@ -434,7 +429,7 @@ export function buildRoad(shape, ctx = {}) {
   const flatW = (i) => { const a = closed ? (i - 1 + N) % N : Math.max(0, i - 1), b = closed ? (i + 1) % N : Math.min(N - 1, i + 1), ds = Math.hypot(x[b] - x[a], z[b] - z[a]); const t = Math.min(1, Math.max(0, ((ds > 1e-6 ? Math.abs(y[b] - y[a]) / ds : 0) - 0.15) / 0.2)); return 1 - t * t * (3 - 2 * t); };
   // الجهة الحادّة تُقصّ عند نصف العرض وامتداده (فلا يُلتقط الطريق بالنقر خارج حافته)، والناعمة تبقى بعرضها يذيبها الظلّ في الرمل.
   // وبينهما يقصّ الظلُّ (softLook) الحادّةَ عند حافتها أيضاً، فينتقل مزجاً لا مثلثاتٍ ناتئة في الرمل
-  const offOf = (i, o) => { const side = tk[i] ? 0 : allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && rel(i) < 0.08 && side ? o : Math.max(-(hw + extR[i]), Math.min(hw + extL[i], o)); };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
+  const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && rel(i) < 0.08 && side ? o : Math.max(-(hw + extR[i]), Math.min(hw + extL[i], o)); };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
   const colO = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offs; });
   const colP = colO.map((offs) => offsetCurve(shape, offs));
   // عمودٌ قُصّ عند الحافة في صفٍّ ما (جهةٌ حادّة، أو صفٌّ فوق الأرض) فساوت إزاحتُه إزاحةَ جاره الأقرب إلى المحور: يأخذ في ذلك الصفّ نقطةَ جاره.
@@ -442,7 +437,7 @@ export function buildRoad(shape, ctx = {}) {
   for (let c = nc - 2; c >= 0; c--) if (cols[c] > 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c + 1][i]) < 1e-5) { colP[c][2 * i] = colP[c + 1][2 * i]; colP[c][2 * i + 1] = colP[c + 1][2 * i + 1]; }
   for (let c = 1; c < nc; c++) if (cols[c] < 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c - 1][i]) < 1e-5) { colP[c][2 * i] = colP[c - 1][2 * i]; colP[c][2 * i + 1] = colP[c - 1][2 * i + 1]; }
   for (let r = 0; r < rows; r++) {
-    const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = rel(i) < 0.08 && !tk[i] ? 1 : 0;
+    const i = r % N, yy = y[i] + yo, sv = r === N ? shape.total : s[i], v = sv / tile, ground = rel(i) < 0.08 ? 1 : 0;
     const endD = closed ? 1e4 : Math.min(sv, shape.total - sv), fw = flatW(i);
     for (let c = 0; c < nc; c++) {
       const o = cols[c], k = r * nc + c, sd = (b) => allSoft ? 1 : b > 0 ? sideL[i] : b < 0 ? sideR[i] : 0, [ca, cb, cw] = cW[c], side = sd(base[ca]) * (1 - cw) + sd(base[cb]) * cw;
@@ -504,13 +499,23 @@ export function buildRoad(shape, ctx = {}) {
   }
 
   // ----- الجوانب والدعامات -----
-  const mb = new MeshBuilder();
+  const mb = new MeshBuilder(), glow = new MeshBuilder(), jt = new MeshBuilder();
   const L = (i, yy) => ptAt(i, hw, yy), R = (i, yy) => ptAt(i, -hw, yy);
   const O = (i, off, yy) => ptAt(i, off, yy);
-  const deck = (i) => rel(i) >= DECK_H, bot = (i) => (deck(i) ? y[i] - DECK_T : tg[i] - (dr ? 1 : 0));
+  const deck = (i) => rel(i) >= DECK_H, dV = (i) => deckDepth(rel(i)), bot = (i) => (deck(i) ? y[i] - dV(i) : tg[i] - (dr ? 1 : 0));
   const curb = T.lift > 0.1 && !soft;
   // نقطة على القطعة i→j بنسبة t عند البعد الجانبي o والارتفاع yy
   const mid = (i, j, t, o, yy) => { const c = oc(o); return [c[2 * i] + (c[2 * j] - c[2 * i]) * t, yy, c[2 * i + 1] + (c[2 * j + 1] - c[2 * i + 1]) * t]; };
+  // الحاجز الجانبي يُقطع حيث يلاصق الطريقَ طريقٌ آخر على مستواه (تقاطع أو تفرّع فوق الجسر): لا حاجز يسدّ الوصلة، لا رسماً ولا صدّاً
+  const railL = shape.railL = new Uint8Array(N), railR = shape.railR = new Uint8Array(N);
+  if (shape.rails) for (let i = 0; i < N; i++) {
+    if (rel(i) < RAIL_MIN) continue;
+    railL[i] = other(x[i] + nx[i] * (hw + 0.8), z[i] + nz[i] * (hw + 0.8), y[i], shape) ? 0 : 1;
+    railR[i] = other(x[i] - nx[i] * (hw + 0.8), z[i] - nz[i] * (hw + 0.8), y[i], shape) ? 0 : 1;
+  }
+  // الكمرات الطولية تحت البلاطة: واحدة عند كل حافّة وبينهما كل 4.5 م تقريباً
+  const GW = 0.7, gE = Math.max(0.2, hw - 0.6), gN = Math.max(2, Math.round(2 * gE / 4.5) + 1), gOff = Array.from({ length: gN }, (_, k) => -gE + 2 * gE * k / (gN - 1));
+  const COPE = 0.32, PROF = [[0, -0.05], [0, RAIL_H], [0.2, RAIL_H], [0.3, 0.28], [RAIL_T, 0]];   // مقطع الحاجز الخرساني: وجه خارجي قائم، قمّة، ووجه داخلي يميل ثم ينبسط عند قاعدته
   for (let i = 0; i < segs; i++) {
     const j = (i + 1) % N, ti = y[i] + yo, tj = y[j] + yo;
     const up = rel(i) > 0.08 || rel(j) > 0.08;
@@ -520,129 +525,104 @@ export function buildRoad(shape, ctx = {}) {
       const t = clamp((DECK_H - rel(i)) / (rel(j) - rel(i)), 0, 1), gm = tg[i] + (tg[j] - tg[i]) * t, tm = gm + DECK_H + yo, bm = gm + DECK_H - DECK_T;
       const Lm = (yy) => mid(i, j, t, hw, yy), Rm = (yy) => mid(i, j, t, -hw, yy);
       const bi = deck(i) ? bm : gm, bj = deck(j) ? bm : gm;                 // أسفل الجانب عند نقطة البداية: من جهة الجسر بطنُه، ومن جهة الردم الأرض
-      mb.quad(L(i, bot(i)), L(i, ti), Lm(tm), Lm(bi), C_SIDE); mb.quad(Rm(bi), Rm(tm), R(i, ti), R(i, bot(i)), C_SIDE);
-      mb.quad(Lm(bj), Lm(tm), L(j, tj), L(j, bot(j)), C_SIDE); mb.quad(R(j, bot(j)), R(j, tj), Rm(tm), Rm(bj), C_SIDE);
+      mb.quad(L(i, bot(i)), L(i, ti), Lm(tm), Lm(bi), C_WALL); mb.quad(Rm(bi), Rm(tm), R(i, ti), R(i, bot(i)), C_WALL);
+      mb.quad(Lm(bj), Lm(tm), L(j, tj), L(j, bot(j)), C_WALL); mb.quad(R(j, bot(j)), R(j, tj), Rm(tm), Rm(bj), C_WALL);
       if (deck(i)) mb.quad(L(i, bot(i)), Lm(bm), Rm(bm), R(i, bot(i)), C_UNDER); else mb.quad(Lm(bm), L(j, bot(j)), R(j, bot(j)), Rm(bm), C_UNDER);
-      mb.quad(Lm(gm), Lm(bm), Rm(bm), Rm(gm), C_SIDE);
-    } else {
-      if (up || curb) {
-        const c = up ? C_SIDE : C_CURB;
-        mb.quad(L(i, bot(i)), L(i, ti), L(j, tj), L(j, bot(j)), c);
-        mb.quad(R(j, bot(j)), R(j, tj), R(i, ti), R(i, bot(i)), c);
+      mb.quad(Lm(gm), Lm(bm), Rm(bm), Rm(gm), C_WALL);
+    } else if (deck(i)) {
+      // البلاطة: حافّتاها وبطنها، والكمرات الطولية تحتها حتى بطن المنشأ
+      const si = y[i] - SLAB_T, sj = y[j] - SLAB_T, bi = y[i] - dV(i), bj = y[j] - dV(j);
+      mb.quad(L(i, si), L(i, ti), L(j, tj), L(j, sj), C_FASCIA); mb.quad(R(j, sj), R(j, tj), R(i, ti), R(i, si), C_FASCIA);
+      mb.quad(L(i, si), L(j, sj), R(j, sj), R(i, si), C_UNDER);
+      for (const g of gOff) {
+        const a = g + GW / 2, b = g - GW / 2;
+        mb.quad(O(i, a, bi), O(i, a, si), O(j, a, sj), O(j, a, bj), C_GIRDER); mb.quad(O(j, b, bj), O(j, b, sj), O(i, b, si), O(i, b, bi), C_GIRDER);
+        mb.quad(O(i, a, bi), O(j, a, bj), O(j, b, bj), O(i, b, bi), C_GIRDER_B);
       }
-      if (deck(i) && deck(j)) mb.quad(L(i, bot(i)), L(j, bot(j)), R(j, bot(j)), R(i, bot(i)), C_UNDER);
+    } else if (up) {
+      // الردم: جداران استناديان من الخرسانة بإفريزٍ فاتح في أعلاهما
+      const ci = Math.max(bot(i), ti - COPE), cj = Math.max(bot(j), tj - COPE);
+      mb.quad(L(i, bot(i)), L(i, ci), L(j, cj), L(j, bot(j)), C_WALL); mb.quad(L(i, ci), L(i, ti), L(j, tj), L(j, cj), C_COPE);
+      mb.quad(R(j, bot(j)), R(j, cj), R(i, ci), R(i, bot(i)), C_WALL); mb.quad(R(j, cj), R(j, tj), R(i, ti), R(i, ci), C_COPE);
+    } else if (curb) {
+      mb.quad(L(i, bot(i)), L(i, ti), L(j, tj), L(j, bot(j)), C_CURB); mb.quad(R(j, bot(j)), R(j, tj), R(i, ti), R(i, bot(i)), C_CURB);
     }
-    if (shape.rails && rel(i) >= RAIL_MIN && rel(j) >= RAIL_MIN) {
-      for (const sgn of [1, -1]) {
-        const o1 = sgn * hw, o2 = sgn * (hw - RAIL_T), hi = ti + RAIL_H, hj = tj + RAIL_H;
-        mb.quad(O(i, o1, ti), O(i, o1, hi), O(j, o1, hj), O(j, o1, tj), C_RAIL);
-        mb.quad(O(j, o2, tj), O(j, o2, hj), O(i, o2, hi), O(i, o2, ti), C_RAIL);
-        const a = sgn > 0 ? o1 : o2, b = sgn > 0 ? o2 : o1;
-        mb.quad(O(i, a, hi), O(i, b, hi), O(j, b, hj), O(j, a, hj), C_RAILTOP);
-      }
+    for (const sgn of [1, -1]) {
+      const rl = sgn > 0 ? railL : railR; if (!rl[i] || !rl[j]) continue;
+      const P = (k, q) => O(k, sgn * (hw - PROF[q][0]), (k === i ? ti : tj) + PROF[q][1]);
+      for (let q = 0; q < 4; q++) { const col = q === 1 ? C_RAILTOP : C_RAIL; if (sgn > 0) mb.quad(P(i, q), P(i, q + 1), P(j, q + 1), P(j, q), col); else mb.quad(P(j, q), P(j, q + 1), P(i, q + 1), P(i, q), col); }
+      const ia = closed ? (i - 1 + N) % N : i - 1, jb = closed ? (j + 1) % N : j + 1;         // طرف الحاجز حيث يبدأ أو ينتهي: يُسدّ مقطعه
+      if (ia < 0 || !rl[ia]) { mb.quad(P(i, 0), P(i, 1), P(i, 2), P(i, 3), C_RAIL); mb.tri(P(i, 0), P(i, 3), P(i, 4), C_RAIL); }
+      if (jb >= N || !rl[jb]) { mb.quad(P(j, 0), P(j, 1), P(j, 2), P(j, 3), C_RAIL); mb.tri(P(j, 0), P(j, 3), P(j, 4), C_RAIL); }
     }
   }
-  if (!closed) for (const i of [0, N - 1]) if (rel(i) > 0.08) mb.quad(L(i, bot(i)), L(i, y[i] + yo), R(i, y[i] + yo), R(i, bot(i)), C_SIDE);
-  // ----- النفق: جداران من الطريق إلى سقفه (أو إلى ما فوق الأرض بحاجزٍ في الخندق)، وسقف، ووجه مدخلٍ خرساني، ومصابيح في السقف -----
-  if (TUN) {
-    const ow = hw + TUN_WALL, lamps = new MeshBuilder(), walls = [], cut = [];
-    const topW = (i, sg) => (tk[i] === 2 ? y[i] + TUN_H : Math.max(y[i] + 0.3, (sg > 0 ? tSL[i] : tSR[i]) + TUN_PAR));
-    for (let i = 0; i < segs; i++) {
-      const j = (i + 1) % N; if (!tk[i] && !tk[j]) continue;
-      const yi = y[i] + yo, yj = y[j] + yo, cov = tk[i] === 2 && tk[j] === 2;
-      for (const sg of [1, -1]) {
-        const a = sg * hw, b = sg * ow, ti = topW(i, sg), tj = topW(j, sg);
-        mb.quad(O(i, a, yi), O(i, a, ti), O(j, a, tj), O(j, a, yj), C_TWALL);
-        if (!cov) {                                                   // الخندق: ظهر الجدار فوق الأرض وغطاؤه
-          const gi = Math.min(ti, (sg > 0 ? tSL[i] : tSR[i]) - 0.4), gj = Math.min(tj, (sg > 0 ? tSL[j] : tSR[j]) - 0.4);
-          mb.quad(O(j, b, gj), O(j, b, tj), O(i, b, ti), O(i, b, gi), C_TWALL);
-          mb.quad(O(i, a, ti), O(i, b, ti), O(j, b, tj), O(j, a, tj), C_TCAP);
-        }
-        const ax = (x[i] + x[j]) / 2 + (nx[i] + nx[j]) / 2 * sg * (hw + 2), az = (z[i] + z[j]) / 2 + (nz[i] + nz[j]) / 2 * sg * (hw + 2);
-        walls.push({ cx: ax, cz: az, hd: 2, len: Math.hypot(x[j] - x[i], z[j] - z[i]) / 2 + 0.05, ang: Math.atan2(-(z[j] - z[i]), x[j] - x[i]), y0: Math.min(y[i], y[j]) - 1, y1: cov ? Math.max(y[i], y[j]) + TUN_H + TUN_ROOF : Math.max(ti, tj) });
-      }
-      if (cov) mb.quad(O(i, hw, y[i] + TUN_H), O(i, -hw, y[i] + TUN_H), O(j, -hw, y[j] + TUN_H), O(j, hw, y[j] + TUN_H), C_TCEIL);
-      if ((tk[i] === 2) !== (tk[j] === 2)) {                        // وجه المدخل: فوق فتحة النفق إلى ما فوق الأرض
-        const k = tk[i] === 2 ? i : j, kn = k === i ? (i - 1 + N) % N : (j + 1) % N, b0 = y[k] + TUN_H, b1 = Math.max(tHi[k], y[k] + TUN_H + TUN_ROOF) + TUN_PAR;
-        mb.quad(O(k, ow, b0), O(k, -ow, b0), O(k, -ow, b1), O(k, ow, b1), C_THEAD);
-        // ووجه المدخل صلبٌ أيضاً: صندوق بعرض الفتحة من سقفها إلى ما فوق الأرض، وعمقه 3 م داخل الصخر
-        { const tx = -nz[k], tz = nx[k], dir = k === i ? -1 : 1; walls.push({ cx: x[k] + tx * dir * 1.5, cz: z[k] + tz * dir * 1.5, hd: 1.5, len: ow + 2, ang: Math.atan2(-(nz[k]), nx[k]), y0: b0, y1: b1 }); }
-        if (closed || (kn >= 0 && kn < N && tk[kn] === 2)) mb.quad(O(k, ow, b1), O(k, -ow, b1), O(kn, -ow, b1), O(kn, ow, b1), C_TCAP);
-      }
+  if (!closed) for (const i of [0, N - 1]) if (rel(i) > 0.08) mb.quad(L(i, bot(i)), L(i, y[i] + yo), R(i, y[i] + yo), R(i, bot(i)), C_WALL);
+  // صندوق مائل مع الطريق عند العيّنة i: مركز قاعدته على البعد الجانبي o والبعد الطولي a، وعرضه w (جانبياً) وطوله d (على الطريق) وارتفاعه h
+  const boxAt = (i, o, a, y0, w, d, h, col, top) => { const c = oc(o), tx = -nz[i], tz = nx[i]; mb.box(c[2 * i] + tx * a, y0, c[2 * i + 1] + tz * a, w, h, d, Math.atan2(tx, tz), col, top || col); };
+  // أعمدة الإنارة على الجسر والطريق المرتفع: كل 34 م تقريباً، بالتناوب على الجانبين، وذراعها ممدودة فوق الطريق
+  if (shape.rails && width >= 6) {
+    let lastP = -1e9, side = 1; const PH = 8.5;
+    for (let i = 2; i < N - 2; i++) {
+      if (rel(i) < RAIL_MIN + 1.5 || s[i] - lastP < 34) continue;
+      const rl = side > 0 ? railL : railR; if (!rl[i] || !rl[i - 1] || !rl[i + 1]) continue;
+      lastP = s[i]; const base = y[i] + yo + RAIL_H, o = side * (hw - 0.1), arm = Math.min(3, hw * 0.45);
+      boxAt(i, o, 0, base, 0.2, 0.2, PH, C_POLE);
+      boxAt(i, o - side * arm / 2, 0, base + PH - 0.14, arm, 0.14, 0.14, C_POLE);
+      boxAt(i, o - side * (arm + 0.3), 0, base + PH - 0.2, 0.9, 0.42, 0.16, C_LAMP);
+      { const c = oc(o - side * (arm + 0.3)), tx = -nz[i], tz = nx[i], cx = c[2 * i], cz = c[2 * i + 1], yy = base + PH - 0.205, Q = (l, a) => [cx + nx[i] * l + tx * a, yy, cz + nz[i] * l + tz * a]; glow.quad(Q(0.38, -0.16), Q(0.38, 0.16), Q(-0.38, 0.16), Q(-0.38, -0.16)); }
+      if (width >= 14) side = -side;
     }
-    // مصابيح السقف كل 10 م
-    const lo = width >= 14 ? [-hw * 0.45, hw * 0.45] : [0];
-    let lastL = -1e9;
-    for (let i = 1; i < N - 1; i++) {
-      if (tk[i] !== 2 || tk[i - 1] !== 2 || tk[i + 1] !== 2 || s[i] - lastL < 10) continue;
-      lastL = s[i]; const tx = -nz[i], tz = nx[i], yy = y[i] + TUN_H - 0.05;
-      for (const o of lo) { const c = oc(o), cx = c[2 * i], cz = c[2 * i + 1], P = (l, a) => [cx + nx[i] * l + tx * a, yy, cz + nz[i] * l + tz * a]; lamps.quad(P(0.35, -1.1), P(0.35, 1.1), P(-0.35, 1.1), P(-0.35, -1.1)); }
-    }
-    if (!lamps.empty) { const m = new THREE.Mesh(lamps.geometry(), new THREE.MeshBasicMaterial({ color: 0xfff1cc, side: THREE.DoubleSide })); m.userData.part = 'lamps'; grp.add(m); }
-    // فتحة الأرض: صناديق على طول الخندق (ومعه صفّا طرفيه) تُفتح فيها الأرض والتلال — والمغطّى تبقى الأرض فوقه
-    const inRun = (i) => tk[i] === 1 || (i > 0 && tk[i - 1] === 1 && tk[i] !== 1) || (i < N - 1 && tk[i + 1] === 1 && tk[i] !== 1);
-    for (let i = 0; i < N - 1;) {
-      if (!inRun(i) || !inRun(i + 1)) { i++; continue; }
-      let b = i + 1;
-      while (b + 1 < N && inRun(b + 1) && s[b + 1] - s[i] < 40) {
-        const e = b + 1, L = Math.hypot(x[e] - x[i], z[e] - z[i]) || 1; let ok = true;
-        for (let q = i + 1; q < e && ok; q++) { const t = clamp(((x[q] - x[i]) * (x[e] - x[i]) + (z[q] - z[i]) * (z[e] - z[i])) / (L * L), 0, 1), dx = x[i] + (x[e] - x[i]) * t - x[q], dz = z[i] + (z[e] - z[i]) * t - z[q]; if (Math.hypot(dx, dz) > 0.08 || Math.abs(y[i] + (y[e] - y[i]) * t - y[q]) > 0.05) ok = false; }
-        if (!ok) break; b = e;
-      }
-      let top = 0; for (let q = i; q <= b; q++) top = Math.max(top, tHi[q] - y[q]);
-      cut.push([x[i], y[i], z[i], x[b], y[b], z[b], hw + TUN_WALL * 0.5, top + 0.3]);
-      i = b;
-    }
-    // في المحرّر فقط: شريطٌ أزرق شفيف فوق الجزء المغطّى يُظهر مسار النفق تحت الأرض (يُخفى في اللعب)
-    const gh = new MeshBuilder();
-    for (let i = 0; i < segs; i++) {
-      const j = (i + 1) % N; if (tk[i] !== 2 || tk[j] !== 2) continue;
-      const gi = tHi[i] + 0.15, gj = tHi[j] + 0.15;
-      gh.quad(O(i, hw, gi), O(i, -hw, gi), O(j, -hw, gj), O(j, hw, gj));
-    }
-    if (!gh.empty) { const m = new THREE.Mesh(gh.geometry(), new THREE.MeshBasicMaterial({ color: 0x2f7df6, transparent: true, opacity: 0.32, depthTest: false, depthWrite: false, side: THREE.DoubleSide })); m.renderOrder = 50; m.userData.part = 'tunnelGhost'; m.userData.editOnly = true; m.raycast = () => {}; grp.add(m); }
-    shape.tun = { walls, cut, kind: tk };
   }
-  // أعمدة الجسر: رأس العمود (العارضة) تحت سطح الجسر مباشرةً ويميل بميله (فلا يتدلّى تحته ولا يبرز منه)، والعمود يصعد من الأرض إلى العارضة
+  // أعمدة الجسر: رأس العمود (العارضة) تحت بطن المنشأ مباشرةً ويميل بميله (فلا يتدلّى تحته ولا يبرز منه)، والعمود مثمّنٌ يصعد من قاعدته إلى العارضة،
+  // ويغلظ كلما علا الجسر كما تُبنى الجسور العالية؛ وفوق كل صفّ أعمدة فاصلُ تمدّدٍ في سطح الجسر
   shape.pillars.length = 0; shape.caps = [];
   const prism = (b, t, col) => {                                         // جسم بثمانية رؤوس: b أسفل وt أعلى، كلٌّ أربع نقاط بالترتيب حول الجسم
     mb.quad(t[0], t[1], t[2], t[3], col); mb.quad(b[3], b[2], b[1], b[0], col);
     for (let k = 0; k < 4; k++) { const k2 = (k + 1) % 4; mb.quad(b[k], b[k2], t[k2], t[k], col); }
   };
+  const PIER_GAP = 24;
   let last = -Infinity;
   for (let i = 0; i < N; i++) {
     if (!deck(i)) { if (i && deck(i - 1)) last = -Infinity; continue; }
-    if (last === -Infinity) { last = s[i] - 8; }
-    if (s[i] - last < 16) continue;
+    if (last === -Infinity) { last = s[i] - PIER_GAP / 2; }
+    if (s[i] - last < PIER_GAP) continue;
     last = s[i];
     const ia = closed ? (i - 1 + N) % N : Math.max(0, i - 1), ib = closed ? (i + 1) % N : Math.min(N - 1, i + 1);
     const dA = Math.hypot(x[i] - x[ia], z[i] - z[ia]), dB = Math.hypot(x[ib] - x[i], z[ib] - z[i]);
     const kA = dA > 1e-6 ? (y[i] - y[ia]) / dA : 0, kB = dB > 1e-6 ? (y[ib] - y[i]) / dB : kA;   // ميل السطح قبل النقطة وبعدها
-    const under = (a) => y[i] - DECK_T - 0.02 + (a < 0 ? kA : kB) * a;                          // بطن السطح على بعد a على طول الطريق
-    const tx = -nz[i], tz = nx[i], CD = 0.75, CH = 0.5, PD = 0.6;
+    const under = (a) => y[i] - dV(i) - 0.02 + (a < 0 ? kA : kB) * a;                          // بطن المنشأ على بعد a على طول الطريق
+    const tx = -nz[i], tz = nx[i], rC = clamp(0.6 + (rel(i) - DECK_T) / 45, 0.65, 1.9), CD = Math.max(0.95, rC + 0.2), CH = clamp(rel(i) - dV(i) - 2.3, 0.5, 1.25);   // العارضة لا تنزل عن خلوص 2.3 م حيث أمكن
     if (under(-CD) - CH < tg[i] + 1.0 || under(CD) - CH < tg[i] + 1.0) continue;                                  // لا مكان لعمود هنا
-    const offs = width >= 16 ? [-hw * 0.55, hw * 0.55] : [0];
+    const offs = width < 14 ? [0] : width < 30 ? [-hw * 0.55, hw * 0.55] : [-hw * 0.64, 0, hw * 0.64];
     let any = false;
     for (const off of offs) {
       const pc = oc(off), px = pc[2 * i], pz = pc[2 * i + 1];      // داخل سطح الجسر حتى في المنعطف الحادّ
-      if (other(px, pz, 0, shape)) continue;
-      const P = (l, a, yy) => [px + nx[i] * l + tx * a, yy, pz + nz[i] * l + tz * a], h = 0.6;
-      const g0 = tg[i] - (dr ? 1 : 0);
-      prism([P(-h, -PD, g0), P(h, -PD, g0), P(h, PD, g0), P(-h, PD, g0)], [P(-h, -PD, under(-PD) - CH), P(h, -PD, under(-PD) - CH), P(h, PD, under(PD) - CH), P(-h, PD, under(PD) - CH)], C_PILLAR);
-      shape.pillars.push({ x: px, z: pz, r: 0.8, y0: g0, y1: Math.min(under(-PD), under(PD)) - CH });
+      if (other(px, pz, tg[i], shape)) continue;                    // لا عمود فوق طريقٍ يمرّ تحت الجسر
+      const g0 = tg[i] - (dr ? 1 : 0), capB = Math.min(under(-CD), under(CD)) - CH;
+      for (let k = 0; k < 8; k++) { const a0 = (k + 0.5) / 8 * 6.2832, a1 = (k + 1.5) / 8 * 6.2832, Q = (a, yy) => [px + Math.cos(a) * rC, yy, pz + Math.sin(a) * rC]; mb.quad(Q(a1, g0), Q(a0, g0), Q(a0, capB), Q(a1, capB), C_PILLAR); }
+      mb.box(px, tg[i] - 0.5, pz, rC * 2 + 0.9, 0.8, rC * 2 + 0.9, Math.atan2(tx, tz), C_FOOT, C_FOOT);             // قاعدة العمود بارزة قليلاً فوق الأرض
+      shape.pillars.push({ x: px, z: pz, r: rC + 0.3, y0: g0, y1: capB });
       any = true;
     }
     if (any) {
-      const half = width * 0.39, A = oc(half), B = oc(-half), ax = A[2 * i], az = A[2 * i + 1], bx = B[2 * i], bz = B[2 * i + 1];
+      const half = offs.length > 1 ? hw - 0.9 : Math.min(hw - 0.5, rC + 2.6), A = oc(half), B = oc(-half), ax = A[2 * i], az = A[2 * i + 1], bx = B[2 * i], bz = B[2 * i + 1];
       const C = (qx, qz, a, yy) => [qx + tx * a, yy, qz + tz * a];
       prism([C(ax, az, -CD, under(-CD) - CH), C(bx, bz, -CD, under(-CD) - CH), C(bx, bz, CD, under(CD) - CH), C(ax, az, CD, under(CD) - CH)],
         [C(ax, az, -CD, under(-CD)), C(bx, bz, -CD, under(-CD)), C(bx, bz, CD, under(CD)), C(ax, az, CD, under(CD))], C_PILLAR);
       shape.caps.push({ cx: (ax + bx) / 2, cz: (az + bz) / 2, hw: Math.hypot(ax - bx, az - bz) / 2, hd: CD, rot: Math.atan2(-nz[i], nx[i]), y0: Math.min(under(-CD), under(CD)) - CH, y1: Math.max(under(-CD), under(CD)) });
+      // فاصل التمدّد: شريط داكن رفيع عبر السطح فوق العارضة
+      const E = oc(hw - RAIL_T - 0.05), F = oc(-(hw - RAIL_T - 0.05)), yy = y[i] + yo + 0.003, J = (c, a) => [c[2 * i] + tx * a, yy + (a < 0 ? kA : kB) * a, c[2 * i + 1] + tz * a];
+      jt.quad(J(E, -0.07), J(E, 0.07), J(F, 0.07), J(F, -0.07));
     }
   }
   if (!mb.empty) {
-    const m = new THREE.Mesh(mb.geometry(), vertexMat(THREE.DoubleSide));
+    const m = new THREE.Mesh(mb.geometry(), structMat());
     m.castShadow = true; m.receiveShadow = true; m.userData.part = 'structure'; grp.add(m);
+  }
+  if (!glow.empty) { const m = new THREE.Mesh(glow.geometry(), new THREE.MeshBasicMaterial({ color: 0xfff2d2, side: THREE.DoubleSide })); m.userData.part = 'lamps'; m.raycast = () => {}; grp.add(m); }
+  if (!jt.empty) {
+    const jm = new THREE.MeshLambertMaterial({ color: 0x2b2b2d }); jm.polygonOffset = true; jm.polygonOffsetFactor = -1; jm.polygonOffsetUnits = layerUnits(rank) - 3;
+    const m = new THREE.Mesh(jt.geometry(), jm); m.receiveShadow = true; m.userData.part = 'joints'; m.raycast = () => {}; grp.add(m);
   }
   return grp;
 }

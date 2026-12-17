@@ -376,6 +376,16 @@ export class GroundFx {
       A[1]--; const big = small ? U(0.22, 0.4) : (0.35 + 0.085 * v) * (0.55 + 0.5 * pp) * U(0.8, 1.2), low = Math.random() < 0.3, f = U(0.35, 0.7), ko = U(0.6, 2.6) * (0.4 + 0.6 * pp);
       this._spray(low ? pick(SPRAY_LOW) : pick(SPRAY_TALL), x + ox * U(0.1, 0.5), y, z + oz * U(0.1, 0.5), bx * U(0.5, 2.5) + ox * ko + cvx * f, 0, bz * U(0.5, 2.5) + oz * ko + cvz * f, U(0.5, 0.85), big * (low ? 0.3 : 0.25), big * (low ? 0.6 : 1), U(0.8, 0.95) * Math.min(1, 0.45 + 0.55 * pp), Math.random() * dt);
     }
+    // 3) الماء المرتدّ من تحت العجلة: ما تقذفه العجلة الدائرة يطير قوساً — إلى الخلف والأعلى (ذيل الماء خلف السيارة) وإلى خارجها —
+    // ثم يسقط بثقله على السطح؛ يعلو ويبعد ويكثر مع السرعة، ولا يظهر في السير البطيء
+    if (!small && v > 4) {
+      A[3] = (A[3] || 0) + dt * (1.1 + 0.24 * v) * Math.min(1.5, p) * q;
+      while (A[3] >= 1) {
+        A[3]--; const up = U(2.4, 4.4) + 0.12 * v, back = U(0.1, 0.28) * v, side = U(0.4, 2.0) + 0.05 * v, big = (0.32 + 0.03 * v) * U(0.8, 1.25), f = U(0.55, 0.8), n0 = this.n;
+        this._spray(pick(SPRAY_DROPS), x + ox * U(0, 0.3), y + 0.1, z + oz * U(0, 0.3), bx * back + ox * side + cvx * f, up, bz * back + oz * side + cvz * f, U(0.6, 1.0), big * 0.5, big, U(0.7, 0.95) * Math.min(1, 0.5 + 0.5 * pp), Math.random() * dt);
+        if (this.n > n0) { this.grav[n0] = 9.8; this.drag[n0] = 0.45; }
+      }
+    }
     A[2] += dt * (v - 8) * 0.12 * Math.min(1.6, p) * q * (1 - this._over);   // ضباب رقيق فوق الرذاذ عند السرعة
     while (A[2] >= 1) {
       A[2]--; const f = U(0.4, 0.8), sx = bz, sz = -bx;
