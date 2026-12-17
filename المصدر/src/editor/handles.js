@@ -4,8 +4,9 @@ import { ed, snap, snapAngle } from './core.js';
 import { rig, planeHit, verticalHit, toScreen, placeBox } from './view.js';
 import { mkEvent } from './input.js';
 import { touch, commit, poseOf, setPose, shift, rotateFrom, groupBounds, touchGroup, turnParts } from './actions.js';
-import { icon, el, tip } from './dom.js';
-import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve, hillH, hillMax } from '../kit/index.js';
+import { icon, el, tip, toast } from './dom.js';
+import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve, hillH, hillMax, tunnelPoints, sweepPoint } from '../kit/index.js';
+import { tunnelSnap, mergeTunnels, absHeights, rebase, tunnelBase } from './tunnels.js';
 
 let layer, list = [], active = null, stale = false;
 const pad = () => clamp(rig.dist * 0.035, 0.7, 16);
@@ -58,15 +59,15 @@ function roadOutline(sh, line) {
 function groupViz() {
   gStale = false;
   if (gviz) { ed.helpers.remove(gviz); gviz.traverse((o) => { if (o.geometry && o.geometry !== GBOX) o.geometry.dispose(); }); gviz = null; }
-  // المحدَّد المتعدّد — أو أجزاء المساحة المدمجة المحدَّدة (ما دُمج فيها من طرق ومساحات): يُحدّ كلٌّ منها بالأصفر ليُرى أنها طبقة واحدة
-  const P = ed.sel && ed.selKind === 'areas' && ed.sel.parts, items = ed.group.length ? ed.group : P ? [...(P.areas || []).map((e) => ({ e, kind: 'areas' })), ...(P.roads || []).map((e) => ({ e, kind: 'roads' }))] : [];
+  // المحدَّد المتعدّد: يُحدّ كل عنصر بالأصفر. (المساحة المدمجة كيانٌ واحد: إطارٌ واحد يحيط بها وبكل ما دُمج فيها، لا إطار لكل جزء)
+  const items = ed.group;
   if (!items.length || ed.playing) return;
   const g = gviz = new THREE.Group();
   const line = (arr, loop) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); const l = new (loop ? THREE.LineLoop : THREE.Line)(geo, GMAT); l.renderOrder = 50; g.add(l); };
   for (const { e, kind } of items) {
     if (kind === 'roads') { const sh = ed.world.shapeOf(e); if (sh) roadOutline(sh, line); continue; }
     if (e.points) { line(e.points.flat(), !!e.loop && e.points.length > 2); continue; }
-    const f = ed.world.frame(e); if (!f) continue;
+    const f = ed.world.boxOf(e); if (!f) continue;
     const b = new THREE.LineSegments(GBOX, GMAT); b.renderOrder = 50; b.position.set(f.x, f.y, f.z); b.rotation.y = f.rot;
     b.scale.set(Math.max(f.w, 0.05), Math.max(f.h, 0.05), Math.max(f.d, 0.05)); g.add(b);
   }
@@ -77,7 +78,7 @@ function place() {
   if (stale && !active) { rebuild(); return; }
   if (gStale) groupViz();
   const e = ed.sel;
-  placeBox(ed.selBox, e && !ed.playing && !e.points && ed.selKind !== 'roads' ? ed.world.frame(e) : null);
+  placeBox(ed.selBox, e && !ed.playing && !e.points && ed.selKind !== 'roads' ? ed.world.boxOf(e) : null);
   const W = innerWidth, Hh = innerHeight;
   for (const h of list) {
     const p = h.pos(), s = toScreen(p[0], p[1], p[2]), ox = h.off ? h.off[0] : 0, oy = h.off ? h.off[1] : 0;
@@ -211,36 +212,80 @@ export function wallSnap(x, z, skip) {
   for (const w of ed.map.walls) { if (w === skip || w.tunnel) continue; for (const p of [w.from, w.to]) { const d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < bd) { bd = d; best = p; } } }
   return best ? [best[0], best[1]] : null;
 }
-/** مقابض النفق: طرفاه (يطول ويقصر ويدور)، وسهمٌ يرفعه أو يُنزله في الأرض بلا حدّ */
+/**
+ * مقابض النفق: نقاط مساره (تُسحب فينعطف ويطول؛ وفوهتاه تلتقطان نفقاً آخر فتلتحمان به أو تلتصقان بجنبه)، و«+» تضيف نقطة أو تطيله،
+ * وسهمٌ يرفعه كله أو يُنزله في الأرض — وللنقطة المحدَّدة يرفعها وحدها فيميل النفق صعوداً أو نزولاً — ودائرة تديره يميناً ويساراً
+ */
 function tunnelHandles(w) {
-  const base = () => (w.y || 0) + ed.world.footY('walls', w);
-  for (const key of ['from', 'to']) {
-    H('pt', () => [w[key][0], base() + w.height * 0.5, w[key][1]], { title: 'فوهة النفق: اسحبها ليطول النفق أو يقصر أو يدور',
+  if (!w.points) w.points = tunnelPoints(w).map((p) => p.slice());
+  const P = w.points, base = () => tunnelBase(w), done = (ev) => { if (ev.moved) touch(w, 'walls'); };
+  const total = () => { const T = ed.world.tunList.find((q) => q.e === w); return T ? T.p.total : 0; }, lenTip = () => 'طول النفق ' + r2(total()) + ' م';
+  P.forEach((p, i) => {
+    const isEnd = i === 0 || i === P.length - 1; let abs = null, sn = null;
+    H('pt', () => [p[0], base() + p[1] + w.height * 0.5, p[2]], { index: i, sel: i === ed.selPoint, title: isEnd ? 'فوهة النفق: اسحبها ليطول أو ينعطف — وقرّبها من نفق آخر لتلتحم به أو تلتصق بجنبه · مع Shift زوايا مضبوطة' : 'نقطة من مسار النفق: اسحبها لينعطف',
+      start() { markPoint(i); abs = absHeights(w); sn = null; },
       drag(ev) {
-        const q = planeHit(ev.ray, base()); if (!q) return; const o = key === 'from' ? w.to : w.from;
-        let p = [snap(q.x, 0.5), snap(q.z, 0.5)];
-        if (ed.opts.snap) { const dx = q.x - o[0], dz = q.z - o[1], L = Math.max(4, snap(Math.hypot(dx, dz), 0.5)), an = Math.round(Math.atan2(dz, dx) / (5 * DEG)) * 5 * DEG; p = [r2(o[0] + Math.cos(an) * L), r2(o[1] + Math.sin(an) * L)]; }
-        if (Math.hypot(p[0] - o[0], p[1] - o[1]) < 4) return;
-        w[key] = p; touch(ed.sel, ed.selKind, true);
+        const q = planeHit(ev.ray, base() + p[1]); if (!q) return;
+        let x = snap(q.x, 0.5), z = snap(q.z, 0.5); sn = isEnd ? tunnelSnap(q.x, q.z, w) : null;
+        if (sn) { x = sn.p[0]; z = sn.p[1]; }
+        else if (ev.shift && P.length > 1) { const o = P[i === 0 ? 1 : i - 1], dx = q.x - o[0], dz = q.z - o[2], L = Math.max(4, snap(Math.hypot(dx, dz), 0.5)), an = Math.round(Math.atan2(dz, dx) / (15 * DEG)) * 15 * DEG; x = r2(o[0] + Math.cos(an) * L); z = r2(o[2] + Math.sin(an) * L); }
+        const nb = [P[i - 1], P[i + 1]].filter(Boolean); if (nb.some((o) => Math.hypot(x - o[0], z - o[2]) < 3)) return;
+        p[0] = x; p[2] = z; rebase(w, abs); if (sn) p[1] = r2(sn.y - tunnelBase(w));
+        touch(w, 'walls', true);
       },
-      end() { touch(); },
-      tip: () => 'طول النفق ' + r2(wallFrame(w).len) + ' م' });
+      end(ev) {
+        if (!ev.moved) return;
+        if (sn && sn.type === 'end' && isEnd && ed.map.walls.includes(sn.e)) { mergeTunnels(w, i !== 0, sn.e, sn.atStart); ed.selPoint = -1; toast('التحمت الفوهتان فصارا نفقاً واحداً'); }
+        touch(w, 'walls');
+      },
+      tip: () => lenTip() + (sn ? (sn.type === 'end' ? ' · يلتحم بفوهة النفق' : ' · يلتصق بجنب النفق') : '') });
+  });
+  const sp = P[ed.selPoint]; let y0 = 0, v0 = null, c = null;
+  if (sp) {                                                            // النقطة المحدَّدة: ترتفع وحدها فيميل النفق
+    H('lift', () => [sp[0], base() + sp[1] + w.height, sp[2]], { icon: 'arrow-fat-up', off: [0, -40], title: 'اسحب للأعلى أو للأسفل لترفع هذه النقطة وحدها أو تُنزلها: يميل النفق صعوداً أو نزولاً',
+      start(ev) { y0 = sp[1]; v0 = verticalHit(ev.ray, sp[0], sp[2]); },
+      drag(ev) { const v = verticalHit(ev.ray, sp[0], sp[2]); if (v === null || v0 === null) return; sp[1] = clamp(snap(y0 + v - v0, ev.shift ? 0.1 : 0.5), -2000, 2000); touch(w, 'walls', true); },
+      end: done, tip: () => (sp[1] > 0 ? 'النقطة مرفوعة ' + r2(sp[1]) + ' م' : sp[1] < 0 ? 'النقطة منزَلة ' + r2(-sp[1]) + ' م' : 'النقطة على مستوى النفق') });
+  } else {
+    const mid = () => { const T = ed.world.tunList.find((q) => q.e === w); return T ? sweepPoint(T.p, T.p.total / 2, 0, 0) : [P[0][0], 0, P[0][2]]; };
+    H('lift', () => { const m = mid(); return [m[0], base() + m[1] + w.height, m[2]]; }, { icon: 'arrow-fat-up', off: [0, -34], title: 'اسحب للأسفل لتُنزل النفق كله في الأرض، وللأعلى لترفعه — بلا حدّ (ولرفع طرفٍ واحد: حدّد نقطته أولاً)',
+      start(ev) { const m = mid(); c = [m[0], m[2]]; y0 = w.y || 0; v0 = verticalHit(ev.ray, c[0], c[1]); },
+      drag(ev) { const v = verticalHit(ev.ray, c[0], c[1]); if (v === null || v0 === null) return; const y = clamp(snap(y0 + v - v0, ev.shift ? 0.1 : 0.5), -2000, 2000); if (y) w.y = y; else delete w.y; touch(ed.sel, ed.selKind, true); },
+      end: done, tip: () => { const y = w.y || 0; return y < 0 ? 'منزَل في الأرض ' + r2(-y) + ' م' : y > 0 ? 'مرفوع ' + r2(y) + ' م' : 'على الأرض'; } });
   }
-  let y0 = 0, v0 = null, c = null;
-  H('lift', () => { const f = wallFrame(w); return [f.cx, base() + w.height, f.cz]; }, { icon: 'arrow-fat-up', off: [0, -34], title: 'اسحب للأسفل لتُنزل النفق في الأرض، وللأعلى لترفعه — بلا حدّ',
-    start(ev) { const f = wallFrame(w); c = [f.cx, f.cz]; y0 = w.y || 0; v0 = verticalHit(ev.ray, c[0], c[1]); },
-    drag(ev) { const v = verticalHit(ev.ray, c[0], c[1]); if (v === null || v0 === null) return; const y = clamp(snap(y0 + v - v0, ev.shift ? 0.1 : 0.5), -2000, 2000); if (y) w.y = y; else delete w.y; touch(ed.sel, ed.selKind, true); },
-    end() { touch(); },
-    tip: () => { const y = w.y || 0; return y < 0 ? 'منزَل في الأرض ' + r2(-y) + ' م' : y > 0 ? 'مرفوع ' + r2(y) + ' م' : 'على الأرض'; } });
+  // «+» بين كل نقطتين: نقطة جديدة على المسار
+  const T = ed.world.tunList.find((q) => q.e === w);
+  if (T) {
+    const p = T.p, near = (pt) => { let b = 0, bd = Infinity; for (let k = 0; k < p.n; k++) { const d = (p.X[k] - pt[0]) ** 2 + (p.Z[k] - pt[2]) ** 2; if (d < bd) { bd = d; b = k; } } return p.S[b]; };
+    const CS = P.map(near);
+    for (let k = 0; k < P.length - 1; k++) {
+      const m = sweepPoint(p, (CS[k] + CS[k + 1]) / 2, 0, 0); let np = null, abs = null;
+      H('add', () => (np ? [np[0], base() + np[1] + w.height * 0.5, np[2]] : [m[0], base() + m[1] + w.height * 0.5, m[2]]), { text: '+', title: 'أضف نقطة هنا لينعطف النفق عندها',
+        start() { abs = absHeights(w); np = [r2(m[0]), r2(m[1]), r2(m[2])]; abs.splice(k + 1, 0, base() + m[1]); P.splice(k + 1, 0, np); ed.selPoint = k + 1; touch(w, 'walls', true); },
+        drag(ev) { const q = planeHit(ev.ray, base() + np[1]); if (!q) return; np[0] = snap(q.x, 0.5); np[2] = snap(q.z, 0.5); touch(w, 'walls', true); },
+        end() { touch(w, 'walls'); }, tip: lenTip });
+    }
+    for (const atStart of [true, false]) {                              // إطالة النفق من فوهته
+      const vi = atStart ? 0 : p.n - 1, sgm = p.seg[atStart ? 0 : p.seg.length - 1], sg = atStart ? -1 : 1, e0 = atStart ? P[0] : P[P.length - 1]; let np = null, abs = null;
+      const out = () => { const k = Math.max(w.thick * 0.5 + 3, pad() * 2.2); return [p.X[vi] + sgm.ux * sg * k, p.Z[vi] + sgm.uz * sg * k]; };
+      H('add', () => { if (np) return [np[0], base() + np[1] + w.height * 0.5, np[2]]; const o = out(); return [o[0], base() + e0[1] + w.height * 0.5, o[1]]; }, { text: '+', title: 'أطِل النفق من هذه الفوهة',
+        start() { abs = absHeights(w); const o = out(); np = [r2(o[0]), e0[1], r2(o[1])]; if (atStart) { P.unshift(np); abs.unshift(abs[0]); ed.selPoint = 0; } else { P.push(np); abs.push(abs[abs.length - 1]); ed.selPoint = P.length - 1; } rebase(w, abs); touch(w, 'walls', true); },
+        drag(ev) { const q = planeHit(ev.ray, base() + np[1]); if (!q) return; const sn = tunnelSnap(q.x, q.z, w); np[0] = sn ? sn.p[0] : snap(q.x, 0.5); np[2] = sn ? sn.p[1] : snap(q.z, 0.5); rebase(w, abs); touch(w, 'walls', true); },
+        end() { touch(w, 'walls'); }, tip: lenTip });
+    }
+  }
+  moveAll(w, 'walls');
+  spinHandle(() => [{ e: w, kind: 'walls' }], () => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const q of P) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); z0 = Math.min(z0, q[2]); z1 = Math.max(z1, q[2]); } return { x0, z0, x1, z1 }; }, (final) => touch(w, 'walls', !final));
 }
 function wallHandles(w) {
   if (w.tunnel) return tunnelHandles(w);
+  const gy = (p) => (w.level ? ed.world.footY('walls', w) : ed.world.terrainY(p[0], p[1])) + (w.y || 0);      // الجدار يقف على الأرض: مقابضه عندها
   for (const key of ['from', 'to']) {
-    H('pt', () => [w[key][0], (w.y || 0) + 0.3, w[key][1]], { title: 'طرف الجدار: اسحبه',
-      drag(ev) { const q = planeHit(ev.ray, w.y || 0); if (!q) return; const s = wallSnap(q.x, q.z, w) || [snap(q.x, 0.5), snap(q.z, 0.5)]; w[key] = s; touch(); },
+    H('pt', () => [w[key][0], gy(w[key]) + 0.3, w[key][1]], { title: 'طرف الجدار: اسحبه',
+      drag(ev) { const q = ev.ground || planeHit(ev.ray, w.y || 0); if (!q) return; const s = wallSnap(q.x, q.z, w) || [snap(q.x, 0.5), snap(q.z, 0.5)]; w[key] = s; touch(); },
       tip: () => 'الطول ' + r2(wallFrame(w).len) + ' م' });
   }
-  heightHandle(() => { const f = wallFrame(w); return [f.cx, (w.y || 0) + w.height, f.cz]; }, () => w.height, (v) => { w.height = v; ed.defaults.wall.height = v; });
+  heightHandle(() => { const f = wallFrame(w), q = [f.cx, f.cz]; return [f.cx, gy(q) + w.height, f.cz]; }, () => w.height, (v) => { w.height = v; ed.defaults.wall.height = v; });
 }
 /** بطاقة قياس الطريق أثناء السحب: طوله الكلي وعرضه */
 export function roadTip(r) {

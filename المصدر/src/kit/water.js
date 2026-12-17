@@ -3,7 +3,7 @@
 // الأرض المجاورة من تحته (تداخل طبيعي) وزبد خفيف. ومع «أمواج الشاطئ» يتقدّم الماء على اليابسة ثم ينحسر ويترك الرمل مبتلّاً.
 import * as THREE from 'three';
 import { SKY_GLSL } from './skyglsl.js';
-import { INV_GLSL, layerUnits } from './materials.js';
+import { INV_GLSL, layerUnits, eraseUniforms, ERASE_GLSL } from './materials.js';
 import { WATER_OUT, WAVE_AMP } from './terrain.js';
 
 const V3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
@@ -82,6 +82,9 @@ uniform vec3 uTint;   // لون الماء العميق
 uniform float uWob;   // تعرّج الشاطئ (طريق الماء الناعم الأطراف)
 uniform float uFlow;  // سرعة جريان النهر (طريق الماء) بالمتر في الثانية، من أول نقطة إلى آخرها
 varying vec3 vW; varying vec2 vL; varying vec2 vUv2;
+#ifdef K_ERASE
+uniform sampler2D uEr; uniform vec4 uErO;
+#endif
 vec3 kLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 // خيوط الزبد من شبكتين: w سُمكها (يقلّ فتتخرّق الرغوة وتتفكك)
 float lace(vec2 uv, float w) { vec4 t = texture2D(uFoam, uv); return max(smoothstep(w, w * 0.3, t.r), 0.7 * smoothstep(w * 0.75, w * 0.22, t.g)); }
@@ -96,6 +99,9 @@ vec2 ripple(vec2 q, float near, float amp, float tk) {
   return ((a.rg - 0.5) * (1.0 - 0.45 * near) + (b.rg - 0.5) * 1.5 * (1.0 - 0.35 * near) + (c.rg - 0.5) * (0.55 + 0.5 * near) + (f4.rg - 0.5) * 0.9 * near) * amp;
 }
 void main() {
+#ifdef K_ERASE
+  { vec2 vErW = vW.xz; ERASE_BLOCK }
+#endif
   float e; vec2 sp, sd;              // e: البعد إلى داخل الماء من خطّ الشاطئ · sp: موضع محلي بالمتر (للزبد والجريان) · sd: اتجاه اليابسة فيه
   if (uMode.x > 1.5) { float ac = vUv2.x * uMode.z, sv = vUv2.y * uMode.z; e = min(ac, 2.0 * uArea.x - ac);
     if (uWob > 0.0) e += ((texture2D(uWaterTex, vec2(sv * 0.011, ac > uArea.x ? 0.31 : 0.77)).b - 0.5) * 1.6 + (texture2D(uWaterTex, vec2(sv * 0.05, ac > uArea.x ? 0.53 : 0.19)).b - 0.5) * 0.7) * uWob;
@@ -193,9 +199,11 @@ export function waterMaterial(o) {
   if (!WATER_U.uWaterTex.value) WATER_U.uWaterTex.value = makeWaterTex();
   const tint = new THREE.Vector3(0.01, 0.085, 0.17);
   if (o.color) { const k = new THREE.Color(o.color); tint.set(k.r * 0.3, k.g * 0.3, k.b * 0.3); }      // لون خاص: يصبغ الماء العميق
+  const er = o.erase ? eraseUniforms(o.erase) : null;
   return new THREE.ShaderMaterial({
-    uniforms: { ...WATER_U, uFoam: { value: foamTexture() }, uFlow: { value: o.flow || 0 }, uWob: { value: o.wob || 0 }, uArea: { value: new THREE.Vector4(o.hw, o.hd || 1, o.depth, o.beach) }, uMode: { value: new THREE.Vector3(o.shape || 0, o.waves ? WAVE_AMP : 0, o.tile || 1) }, uTint: { value: tint } },
-    vertexShader: W_VERT, fragmentShader: W_FRAG, transparent: true, depthWrite: false, fog: false,
+    ...(er ? { defines: { K_ERASE: 1 } } : null),
+    uniforms: { ...WATER_U, ...(er || {}), uFoam: { value: foamTexture() }, uFlow: { value: o.flow || 0 }, uWob: { value: o.wob || 0 }, uArea: { value: new THREE.Vector4(o.hw, o.hd || 1, o.depth, o.beach) }, uMode: { value: new THREE.Vector3(o.shape || 0, o.waves ? WAVE_AMP : 0, o.tile || 1) }, uTint: { value: tint } },
+    vertexShader: W_VERT, fragmentShader: W_FRAG.replace('ERASE_BLOCK', ERASE_GLSL), transparent: true, depthWrite: false, fog: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: layerUnits(o.layer),   // في طبقته كأي مساحة أو طريق
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });

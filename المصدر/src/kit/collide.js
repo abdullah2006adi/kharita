@@ -49,12 +49,37 @@ export class Physics {
     }
     for (const wl of map.walls) {
       const f = wallFrame(wl), y0 = (wl.y || 0) + w.footY('walls', wl);
+      const pv = w.viewOf(wl), prof = !wl.tunnel && pv && pv.prof;
+      if (prof) {                                                         // جدار يتبع أرضاً مائلة: قطعٌ قصيرة، كلٌّ بارتفاع أرضها
+        const n = prof.n, step = Math.max(1, Math.round(n / Math.max(1, Math.ceil(f.len / 6)))), ux = (wl.to[0] - wl.from[0]) / f.len, uz = (wl.to[1] - wl.from[1]) / f.len, yb = prof.y0 + (wl.y || 0);
+        for (let i = 0; i < n; i += step) {
+          const j = Math.min(n, i + step); let lo = Infinity, hi = -Infinity; for (let k = i; k <= j; k++) { lo = Math.min(lo, prof.rel[k]); hi = Math.max(hi, prof.rel[k]); }
+          const m = (i + j) / 2 / n * f.len, hl = (j - i) / n * f.len / 2;
+          addBox(wl.from[0] + ux * m, wl.from[1] + uz * m, hl, wl.thick / 2, f.ang, yb + lo, yb + hi + wl.height, { ref: wl });
+        }
+        continue;
+      }
       if (!wl.tunnel) { addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); continue; }
-      // النفق: جداراه يصدّان من الداخل والخارج، وأرضيته وسقفه بلاطتان (يُوقف على سطحه إن برز عن الأرض، ويُصدم بحافّة أرضيته إن علت)
-      const ho = wl.thick / 2, TW = TUNNEL.wall, s = Math.sin(f.ang), c = Math.cos(f.ang), off = ho - TW / 2, H = wl.height;
-      for (const sg of [1, -1]) addBox(f.cx + sg * off * s, f.cz + sg * off * c, f.len / 2, TW / 2, f.ang, y0, y0 + H, { ref: wl, tun: true });
-      addBox(f.cx, f.cz, f.len / 2, ho, f.ang, y0 + H - TUNNEL.roof, y0 + H, { ref: wl, tun: true, roof: true });
-      addBox(f.cx, f.cz, f.len / 2, ho, f.ang, y0 - 0.6, y0 + TUNNEL.floor, { ref: wl, tun: true });
+    }
+    // الأنفاق: لكل قطعة مستقيمة من مسار النفق جداران يصدّان من الداخل والخارج (إلا حيث انفتحا لنفقٍ يقطعه)، وأرضيته وسقفه بلاطتان
+    // (يُوقف على سطحه إن برز عن الأرض، ويُصدم بحافّة أرضيته إن علت). القطعة المائلة تُقسم قطعاً قصيرة، كلٌّ على ارتفاعها
+    for (const T of w.tunList || []) {
+      const wl = T.e, p = T.p, TW = TUNNEL.wall, { ho, H } = T.D, off = ho - TW / 2, G = T.G || {};
+      const inGap = (list, sa, sb) => { for (const g of list || []) if (sa >= g[0] - 0.01 && sb <= g[1] + 0.01 && !(g[2] < T.D.Hi - 0.15)) return true; return false; };
+      const cutsOf = (list, s0, s1) => { const c = [s0, s1]; for (const g of list || []) for (const v of [g[0], g[1]]) if (v > s0 + 0.05 && v < s1 - 0.05) c.push(v); return c.sort((x, y) => x - y); };
+      for (const q of T.segs) {
+        const dy = Math.abs(q.yb - q.ya), parts = Math.max(1, Math.ceil(dy / 0.8)), s = Math.sin(q.ang), c = Math.cos(q.ang);
+        const yAt = (sv) => q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, (sv - q.s0) / q.len));
+        // مدى القطعة على المسار مع امتدادها عند الزاوية (ليلتقي الجداران في الركن الخارجي)
+        const e0 = ho * q.th0, e1 = ho * q.th1, S0 = q.s0 - e0, S1 = q.s0 + q.len + e1;
+        const piece = (sa, sb, lat, hw, y0, y1, extra) => { const m = (sa + sb) / 2 - q.s0, hl = (sb - sa) / 2; if (hl < 0.02) return; addBox(q.ax + q.ux * m + lat * s, q.az + q.uz * m + lat * c, hl, hw, q.ang, y0, y1, { ref: wl, tun: true, ...extra }); };
+        for (let k = 0; k < parts; k++) {
+          const a = S0 + (S1 - S0) * k / parts, b = S0 + (S1 - S0) * (k + 1) / parts, lo = Math.min(yAt(a), yAt(b)), hi = Math.max(yAt(a), yAt(b));
+          for (const [sg, list] of [[1, G.L], [-1, G.R]]) { const C = cutsOf(list, a, b); for (let j = 0; j < C.length - 1; j++) if (!inGap(list, C[j], C[j + 1])) piece(C[j], C[j + 1], -sg * off, TW / 2, lo, hi + H); }
+          const CR = cutsOf(G.roof, a, b); for (let j = 0; j < CR.length - 1; j++) if (!inGap(G.roof, CR[j], CR[j + 1])) piece(CR[j], CR[j + 1], 0, ho, hi + H - TUNNEL.roof, hi + H, { roof: true });
+          piece(a, b, 0, ho, lo - 0.6, lo + TUNNEL.floor);
+        }
+      }
     }
     for (const o of map.objects) {
       if (o.move) continue;                                         // يتزحزح مع قوة الاصطدام: جسم حيّ تحسبه اللعبة، لا عائق ثابت
@@ -243,7 +268,8 @@ export class Physics {
           const i = cell[q], j = (i + 1) % N, ex = x[j] - x[i], ez = z[j] - z[i], L = Math.hypot(ex, ez) || 1e-6;
           const tx = ex / L, tz = ez / L, along = (a.x - x[i]) * tx + (a.z - z[i]) * tz, lat = (a.x - x[i]) * tz - (a.z - z[i]) * tx;
           const t = clamp(along / L, 0, 1), g = sh.tg ? sh.tg[i] + (sh.tg[j] - sh.tg[i]) * t : 0;
-          let ry = y[i] + (y[j] - y[i]) * t; if (sh.drape && ry - g < 0.08) ry += sh.drape(a.x, a.z) - g;   // المطبوع على الأرض يتبعها بعرضه
+          const gd = sh.td ? sh.td[i] + (sh.td[j] - sh.td[i]) * t : g;
+          let ry = y[i] + (y[j] - y[i]) * t; if (sh.drape && ry - gd < 0.08) ry += sh.drape(a.x, a.z) - gd;   // المطبوع على الأرض يتبعها بعرضه
           let beyond = 0, end = 0;
           if (!closed && i === 0 && along < 0) { beyond = -along; end = -1; } else if (!closed && i === segs - 1 && along > L) { beyond = along - L; end = 1; }
           const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : Math.hypot(a.x - cxp, a.z - czp);

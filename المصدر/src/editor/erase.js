@@ -1,11 +1,13 @@
-// الممحاة: فرشاة دائرية تمسح من الطرق والجدران الجزء الذي تمرّ عليه فقط (طرفه أو وسطه، فينقسم الطريق طريقين)،
-// وما سواها (مبنى، مساحة، جسم، علامة) يُمسح كله بالنقر عليه. المسح يظهر أثناء السحب، ويُثبَّت مرّة واحدة عند الإفلات (Ctrl+Z يعيده)
+// الممحاة: فرشاة دائرية تمسح فقط ما تلمسه مما بدأ عليه الضغط — من المساحة (والتلّ والماء) والطريق الجزءَ الذي تمرّ عليه بحجمها
+// (زاوية أو حافّة أو بقعة صغيرة: يُحفظ ضرباتٍ في العنصر erase)، ومن الجدار ما تمرّ عليه من طوله، ومن الطريق كله بعرضه إن كانت الفرشاة بعرضه
+// أو كان جسراً (فينقسم طريقين). والمبنى والجسم والعلامة والنفق يُمسح كله بالنقر عليه. المسح يظهر أثناء السحب، ويُثبَّت عند الإفلات (Ctrl+Z يعيده)
 import * as THREE from 'three';
 import { ed } from './core.js';
 import { pick, surfaceHit, placeBox } from './view.js';
 import { remove, commit, deselect } from './actions.js';
 import { revert } from './history.js';
-import { newId, r2 } from '../kit/index.js';
+import { newId, r2, DEG, toLocal } from '../kit/index.js';
+import { toast } from './dom.js';
 
 const BRUSH_PX = 24;                 // نصف قطر الفرشاة على الشاشة (بالبكسل): التقريب يدقّق المسح والتبعيد يوسّعه
 
@@ -87,28 +89,64 @@ function mPerPxAt(p) {
   return c.position.distanceTo(p) * 2 * Math.tan((c.fov * Math.PI) / 360) / h;
 }
 
+/** هل مُسح العنصر كله تقريباً (فيُحذف)؟ */
+function allErased(e, kind) {
+  const W = ed.world; let n = 0, k = 0;
+  if (kind === 'areas') {
+    const rot = (e.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot), hw = e.size[0] / 2, hd = e.size[1] / 2, N = 14;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const lx = (-1 + (2 * i + 1) / N) * hw, lz = (-1 + (2 * j + 1) / N) * hd; if (e.shape === 'circle' && (lx * lx) / (hw * hw) + (lz * lz) / (hd * hd) > 1) continue;
+      n++; if (W.erasedAt(e, e.pos[0] + lx * c + lz * s, e.pos[1] - lx * s + lz * c)) k++;
+    }
+  } else {
+    const sh = W.shapeOf(e); if (!sh) return false;
+    for (let i = 0; i < sh.N; i += 2) for (const o of [-0.7, 0, 0.7]) { n++; if (W.erasedAt(e, sh.x[i] + sh.nx[i] * sh.hw * o, sh.z[i] + sh.nz[i] * sh.hw * o)) k++; }
+  }
+  return n > 0 && k >= n * 0.985;
+}
+
 export const eraseTool = {
   id: 'erase', name: 'ممحاة', icon: 'eraser', st: null, ringObj: null,
-  hint() { return 'اسحب فوق طريق أو جدار فيُمسح الجزء الذي تمرّ عليه فقط (طرفه أو وسطه) · وانقر أي شيء آخر لمسحه كله · قرّب الكاميرا لمسح أدقّ · Ctrl+Z يعيد ما مُسح'; },
+  hint() { return 'اضغط على ما تريد المسح منه واسحب: يُمسح منه ما تلمسه الفرشاة فقط (زاوية مساحة، حافّة طريق، جزء من تلّ أو ماء…) · قرّب الكاميرا لمسح أدقّ · المبنى والجسم والنفق يُمسح كله بنقرة · Ctrl+Z يعيد ما مُسح'; },
   down(ev) {
     if (ed.sel) deselect();
-    this.st = { roads: new Map(), walls: new Map(), gen: new Set(), last: null, changed: false, t: 0 };
+    const hit = pick(ev.ray), st = this.st = { hit, mode: null, targets: [], roads: new Map(), walls: new Map(), gen: new Set(), last: null, changed: false, t: 0, r0: 0 };
+    // ما بدأ عليه الضغط هو ما يُمسح منه طوال هذه السحبة (كممحاة الطبقة الواحدة): لا يتعدّاه إلى ما تحته
+    if (hit && hit.kind === 'walls' && !hit.e.tunnel) st.mode = 'walls';
+    else if (hit && hit.kind === 'roads') {
+      const p = surfaceHit(ev.ray), sh = ed.world.shapeOf(hit.e), R = p ? BRUSH_PX * mPerPxAt(p) : 1, loc = p && sh ? sh.locate(p.x, p.z, sh.hw + R) : null;
+      const raised = !!(loc && sh && loc.y - ed.world.terrainY(p.x, p.z) > 0.6);
+      // الفرشاة بعرض الطريق تقريباً، أو طريقٌ مرتفع (جسر): يُقصّ الطريق بعرضه كله كما كان — وإلا يُمسح منه ما تلمسه فقط
+      if (!sh || raised || R >= sh.hw * 0.85) { st.mode = 'cut'; st.road = hit.e; } else { st.mode = 'mask'; st.targets = [{ e: hit.e, kind: 'roads' }]; }
+    } else if (hit && hit.kind === 'areas') {
+      st.mode = 'mask'; const a = hit.e; st.host = a; st.targets = [{ e: a, kind: 'areas' }];
+      if (a.parts) { for (const q of a.parts.areas || []) st.targets.push({ e: q, kind: 'areas' }); for (const q of a.parts.roads || []) st.targets.push({ e: q, kind: 'roads' }); }   // المدمجة كيانٌ واحد: يُمسح منها كلها
+    }
     this.stamp(ev); this.ring(ev);
     return 'tool';
   },
   move(ev) { if (!this.st) return; this.ring(ev); this.stamp(ev); },
   up(ev) {
     const st = this.st; this.st = null; if (!st) return;
+    if (st.mode === 'mask') {
+      if (!st.changed) return;
+      for (const t of st.targets) if (t.stroke && t.stroke.length === 3) t.stroke.push(t.stroke[1], t.stroke[2]);   // نقرة بلا سحب: بقعة بحجم الفرشاة
+      // ما مُسح كله يُحذف؛ وغيره يُعاد بناؤه (التلّ ينخفض نحو ما مُسح منه)
+      const host = st.host || st.targets[0].e, hk = st.host ? 'areas' : 'roads';
+      ed.world.refresh(hk, host);
+      if (allErased(host, hk) && !(host.parts && st.targets.slice(1).some((t) => !allErased(t.e, t.kind)))) { remove(host, hk); toast('مُسح كله فحُذف'); }
+      commit(); ed.invalidate(); return;
+    }
     if (st.roads.size || st.walls.size) { this.apply(st, true); if (st.changed) commit(); return; }
-    if (ev.moved) return;
-    const hit = pick(ev.ray); if (!hit) return;                     // لا طريق ولا جدار تحت الفرشاة: يُمسح الشيء المنقور كله
+    if (ev.moved || st.mode) return;
+    const hit = st.hit; if (!hit) return;                           // مبنى أو جسم أو علامة أو نفق: يُمسح كله بالنقر عليه
     remove(hit.e, hit.kind); commit(); placeBox(ed.hoverBox, null);
   },
   cancel() { const st = this.st; this.st = null; if (st && st.changed) { revert(); ed.world.refreshAllRoads(); } },
   hover(ev) {
     this.ring(ev);
     const hit = pick(ev.ray);
-    placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && hit.kind !== 'walls' && !hit.e.points ? ed.world.frame(hit.e) : null);
+    placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && hit.kind !== 'walls' && hit.kind !== 'areas' && !hit.e.points ? ed.world.boxOf(hit.e) : null);
     ed.canvas.style.cursor = 'crosshair'; ed.invalidate();
   },
   exit() { placeBox(ed.hoverBox, null); if (this.ringObj) this.ringObj.visible = false; ed.canvas.style.cursor = ''; ed.invalidate(); },
@@ -136,11 +174,27 @@ export const eraseTool = {
     if (st.last) { const d = st.last.distanceTo(p), n = Math.max(1, Math.ceil(d / (R * 0.4))); for (let k = 1; k <= n; k++) pts.push(st.last.clone().lerp(p, k / n)); }
     else pts.push(p.clone());
     st.last = p.clone();
+    if (st.mode === 'mask') {                                        // يُضاف ما مرّت عليه الفرشاة إلى ضربات المسح في العنصر (وأجزائه المدمجة)
+      for (const t of st.targets) {
+        const E = t.e.erase || (t.e.erase = []);
+        if (!t.stroke || Math.abs(R - t.stroke[0]) > t.stroke[0] * 0.3) { t.stroke = [r2(R)]; E.push(t.stroke); t.fresh = t.fresh === undefined; }
+        for (const q of pts) {
+          const c = t.kind === 'areas' ? toLocal(t.e, q.x, q.z) : [q.x, q.z], n = t.stroke.length;
+          if (n >= 3 && Math.hypot(c[0] - t.stroke[n - 2], c[1] - t.stroke[n - 1]) < R * 0.2) continue;
+          t.stroke.push(r2(c[0]), r2(c[1]));
+        }
+      }
+      st.changed = true;
+      const first = st.targets.some((t) => t.fresh); for (const t of st.targets) t.fresh = false;
+      if (first) ed.world.refresh(st.host ? 'areas' : 'roads', st.host || st.targets[0].e, true);     // أول مسح من هذا العنصر: تُبنى خامته بقناع المسح
+      else for (const t of st.targets) ed.world.updateErase(t.e, t.kind);
+      ed.invalidate(); return;
+    }
+    if (st.mode !== 'cut' && st.mode !== 'walls') return;
     for (const q of pts) {
       // الطرق: القطعة التي تمرّ عليها الفرشاة من عرض الطريق كله
       const cand = [];
-      for (const r of ed.map.roads) if (!st.gen.has(r)) cand.push([r, ed.world.shapeOf(r)]);
-      for (const en of st.roads.values()) cand.push([en.orig, en.sh]);
+      if (st.mode === 'cut') { if (st.roads.size) for (const en of st.roads.values()) cand.push([en.orig, en.sh]); else if (ed.map.roads.includes(st.road)) cand.push([st.road, ed.world.shapeOf(st.road)]); }
       for (const [r, sh] of cand) {
         if (!sh) continue;
         const loc = sh.locate(q.x, q.z, sh.hw + R); if (!loc) continue;
@@ -152,8 +206,8 @@ export const eraseTool = {
       }
       // الجدران: الجزء من طولها الذي تغطّيه الفرشاة
       const wc = [];
-      for (const w of ed.map.walls) if (!st.gen.has(w)) wc.push(w);
-      for (const en of st.walls.values()) wc.push(en.orig);
+      if (st.mode === 'walls') for (const w of ed.map.walls) if (!st.gen.has(w) && !w.tunnel) wc.push(w);
+      if (st.mode === 'walls') for (const en of st.walls.values()) wc.push(en.orig);
       for (const w of wc) {
         const [ax, az] = w.from, [bx, bz] = w.to, dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz; if (L2 < 1e-6) continue;
         const t = Math.max(0, Math.min(1, ((q.x - ax) * dx + (q.z - az) * dz) / L2)), cx = ax + dx * t, cz = az + dz * t;

@@ -4,7 +4,7 @@ import { MeshBuilder, DEG, color, shade } from './util.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
 import { straightMarks } from './road.js';
 import { surfaceMat, groundOpts, layerY, layerOrder, areaFeather } from './materials.js';
-import { hillH, hillGeometry, waterMax, waterBeach, WATER_OUT, WAVE_AMP } from './terrain.js';
+import { hillH, hillRes, areaGrid, drapeRes, gridHeights, gridGeometry, drapeLift, waterMax, waterBeach, WATER_OUT, WAVE_AMP } from './terrain.js';
 import { waterMaterial } from './water.js';
 
 const FLOOR = 3.2; // ارتفاع الطابق وعرض الفتحة (متر)
@@ -85,17 +85,21 @@ export function buildBuilding(b) {
   return root;
 }
 
-/** جدار من نقطة إلى نقطة */
-export function buildWall(wl) {
+/** جدار من نقطة إلى نقطة. rel: ارتفاع قاعدته على طوله (من from إلى to، عيّنات متساوية البعد) حين يتبع أرضاً مائلة؛ وبلا rel قاعدته مستوية */
+export function buildWall(wl, rel) {
   const dx = wl.to[0] - wl.from[0], dz = wl.to[1] - wl.from[1], len = Math.max(0.05, Math.hypot(dx, dz));
   const h = wl.height, t = wl.thick, hl = len / 2, ht = t / 2, st = wl.style || 'plain';
   const mb = new MeshBuilder();
-  const uvL = wallUV(st, len, h), uvT = wallUV(st === 'windows' || st === 'glass' ? 'plain' : st, t, h);
-  mb.quad([-hl, 0, ht], [hl, 0, ht], [hl, h, ht], [-hl, h, ht], null, uvL);
-  mb.quad([hl, 0, -ht], [-hl, 0, -ht], [-hl, h, -ht], [hl, h, -ht], null, uvL);
-  mb.quad([hl, 0, ht], [hl, 0, -ht], [hl, h, -ht], [hl, h, ht], null, uvT);
-  mb.quad([-hl, 0, -ht], [-hl, 0, ht], [-hl, h, ht], [-hl, h, -ht], null, uvT);
-  mb.quad([-hl, h, ht], [hl, h, ht], [hl, h, -ht], [-hl, h, -ht], null, ROOF_UV);
+  const uvT = wallUV(st === 'windows' || st === 'glass' ? 'plain' : st, t, h);
+  const B = rel && rel.length > 1 ? rel : [0, 0], n = B.length - 1, uv = wallUV(st, len, h), U = uv[1][0], V = uv[2][1];
+  for (let i = 0; i < n; i++) {
+    const x0 = -hl + len * i / n, x1 = -hl + len * (i + 1) / n, b0 = B[i], b1 = B[i + 1], u0 = U * i / n, u1 = U * (i + 1) / n;
+    mb.quad([x0, b0, ht], [x1, b1, ht], [x1, b1 + h, ht], [x0, b0 + h, ht], null, [[u0, 0], [u1, 0], [u1, V], [u0, V]]);
+    mb.quad([x1, b1, -ht], [x0, b0, -ht], [x0, b0 + h, -ht], [x1, b1 + h, -ht], null, [[U - u1, 0], [U - u0, 0], [U - u0, V], [U - u1, V]]);
+    mb.quad([x0, b0 + h, ht], [x1, b1 + h, ht], [x1, b1 + h, -ht], [x0, b0 + h, -ht], null, ROOF_UV);
+  }
+  mb.quad([hl, B[n], ht], [hl, B[n], -ht], [hl, B[n] + h, -ht], [hl, B[n] + h, ht], null, uvT);
+  mb.quad([-hl, B[0], -ht], [-hl, B[0], ht], [-hl, B[0] + h, ht], [-hl, B[0] + h, -ht], null, uvT);
   const mesh = new THREE.Mesh(mb.geometry(), surfaceMat(st, wl.color));
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.position.set((wl.from[0] + wl.to[0]) / 2, wl.y || 0, (wl.from[1] + wl.to[1]) / 2);
@@ -108,16 +112,18 @@ export function wallFrame(wl) {
 }
 
 /** مساحة ماء: سطح شفاف يمتد قليلاً خارج حدودها (لتداخل الشاطئ، ولتصعد عليه أمواج الشاطئ إن فُعّلت) */
-function buildWater(a, index) {
+function buildWater(a, index, base, er) {
   const [w, d] = a.size, hw = w / 2, hd = d / 2, waves = !!a.waves, m = waves ? WAVE_AMP / WATER_OUT + 1.5 : 0.6, mb = new MeshBuilder();
-  if (a.shape === 'circle') {
+  let geo = null;
+  if (base) { const g = areaGrid(a, drapeRes(a, m), m); geo = gridGeometry(g, drapeLift(a, g, gridHeights(a, g, base), base, 0.02), 1); }      // الماء على تضاريس: يُفرش على ما تحته
+  else if (a.shape === 'circle') {
     const n = 72, rx = hw + m, rz = hd + m;
     for (let k = 0; k < n; k++) {
       const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2, p0 = [Math.sin(a0) * rx, 0, Math.cos(a0) * rz], p1 = [Math.sin(a1) * rx, 0, Math.cos(a1) * rz];
       mb.tri(p0, p1, [0, 0, 0], null, [[0, 0], [0, 0], [0, 0]]);
     }
   } else mb.quad([-hw - m, 0, hd + m], [hw + m, 0, hd + m], [hw + m, 0, -hd - m], [-hw - m, 0, -hd - m], null, [[0, 0], [1, 0], [1, 1], [0, 1]]);
-  const mesh = new THREE.Mesh(mb.geometry(), waterMaterial({ hw, hd, depth: waterMax(a), beach: waterBeach(a), shape: a.shape === 'circle' ? 1 : 0, waves, color: a.color, layer: index }));
+  const mesh = new THREE.Mesh(geo || mb.geometry(), waterMaterial({ hw, hd, depth: waterMax(a), beach: waterBeach(a), shape: a.shape === 'circle' ? 1 : 0, waves, color: a.color, layer: index, erase: er && er.id }));
   mesh.position.set(a.pos[0], layerY(index), a.pos[1]);
   mesh.rotation.y = (a.rot || 0) * DEG; mesh.renderOrder = layerOrder(index); mesh.userData.water = true;
   return mesh;
@@ -125,13 +131,18 @@ function buildWater(a, index) {
 
 /** مساحة أرضية (عشب، ماء، رمل...): مسطّحة، أو تلّ إن كان لها ارتفاع "height" */
 /** soft: حدود مختلطة بما تحت المساحة (يقرّرها العالم من edge وما تحتها) */
-export function buildArea(a, index = 0, soft = false) {
-  if (a.type === 'water' && !(a.road && ROAD_PRESETS[a.road])) return buildWater(a, index);
+/** base(x, z): ارتفاع ما تحت المساحة من طبقات (تضاريس أدنى منها رتبةً) — تُفرش عليه؛ وبلا base تجلس على أرضٍ مستوية */
+/** er (اختياري): ما مُسح منها بالممحاة — { id: رقم قناعها (يُسقط به الظلّ ما مُسح), fade(x, z): معامل التضاريس قرب ما مُسح } */
+export function buildArea(a, index = 0, soft = false, base = null, er = null) {
+  if (a.type === 'water' && !(a.road && ROAD_PRESETS[a.road])) return buildWater(a, index, base, er);
+  const erase = er && er.id ? { erase: er.id } : null;
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
   const G = RT || GROUNDS[a.type] || GROUNDS.grass, [w, d] = a.size, hw = w / 2, hd = d / 2, t = G.tile;
   const hill = hillH(a) !== 0, mb = new MeshBuilder();
   const sf = soft && !RT, ex = sf && !hill ? areaFeather(hw, hd) * 1.3 : 0, ew = hw + ex, ed = hd + ex;   // المختلطة: يمتدّ المسطّح خارج حدّه ليذوب فيما حوله
-  if (hill) { /* الشبكة تُبنى في hillGeometry */ } else if (a.shape === 'circle') {
+  let grid = null, hy = null;
+  if (hill || base) { grid = areaGrid(a, hill ? hillRes(a) : drapeRes(a, ex), hill ? 0 : ex); hy = gridHeights(a, grid, base, er && er.fade); if (!hill) drapeLift(a, grid, hy, base); }   // تلّ أو وادٍ، أو مسطّحة تُفرش على تضاريس
+  else if (a.shape === 'circle') {
     const n = 44;
     for (let k = 0; k < n; k++) {
       const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
@@ -141,8 +152,8 @@ export function buildArea(a, index = 0, soft = false) {
   } else {
     mb.quad([-ew, 0, ed], [ew, 0, ed], [ew, 0, -ed], [-ew, 0, -ed], null, [[-ew / t, ed / t], [ew / t, ed / t], [ew / t, -ed / t], [-ew / t, -ed / t]]);
   }
-  const cut = hill ? { cut: 'tun' } : { cut: true };              // المسطّحة تنفتح فوق الأودية وخنادق الأنفاق؛ التلّ والوادي لخنادق الأنفاق فقط
-  const mesh = new THREE.Mesh(hill ? hillGeometry(a, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, hill ? 1 : 0] } : null) }));
+  const cut = { cut: true };                                    // كل طبقة تنفتح داخل الأودية التي فوقها في الترتيب، وداخل أجواف الأنفاق
+  const mesh = new THREE.Mesh(grid ? gridGeometry(grid, hy, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut, ...erase }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...erase, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, hill ? 1 : 0] } : null) }));
   if (sf) {
     mesh.renderOrder = layerOrder(index);                       // الشفاف يُرسم بترتيب طبقته فوق ما تحته
     if (ex) {                                                   // النقر يلتقط المساحة داخل حدّها فقط، لا شريطها الممتدّ خارجه
@@ -151,9 +162,11 @@ export function buildArea(a, index = 0, soft = false) {
     }
   }
   if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله (وجدار الوادي على قاعه)
-  if (RT && RT.marks && a.shape !== 'circle' && !hill) {                 // الخطوط على طول الضلع الأطول
+  if (grid) { mesh.userData.grid = grid; mesh.userData.hy = hy; }  // منها يسأل العالم «ما ارتفاع الأرض هنا؟» (التلّ والوادي، والمسطّحة المفروشة على تضاريس)
+  if (hy) { let lo = Infinity, hi = -Infinity; for (let i = 0; i < hy.length; i++) { if (hy[i] < lo) lo = hy[i]; if (hy[i] > hi) hi = hy[i]; } mesh.userData.span = [lo, hi]; }
+  if (RT && RT.marks && a.shape !== 'circle' && !grid) {                 // الخطوط على طول الضلع الأطول
     const along = w >= d, len = along ? w : d, wid = along ? d : w;
-    for (const m of straightMarks(len, wid, RP.lanes, RP.center, 0.0015, index)) { if (!along) m.rotation.y = Math.PI / 2; m.receiveShadow = true; m.raycast = () => {}; mesh.add(m); }
+    for (const m of straightMarks(len, wid, RP.lanes, RP.center, 0.0015, index, er && er.id)) { if (!along) m.rotation.y = Math.PI / 2; m.receiveShadow = true; m.raycast = () => {}; mesh.add(m); }
   }
   mesh.receiveShadow = true;
   mesh.position.set(a.pos[0], layerY(index), a.pos[1]);

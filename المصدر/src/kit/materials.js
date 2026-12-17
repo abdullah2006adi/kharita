@@ -46,7 +46,7 @@ export const MARKER_UNITS = -190, DECAL_UNITS = -196;
 export function surfaceMat(texName, hex, offset = 0, extra) {
   const key = `s|${texName}|${hex}|${offset}|${extra ? JSON.stringify(extra) : ''}`;
   return get(key, () => {
-    const { bright, exact, soft, ruts, st, layer, pw, back, cut, asoft, ...rest } = extra || {};
+    const { bright, exact, soft, ruts, st, layer, pw, back, cut, asoft, erase, ...rest } = extra || {};
     const m = new THREE.MeshLambertMaterial({ map: texName ? getTexture(texName) : null, color: color(hex).clone(), ...rest });
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
     if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st, !!pw); } else if (pw && m.map) planarLook(m);
@@ -54,9 +54,27 @@ export function surfaceMat(texName, hex, offset = 0, extra) {
     if (asoft) areaSoftLook(m, asoft);
     if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
     if (back) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 8; }   // أرض ما خلف الحدود: تحت أرض العالم دائماً
-    if (cut) cutLook(m, cut !== 'tun');
+    if (cut) cutLook(m, cut !== 'tun', Number.isFinite(layer) ? layer : -1);
+    if (erase) eraseLook(m, erase);
     return m;
   });
+}
+/**
+ * الممحاة الجزئية: لكل عنصر مُسح منه شيء قناعٌ (صورة بإحداثيات العالم تغطّي ما مُسح) — uEr الصورة و uErO [x0, z0, 1/العرض, 1/الطول].
+ * القيم تُحفظ هنا برقم العنصر (erase في خيارات الخامة)، فيحدّثها العالم كلما مُسح المزيد بلا إعادة بناء الخامة
+ */
+const ERASE_U = new Map();
+export function eraseUniforms(id) { let u = ERASE_U.get(id); if (!u) ERASE_U.set(id, u = { uEr: { value: null }, uErO: { value: new THREE.Vector4(0, 0, 0, 0) } }); return u; }
+export const ERASE_GLSL = `{ vec2 eu = (vErW - uErO.xy) * uErO.zw; if (uErO.z > 0.0 && eu.x > 0.0 && eu.y > 0.0 && eu.x < 1.0 && eu.y < 1.0 && texture2D(uEr, eu).r > 0.5) discard; }`;
+function eraseLook(m, id) {
+  const prev = m.onBeforeCompile, key = m.customProgramCacheKey, U = eraseUniforms(id);
+  m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-er';
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    sh.uniforms.uEr = U.uEr; sh.uniforms.uErO = U.uErO;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vErW;').replace('#include <fog_vertex>', '#include <fog_vertex>\nvErW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vErW; uniform sampler2D uEr; uniform vec4 uErO;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + ERASE_GLSL);
+  };
 }
 /**
  * صور الأرض الحقيقية بلا تكرار ظاهر (ترقيع عشوائي على شبكة مثلثات، طريقة Heitz–Deliot / Mikkelsen):
@@ -268,10 +286,12 @@ export function tintMat(hex) {
 export function glowMat() {
   return get('glow', () => new THREE.MeshBasicMaterial({ vertexColors: true }));
 }
-export function lineMat(yellow, layer = 0) {
-  return get((yellow ? 'marksY' : 'marks') + '|' + layer, () => {
+export function lineMat(yellow, layer = 0, erase = '') {
+  return get((yellow ? 'marksY' : 'marks') + '|' + layer + '|' + erase, () => {
     const m = new THREE.MeshLambertMaterial({ color: yellow ? 0xdcb12c : 0xe4e2da });
-    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = layerUnits(layer) - 2; return m;   // فوق طريقها مباشرة وتحت الطبقة التي فوقه
+    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = layerUnits(layer) - 2;   // فوق طريقها مباشرة وتحت الطبقة التي فوقه
+    if (erase) eraseLook(m, erase);                                   // خطوط الطريق تُمسح مع ما مُسح منه
+    return m;
   });
 }
 export function basicMat(hex, opts = {}) {
@@ -287,19 +307,20 @@ export function basicMat(hex, opts = {}) {
 export const CUT_MAX = 16, TUN_MAX = 48;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
 export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX) };
-function cutLook(m, valleys) {
+function cutLook(m, valleys, rank = -1) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + (valleys ? '-cut' : '-tcut');
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
-    Object.assign(sh.uniforms, CUT_U);
+    Object.assign(sh.uniforms, CUT_U); sh.uniforms.uCutRank = { value: rank };     // تنفتح الطبقة للأودية التي فوقها في الترتيب فقط
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vCutW; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}];`)
+varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}];`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (i >= uCutN) break;
+  if (uCutB[i].w <= uCutRank) continue;
   vec2 d = vCutW.xz - uCutA[i].xy; vec2 l = vec2(d.x * uCutA[i].z - d.y * uCutA[i].w, d.x * uCutA[i].w + d.y * uCutA[i].z) / uCutB[i].xy;
   if (uCutB[i].z > 0.5 ? dot(l, l) < 1.0 : max(abs(l.x), abs(l.y)) < 1.0) discard;
 }` : ''}

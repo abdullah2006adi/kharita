@@ -4,7 +4,7 @@ import { ed, snap } from './core.js';
 import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
 import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked } from './actions.js';
 import { revert } from './history.js';
-import { ROAD_TYPES, GROUNDS, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG } from '../kit/index.js';
+import { ROAD_TYPES, GROUNDS, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG, tunnelPoints } from '../kit/index.js';
 import { toast, tip } from './dom.js';
 
 /** خصائص طريق جديد من الإعدادات الحالية (النموذج المختار) */
@@ -16,6 +16,7 @@ export function roadProps(D) {
   return r;
 }
 import { wallSnap, roadTip } from './handles.js';
+import { tunnelSnap, mergeTunnels, absHeights, rebase, syncMouths, tunnelBase } from './tunnels.js';
 import { eraseTool } from './erase.js';
 
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -48,7 +49,7 @@ const selectTool = {
     if (ed.group.length && inGroup(e)) { if (!startItems(this.st, ev, ed.group)) return 'pan'; return; }   // سحب أحد المحدَّدات: تتحرك كلها معاً
     if (e.points && kind === 'markers') { select(e, kind, hit.index === undefined ? -1 : hit.index); return 'pan'; }
     select(e, kind);
-    if (kind === 'roads' || kind === 'areas') { if (!startItems(this.st, ev, [{ e, kind }])) return 'pan'; return; }   // الطريق والمساحة تتحرك بسحبها مباشرة
+    if (kind === 'roads' || kind === 'areas' || (kind === 'walls' && e.tunnel)) { if (!startItems(this.st, ev, [{ e, kind }])) return 'pan'; return; }   // الطريق والمساحة والنفق تتحرك بسحبها مباشرة
     const f = ed.world.frame(e), sticky = (kind === 'objects' || kind === 'markers') && e.pos.length === 2, y = f ? f.y : 0;
     const p0 = sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, y); if (!p0) return 'pan';
     Object.assign(this.st, { mode: 'move', sticky, y, p0, orig: kind === 'walls' ? [e.from.slice(), e.to.slice()] : [e.pos[0], e.pos[e.pos.length - 1]] });
@@ -91,7 +92,7 @@ const selectTool = {
   hover(ev) {
     ed.lastGround = ev.ground;
     const hit = pick(ev.ray), mine = hit && (hit.e === ed.sel || inGroup(hit.e));
-    placeBox(ed.hoverBox, hit && !mine && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null);
+    placeBox(ed.hoverBox, hit && !mine && hit.kind !== 'roads' && !hit.e.points ? ed.world.boxOf(hit.e) : null);
     ed.canvas.style.cursor = hit ? (ev.ctrl ? 'copy' : 'grab') : '';
     ed.invalidate();
   },
@@ -112,7 +113,7 @@ const roadTool = {
   hint() {
     if (this.click) return 'اضغط لإضافة نقطة أخرى · اضغط مرتين أو زر «تم» لإنهاء الطريق';
     if (ed.selKind === 'roads') return ed.selPoint >= 0 ? 'اسحب النقطة جانباً لينعطف الطريق، واسحب السهم الأخضر للأعلى ليرتفع' : 'اضغط نقطة بيضاء لتحديدها · «+» تضيف نقطة · أو اسحب على الأرض لرسم طريق آخر';
-    return 'اسحب على الأرض لترسم طريقاً · أو اضغط نقطةً نقطة';
+    return 'اسحب على الأرض لترسم طريقاً يتبع الأرض · مع Shift يستقيم ولا يتبع ميلها (جسر فوق المنخفض) · أو اضغط نقطةً نقطة';
   },
   down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { g0: [g.x, g.z], ext: this.click ? null : nearRoadEnd(g.x, g.z) }; },
   move(ev) {
@@ -129,8 +130,12 @@ const roadTool = {
       }
       deselect();
     }
+    // مع Shift: خطّ مستقيم من البداية إلى المؤشّر، مستوٍ لا يتبع ميل الأرض (يعبر المنخفض جسراً) — وبلا Shift يُرسم حرّاً ويُفرش على الأرض
+    const straight = ev.shift && !st.ext;
+    if (straight) { st.committed.length = 1; st.pending = []; if (!st.lv) { st.lv = true; st.y = Math.max(-1000, Math.round(ed.world.terrainY(st.g0[0], st.g0[1]) * 10) / 10); } st.road.level = true; }
+    else if (st.lv) { st.lv = false; st.y = 0; delete st.road.level; }
     const last = st.pending.length ? st.pending[st.pending.length - 1] : st.committed[st.committed.length - 1];
-    if (dist2(last, cur) >= Math.max(1.2, mpp * 3)) {
+    if (!straight && dist2(last, cur) >= Math.max(1.2, mpp * 3)) {
       st.pending.push(cur);
       const A = st.committed[st.committed.length - 1]; let k = -1, dm = 0;
       for (let i = 0; i < st.pending.length - 1; i++) { const d = perp(st.pending[i], A, cur); if (d > dm) { dm = d; k = i; } }
@@ -266,7 +271,7 @@ const areaTool = {
 // ---------------- الجدار ----------------
 const wallTool = {
   id: 'wall', name: 'جدار', icon: 'wall', st: null,
-  hint() { return ed.selKind === 'walls' ? 'اسحب طرفَي الجدار لتغيير طوله، والسهم لتغيير ارتفاعه' : 'اسحب من نقطة إلى نقطة لتبني جداراً · ابدأ من طرف جدار سابق لتكمل غرفة · اضغط جداراً لتعديله'; },
+  hint() { return ed.selKind === 'walls' ? 'اسحب طرفَي الجدار لتغيير طوله، والسهم لتغيير ارتفاعه' : 'اسحب من نقطة إلى نقطة لتبني جداراً يسير على الأرض ويميل مع ميلها · مع Shift يبقى مستقيماً لا يتبعها · ابدأ من طرف جدار سابق لتكمل غرفة'; },
   down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { a: wallSnap(g.x, g.z) || [snap(g.x, 0.5), snap(g.z, 0.5)], e: null }; },
   move(ev) {
     const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
@@ -279,9 +284,10 @@ const wallTool = {
       }
     }
     if (dist2(st.a, b) < 0.5) return;
-    if (!st.e) { const D = ed.defaults.wall; st.e = add('walls', { from: st.a.slice(), to: b, height: D.height, thick: D.thick, color: D.color, style: D.style }); deselect(); }
-    else { st.e.to = b; touch(st.e, 'walls'); }
-    tip('الطول ' + r2(dist2(st.a, b)) + ' م', ev);
+    // الجدار يسير على الأرض ويميل مع ميلها؛ ومع Shift يبقى مستقيم القاعدة لا يتبعها
+    if (!st.e) { const D = ed.defaults.wall; st.e = add('walls', { from: st.a.slice(), to: b, height: D.height, thick: D.thick, color: D.color, style: D.style, ...(ev.shift ? { level: true } : {}) }); deselect(); }
+    else { st.e.to = b; if (ev.shift) st.e.level = true; else delete st.e.level; touch(st.e, 'walls'); }
+    tip('الطول ' + r2(dist2(st.a, b)) + ' م' + (ev.shift ? ' · مستقيم لا يتبع ميل الأرض' : ''), ev);
   },
   up(ev) {
     tip();
@@ -294,25 +300,72 @@ const wallTool = {
 };
 
 // ---------------- النفق ----------------
-// جسم مستقل لا علاقة له برسم الطريق: يُرسم من فوهة إلى فوهة مفتوحاً من الجهتين، ثم يُمرَّر في تلّ أو يُنزل في الأرض وتبقى فوهتاه ظاهرتين
+// جسم مستقل لا علاقة له برسم الطريق: يُرسم حرّاً في أي اتجاه (ينعطف يميناً ويساراً كما يتحرك المؤشّر)، ومع Shift يمشي بخط مستقيم.
+// إن بدأ الرسم من فوهة نفق سابق أكمله؛ وإن انتهى عند فوهة نفق آخر التحما نفقاً واحداً؛ وإن بدأ أو انتهى عند جنب نفق التصق به وانفتح له جداره.
+// ثم يُمرَّر في تلّ أو يُنزل في الأرض وتبقى فوهتاه ظاهرتين
 const tunnelTool = {
   id: 'tunnel', name: 'نفق', icon: 'subway', st: null,
-  hint() { return ed.sel && ed.sel.tunnel ? 'اسحب طرفَي النفق ليطول أو يقصر · السهم ↕ يرفعه أو يُنزله في الأرض · واختر أرضيته من الشريط' : 'اسحب من فوهة إلى فوهة لتبني نفقاً مفتوحاً من الجهتين · ثم مرّره في تلّ أو أنزله بالسهم ↕ · اضغط نفقاً لتعديله'; },
-  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { a: [snap(g.x, 0.5), snap(g.z, 0.5)], e: null }; },
+  hint() { return ed.sel && ed.sel.tunnel ? 'اسحب نقاط النفق لتغيّر مساره، و«+» تضيف نقطة · السهم ↕ يرفعه أو يُنزله (وللنقطة المحدَّدة: يميل النفق صعوداً أو نزولاً) · الدائرة البنفسجية تديره' : 'اسحب لترسم نفقاً حرّاً في أي اتجاه · مع Shift يمشي بخط مستقيم · ابدأ من فوهة نفق لتكمله، أو مرّ بنفق آخر فتنفتح جدرانهما · اضغط نفقاً لتعديله'; },
+  down(ev) { const g = ev.ground; if (!g) return 'pan'; const sn = tunnelSnap(g.x, g.z, null); this.st = { g0: sn ? sn.p.slice() : [snap(g.x, 0.5), snap(g.z, 0.5)], sn0: sn }; },
   move(ev) {
     const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
-    let b = [snap(g.x, 0.5), snap(g.z, 0.5)];
-    if (ed.opts.snap) { const dx = g.x - st.a[0], dz = g.z - st.a[1], L = snap(Math.hypot(dx, dz), 0.5), an = Math.round(Math.atan2(dz, dx) / (15 * DEG)) * 15 * DEG; b = [r2(st.a[0] + Math.cos(an) * L), r2(st.a[1] + Math.sin(an) * L)]; }
-    if (dist2(st.a, b) < 4) return;
-    if (!st.e) { const D = ed.defaults.tunnel; st.e = add('walls', { tunnel: true, from: st.a.slice(), to: b, height: D.height, thick: D.thick, y: 0, floor: D.floor }); deselect(); }
-    else { st.e.to = b; touch(st.e, 'walls'); }
-    tip('طول النفق ' + r2(dist2(st.a, b)) + ' م', ev);
+    let cur = [g.x, g.z]; const mpp = mPerPx();
+    if (!st.drawing) {
+      if (dist2(st.g0, cur) < 4) return;
+      st.drawing = true; st.pending = []; st.committed = [st.g0]; deselect();
+      const D = ed.defaults.tunnel, sn = st.sn0;
+      if (sn && sn.type === 'end') {                                  // من فوهة نفق سابق: يُكمَل النفق نفسه
+        st.e = sn.e; st.atStart = sn.atStart; st.base = tunnelPoints(sn.e).map((p) => p.slice()); st.abs = absHeights(sn.e); st.ext = true;
+        if (!sn.e.points) sn.e.points = st.base.map((p) => p.slice());
+      } else st.e = add('walls', { tunnel: true, from: st.g0.slice(), to: cur.map(r2), points: [[st.g0[0], 0, st.g0[1]], [r2(cur[0]), 0, r2(cur[1])]], height: D.height, thick: D.thick, y: 0, floor: D.floor });
+    }
+    // مع Shift: خط مستقيم من البداية إلى المؤشّر (وبالالتصاق: زوايا مضبوطة كل 15°) — وبلا Shift يتبع المؤشّر حرّاً
+    const straight = ev.shift;
+    if (straight) {
+      st.committed.length = 1; st.pending = [];
+      if (ed.opts.snap) { const a = st.committed[0], dx = cur[0] - a[0], dz = cur[1] - a[1], L = snap(Math.hypot(dx, dz), 0.5), an = Math.round(Math.atan2(dz, dx) / (15 * DEG)) * 15 * DEG; cur = [a[0] + Math.cos(an) * L, a[1] + Math.sin(an) * L]; }
+    } else {
+      const last = st.pending.length ? st.pending[st.pending.length - 1] : st.committed[st.committed.length - 1];
+      if (dist2(last, cur) >= Math.max(1.5, mpp * 3)) {
+        st.pending.push(cur);
+        const A = st.committed[st.committed.length - 1]; let k = -1, dm = 0;
+        for (let i = 0; i < st.pending.length - 1; i++) { const d = perp(st.pending[i], A, cur); if (d > dm) { dm = d; k = i; } }
+        if (dm > Math.max(2.2, mpp * 7) && dist2(A, st.pending[k]) >= 8) { st.committed.push(st.pending[k]); st.pending = st.pending.slice(k + 1); }
+        else if (dist2(A, cur) > clamp(mpp * 80, 40, 160)) { st.committed.push(cur); st.pending = []; }
+      }
+    }
+    const sn = tunnelSnap(cur[0], cur[1], st.e); st.sn1 = sn; if (sn) cur = sn.p.slice();        // طرفه يلتقط فوهة نفق آخر أو جنبه
+    this.apply(st, cur);
+    tip('طول النفق ' + r2(ed.world.tunList.find((T) => T.e === st.e)?.p.total || 0) + ' م' + (sn ? (sn.type === 'end' ? ' · يلتحم بفوهة النفق' : ' · يلتصق بجنب النفق') : ''), ev);
+  },
+  apply(st, cur) {
+    const pts = st.committed.slice();
+    if (cur) { if (st.sn1) while (pts.length > 1 && dist2(pts[pts.length - 1], cur) < 8) pts.pop(); if (dist2(pts[pts.length - 1], cur) > 2) pts.push(cur); }   // (طرفٌ التقط نفقاً: لا نقطة ملاصقة له تصنع انعطافة صغيرة)
+    const e = st.e;
+    if (st.ext) {
+      const yE = st.atStart ? st.base[0][1] : st.base[st.base.length - 1][1], N = pts.slice(1).map((p) => [r2(p[0]), yE, r2(p[1])]);
+      e.points = st.atStart ? [...N.reverse(), ...st.base.map((q) => q.slice())] : [...st.base.map((q) => q.slice()), ...N];
+      rebase(e, st.atStart ? [...N.map(() => st.abs[0]), ...st.abs] : [...st.abs, ...N.map(() => st.abs[st.abs.length - 1])]);
+    } else { if (pts.length < 2) return; e.points = pts.map((p) => [r2(p[0]), 0, r2(p[1])]); syncMouths(e); }
+    touch(e, 'walls', true);
   },
   up(ev) {
     tip();
     const st = this.st; this.st = null; if (!st) return;
-    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit && hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
-    select(st.e, 'walls'); commit(); hint();
+    if (!st.drawing) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit && hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
+    let e = st.e; const P = e.points, n = P.length;
+    let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]);
+    if (n < 2 || len < 4) { revert(); return; }
+    // الارتفاع عند الالتحام: أرضيته تطابق أرضية النفق الذي التصق به (بدايةً ونهايةً)
+    if (!st.ext) {
+      const s0 = st.sn0, s1 = st.sn1; syncMouths(e);
+      if (s0) { const y = r2(s0.y - ed.world.footY('walls', e)); if (y) e.y = y; else delete e.y; }
+      if (s1) P[n - 1][1] = r2(s1.y - tunnelBase(e));
+    }
+    // انتهى عند فوهة نفق آخر: يلتحمان نفقاً واحداً
+    const s1 = st.sn1;
+    if (s1 && s1.type === 'end' && s1.e !== e && ed.map.walls.includes(s1.e)) { const endIsLast = !(st.ext && st.atStart); e = mergeTunnels(e, endIsLast, s1.e, s1.atStart); toast('التحمت الفوهتان فصارا نفقاً واحداً'); }
+    touch(e, 'walls'); select(e, 'walls'); commit(); hint();
   },
   hover(ev) { ed.lastGround = ev.ground; },
   cancel() { this.st = null; revert(); },
@@ -414,7 +467,7 @@ const paintTool = {
     if (kind === 'walls' && e.tunnel) e.floorColor = c; else e.color = c;      // النفق: يُلوَّن سطح أرضيته
     touch(e, kind); commit();
   },
-  hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.frame(hit.e) : null); ed.canvas.style.cursor = 'crosshair'; ed.invalidate(); },
+  hover(ev) { const hit = pick(ev.ray); placeBox(ed.hoverBox, hit && hit.kind !== 'roads' && !hit.e.points ? ed.world.boxOf(hit.e) : null); ed.canvas.style.cursor = 'crosshair'; ed.invalidate(); },
   exit() { placeBox(ed.hoverBox, null); ed.canvas.style.cursor = ''; },
 };
 

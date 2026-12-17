@@ -193,8 +193,8 @@ function selSpecs() {
     S.push({ t: 'chips', label: 'الأرضية', title: 'سطح أرضية النفق من الداخل، ولا يتأثر بما حوله: تحت الرمل يبقى أسفلتاً إن اخترت الأسفلت، فلا يثور تحت السيارة تراب', options: FLO, get: () => e.floor || 'asphalt', set: (v) => { e.floor = v; D.tunnel.floor = v; } });
     S.push({ t: 'step', label: 'العرض من الداخل', unit: ' م', step: 1, min: 4, max: 100, get: () => r2(e.thick - TW2), set: (v) => { e.thick = v + TW2; D.tunnel.thick = e.thick; } });
     S.push({ t: 'step', label: 'الارتفاع من الداخل', unit: ' م', step: 0.5, min: 2.5, max: 40, get: () => r2(e.height - TRF), set: (v) => { e.height = v + TRF; D.tunnel.height = e.height; } });
-    S.push({ t: 'step', label: 'الطول', unit: ' م', step: 5, min: 5, max: 5000, get: () => r2(wallFrame(e).len),
-      set: (v) => { const f = wallFrame(e), ux = (e.to[0] - e.from[0]) / f.len, uz = (e.to[1] - e.from[1]) / f.len; e.from = [r2(f.cx - ux * v / 2), r2(f.cz - uz * v / 2)]; e.to = [r2(f.cx + ux * v / 2), r2(f.cz + uz * v / 2)]; } });
+    if (!e.points || e.points.length === 2) S.push({ t: 'step', label: 'الطول', unit: ' م', step: 5, min: 5, max: 5000, get: () => r2(wallFrame(e).len),
+      set: (v) => { const f = wallFrame(e), ux = (e.to[0] - e.from[0]) / f.len, uz = (e.to[1] - e.from[1]) / f.len; e.from = [r2(f.cx - ux * v / 2), r2(f.cz - uz * v / 2)]; e.to = [r2(f.cx + ux * v / 2), r2(f.cz + uz * v / 2)]; if (e.points) { e.points[0][0] = e.from[0]; e.points[0][2] = e.from[1]; e.points[1][0] = e.to[0]; e.points[1][2] = e.to[1]; } } });
     S.push({ t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; } });
     S.push({ t: 'toggle', icon: 'lightbulb', label: 'إنارة', get: () => e.lights !== false, set: (v) => { if (v) delete e.lights; else e.lights = false; } });
     tail();

@@ -94,6 +94,122 @@ export function hillGeometry(a, t) {
   return g;
 }
 
+// ---------------- الطبقات: كل مساحة تجلس على ما تحتها ----------------
+// شبكة مجسّم المساحة في إطارها المحلي — منها يُبنى المجسّم، ومنها يُسأل «ما ارتفاع سطحها هنا؟» فلا يختلف ما يُرى عمّا يُقاد عليه.
+// ارتفاع كل رأس = شكل المساحة نفسها (تلّ أو وادٍ أو صفر للمسطّحة) + ارتفاع ما تحتها من طبقات عند ذلك الرأس.
+/**
+ * res: دقّة الشبكة (كما في hillRes)، ext: امتداد خارج حدّ المساحة (للمسطّحة ذات الحدود المختلطة والماء).
+ * الدائرة: رأس الوسط ثم حلقات × قطاعات. المستطيل: (nx+1) × (nz+1)
+ */
+export function areaGrid(a, res, ext = 0) {
+  const circ = a.shape === 'circle', hw = a.size[0] / 2, hd = a.size[1] / 2, ew = hw + ext, ed = hd + ext, [n0, n1] = res || hillRes(a);
+  return { circ, hw, hd, ew, ed, n0, n1, count: circ ? 1 + n0 * n1 : (n0 + 1) * (n1 + 1) };
+}
+/** دقّة شبكة المساحة المسطّحة التي تُفرش على تضاريس: خلايا صغيرة تتبع مثلثات ما تحتها */
+export function drapeRes(a, ext = 0, cell = 2.2) {
+  const hw = a.size[0] / 2 + ext, hd = a.size[1] / 2 + ext;
+  if (a.shape === 'circle') return [Math.max(6, Math.min(110, Math.round(Math.min(hw, hd) / cell))), Math.max(48, Math.min(200, Math.round(Math.PI * 2 * Math.max(hw, hd) / (cell * 1.6))))];
+  const seg = (len) => Math.max(2, Math.min(200, Math.round(len / cell)));
+  return [seg(hw * 2), seg(hd * 2)];
+}
+/** موضع الرأس i المحلي → out [lx, lz] */
+export function gridVertex(g, i, out) {
+  if (g.circ) {
+    if (i === 0) { out[0] = 0; out[1] = 0; return out; }
+    const k = ((i - 1) / g.n1 | 0) + 1, j = (i - 1) % g.n1, an = j / g.n1 * Math.PI * 2, r = k / g.n0;
+    out[0] = Math.sin(an) * g.ew * r; out[1] = Math.cos(an) * g.ed * r; return out;
+  }
+  const ii = i % (g.n0 + 1), jj = (i / (g.n0 + 1)) | 0;
+  out[0] = -g.ew + 2 * g.ew * ii / g.n0; out[1] = -g.ed + 2 * g.ed * jj / g.n1; return out;
+}
+/** مثلثات الشبكة (بترتيبٍ وجهه إلى الأعلى) */
+export function gridIndex(g) {
+  const I = [];
+  if (g.circ) {
+    const nr = g.n0, ns = g.n1, at = (k, j) => 1 + (k - 1) * ns + (j % ns);
+    for (let j = 0; j < ns; j++) I.push(at(1, j), at(1, j + 1), 0);
+    for (let k = 1; k < nr; k++) for (let j = 0; j < ns; j++) I.push(at(k + 1, j), at(k + 1, j + 1), at(k, j + 1), at(k + 1, j), at(k, j + 1), at(k, j));
+  } else {
+    const nx = g.n0, nz = g.n1, at = (i, j) => j * (nx + 1) + i;
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) I.push(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i + 1, j));
+  }
+  return I;
+}
+const _va = [0, 0], _vb = [0, 0], _vc = [0, 0];
+/**
+ * المثلث الذي تقع فيه النقطة المحلية (lx, lz): يملأ out بأرقام رؤوسه الثلاثة وأوزانها (i0,i1,i2,w0,w1,w2) ويعيد true،
+ * أو false إن كانت خارج الشبكة. (المثلثات هي مثلثات gridIndex نفسها)
+ */
+export function gridLocate(g, lx, lz, out) {
+  let i0, i1, i2;
+  if (g.circ) {
+    const u = lx / g.ew, v = lz / g.ed, rho = Math.hypot(u, v); if (rho >= 1) return false;
+    const nr = g.n0, ns = g.n1, th = ((Math.atan2(u, v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), j = Math.min(ns - 1, Math.floor(th / (Math.PI * 2) * ns)), at = (k, jj) => 1 + (k - 1) * ns + (jj % ns);
+    // الحلقة: بين مضلّعَي الحلقتين k و k+1 (المضلّع داخل الدائرة: الحلقة تُحسب من الوتر لا من القوس)
+    const a0 = j / ns * Math.PI * 2, a1 = (j + 1) / ns * Math.PI * 2, ex = Math.sin(a1) - Math.sin(a0), ez = Math.cos(a1) - Math.cos(a0);
+    const den = Math.sin(a0) * ez - Math.cos(a0) * ex, t = den ? (u * ez - v * ex) / den : rho;        // نسبة بُعد النقطة إلى وتر الحلقة الخارجية
+    if (t >= 1) return false;
+    const k = Math.min(nr - 1, Math.floor(t * nr));
+    if (k === 0) { i0 = at(1, j); i1 = at(1, j + 1); i2 = 0; }
+    else {
+      const A = at(k + 1, j), B = at(k + 1, j + 1), C = at(k, j + 1), D = at(k, j);
+      gridVertex(g, A, _va); gridVertex(g, C, _vc); gridVertex(g, B, _vb);
+      const side = (_vc[0] - _va[0]) * (lz - _va[1]) - (_vc[1] - _va[1]) * (lx - _va[0]), sB = (_vc[0] - _va[0]) * (_vb[1] - _va[1]) - (_vc[1] - _va[1]) * (_vb[0] - _va[0]);
+      if (side * sB >= 0) { i0 = A; i1 = B; i2 = C; } else { i0 = A; i1 = C; i2 = D; }
+    }
+  } else {
+    if (Math.abs(lx) >= g.ew || Math.abs(lz) >= g.ed) return false;
+    const nx = g.n0, nz = g.n1, fu = (lx + g.ew) / (2 * g.ew) * nx, fv = (lz + g.ed) / (2 * g.ed) * nz, i = Math.min(nx - 1, Math.floor(fu)), j = Math.min(nz - 1, Math.floor(fv)), at = (ii, jj) => jj * (nx + 1) + ii;
+    if (fv - j >= fu - i) { i0 = at(i, j); i1 = at(i, j + 1); i2 = at(i + 1, j + 1); } else { i0 = at(i, j); i1 = at(i + 1, j + 1); i2 = at(i + 1, j); }
+  }
+  gridVertex(g, i0, _va); gridVertex(g, i1, _vb); gridVertex(g, i2, _vc);
+  const d = (_vb[1] - _vc[1]) * (_va[0] - _vc[0]) + (_vc[0] - _vb[0]) * (_va[1] - _vc[1]);
+  let w0 = 1, w1 = 0;
+  if (Math.abs(d) > 1e-12) { w0 = ((_vb[1] - _vc[1]) * (lx - _vc[0]) + (_vc[0] - _vb[0]) * (lz - _vc[1])) / d; w1 = ((_vc[1] - _va[1]) * (lx - _vc[0]) + (_va[0] - _vc[0]) * (lz - _vc[1])) / d; }
+  out.i0 = i0; out.i1 = i1; out.i2 = i2; out.w0 = w0; out.w1 = w1; out.w2 = 1 - w0 - w1;
+  return true;
+}
+/**
+ * ارتفاعات رؤوس الشبكة: شكل المساحة نفسها + base(x, z) ارتفاع ما تحتها عند الرأس في العالم (أو بلا base: على أرضٍ مستوية).
+ * تعيد Float32Array بعدد الرؤوس
+ */
+export function gridHeights(a, g, base, fade) {
+  const H = hillH(a), hy = new Float32Array(g.count), rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot), v = [0, 0];
+  for (let i = 0; i < g.count; i++) {
+    gridVertex(g, i, v);
+    const wx = a.pos[0] + v[0] * c + v[1] * s, wz = a.pos[1] - v[0] * s + v[1] * c;
+    let y = H ? hillLocal(a, v[0], v[1], H) : 0;
+    if (y && fade) y *= fade(wx, wz);                                 // قرب ما مُسح منها بالممحاة تنخفض التضاريس ناعمةً إلى ما تحتها
+    if (base) y += base(wx, wz);
+    hy[i] = y;
+  }
+  return hy;
+}
+/**
+ * المسطّحة المفروشة على تضاريس: مثلثاتها غير مثلثات ما تحتها، فبين رؤوسها قد يعلو ما تحتها عليها شيئاً يسيراً (على القمم المحدّبة).
+ * نقيس ذلك في وسط كل مثلث ونرفع رؤوسه بقدره، ثم نرفعها كلها eps: فلا ينتأ ما تحتها من خلالها (ومن ارتفاعاتها نفسها تُقاد السيارة عليها)
+ */
+export function drapeLift(a, g, hy, base, eps = 0.03) {
+  const I = gridIndex(g), rot = (a.rot || 0) * DEG, c = Math.cos(rot), s = Math.sin(rot), A = [0, 0], B = [0, 0], C = [0, 0], up = new Float32Array(g.count);
+  for (let t = 0; t < I.length; t += 3) {
+    const i0 = I[t], i1 = I[t + 1], i2 = I[t + 2]; gridVertex(g, i0, A); gridVertex(g, i1, B); gridVertex(g, i2, C);
+    const lx = (A[0] + B[0] + C[0]) / 3, lz = (A[1] + B[1] + C[1]) / 3;
+    const v = base(a.pos[0] + lx * c + lz * s, a.pos[1] - lx * s + lz * c) - (hy[i0] + hy[i1] + hy[i2]) / 3;
+    if (v > 0) { if (v > up[i0]) up[i0] = v; if (v > up[i1]) up[i1] = v; if (v > up[i2]) up[i2] = v; }
+  }
+  for (let i = 0; i < g.count; i++) hy[i] += Math.min(0.6, up[i]) + eps;
+  return hy;
+}
+/** مجسّم المساحة من شبكتها وارتفاعات رؤوسها. t: مقاس بلاطة الخامة بالمتر */
+export function gridGeometry(g, hy, t) {
+  const P = new Float32Array(g.count * 3), U = new Float32Array(g.count * 2), v = [0, 0];
+  for (let i = 0; i < g.count; i++) { gridVertex(g, i, v); P[i * 3] = v[0]; P[i * 3 + 1] = hy[i]; P[i * 3 + 2] = v[1]; U[i * 2] = v[0] / t; U[i * 2 + 1] = v[1] / t; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+  geo.setIndex(gridIndex(g)); geo.computeVertexNormals();
+  return geo;
+}
+
 // ---------------- الماء: قاع يميل من الشاطئ إلى العمق ----------------
 export const WATER_DEPTH = 1.5;           // العمق الافتراضي (م)
 export const WATER_OUT = 1 / 14;          // ميل اليابسة خارج حدّ الماء (تصعد عليه أمواج الشاطئ)

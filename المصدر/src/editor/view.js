@@ -59,14 +59,22 @@ export const rig = {
 export function initView(host) {
   const renderer = ed.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   ed.pr = Math.min(window.devicePixelRatio || 1, 1.5); renderer.setPixelRatio(ed.pr);
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // الظلال: تثقل الأجهزة الضعيفة، فيمكن إيقافها من «الأرض والجو» (اختيارٌ يُحفظ في هذا الجهاز، لا في الخريطة)
+  try { ed.opts.shadows = localStorage.getItem('kharita-shadows') !== '0'; } catch (er) { ed.opts.shadows = true; }
+  renderer.shadowMap.enabled = ed.opts.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   host.appendChild(renderer.domElement); ed.canvas = renderer.domElement;
   const scene = ed.scene = new THREE.Scene();
   try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) { /* بدون انعكاسات */ }
   ed.camera = new THREE.PerspectiveCamera(50, 1, 1, 16000);
   ed.world = new World(scene, { markers: true });
-  ed.world.env.sun.castShadow = true;
+  ed.world.env.sun.castShadow = ed.opts.shadows;
+  ed.setShadows = (on) => {
+    ed.opts.shadows = !!on; try { localStorage.setItem('kharita-shadows', on ? '1' : '0'); } catch (er) { /* */ }
+    renderer.shadowMap.enabled = !!on; ed.world.env.sun.castShadow = !!on; renderer.shadowMap.needsUpdate = true;
+    scene.traverse((o) => { const m = o.material; if (!m) return; for (const q of Array.isArray(m) ? m : [m]) q.needsUpdate = true; });   // الخامات تُعاد بلا حساب الظلّ (أو به)
+    ed.invalidate();
+  };
   ed.helpers = new THREE.Group(); scene.add(ed.helpers);
   const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
   const mkBox = (c, op) => { const l = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: op })); l.renderOrder = 50; l.visible = false; ed.helpers.add(l); return l; };
@@ -154,6 +162,14 @@ export function heightHit(ray, top, hf, above = -1, bottom = 0) {
   }
   return null;
 }
+/** أين يصيب الشعاعُ سطحَ هذه المساحة (المسافة على الشعاع)، أو null. gt/gx/gz: إصابة السهل المستوي */
+function areaHit(w, e, ray, gt, gx, gz) {
+  const v = w.viewOf(e);
+  if (v && v.span) { const sp = v.span, q = heightHit(ray, sp[1] + 0.05, (x, z) => (w.inArea(e, x, z) ? w.surfY(e, x, z) : -1e9), sp[0] - 2, sp[0] - 0.05); return q ? q.t : null; }
+  if (gt === null || !w.inArea(e, gx, gz)) return null;
+  const r = w.rankOf(e); for (const q of w._rel) if (q.rank > r && hillH(q.a) < 0 && w.inArea(q.a, gx, gz)) return null;      // فوقها وادٍ أعلى منها رتبةً: انفتحت له
+  return gt;
+}
 /** نقطة الأرض تحت الشعاع: السهل، أو سطح التلّ إن كان في الطريق تلّ */
 export function groundHit(ray) {
   const top = ed.world && ed.world.map ? ed.world.hillTop() : 0, bot = ed.world && ed.world.map ? ed.world.valleyBottom() : 0;
@@ -196,7 +212,7 @@ export function pick(ray, opts = {}) {
   // المساحات المسطّحة والطرق التي على الأرض طبقاتٌ بعضها فوق بعض: المختار منها هو الظاهر (الأعلى ترتيباً)، لا الأقرب حساباً
   let flat = null; const layer = (kind, e, t) => { const r = w.rankOf(e); if (!flat || r > flat.r) flat = { kind, e, t, r }; };
   const gt = ray.direction.y < -1e-6 ? -ray.origin.y / ray.direction.y : null, gx = gt === null ? 0 : ray.origin.x + ray.direction.x * gt, gz = gt === null ? 0 : ray.origin.z + ray.direction.z * gt;
-  const inValley = gt !== null && m.areas.some((a) => hillH(a) < 0 && w.inArea(a, gx, gz));
+  const areaHits = [];
   for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {
@@ -206,9 +222,21 @@ export function pick(ray, opts = {}) {
         if (!best || best.e !== e) { const cv = pathCurve(e.points, e.loop); for (let q = 0; q <= 40; q++) { const p = cv.getPoint(q / 40); const tt = _v.copy(p).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(p) < 0.9) { take(kind, e, tt); break; } } }
         continue;
       }
-      if (kind === 'areas' && hillH(e) > 0) { const q = heightHit(ray, hillH(e), (x, z) => hillAt(e, x, z), 0.02); if (q) take(kind, e, q.t + 0.05); continue; }   // التلّ يُلتقط من سطحه
-      if (kind === 'areas' && hillH(e) < 0) { const H = hillH(e), q = heightHit(ray, 0, (x, z) => (ed.world.inArea(e, x, z) ? hillAt(e, x, z) : -1e9), H - 1, H - 0.01); if (q) take(kind, e, q.t + 0.05); continue; }   // والوادي من قاعه وجداره
-      if (kind === 'areas') { if (gt !== null && w.inAreaDeep(e, gx, gz) && !inValley) layer(kind, e, gt); continue; }   // فوق الوادي انفتح المسطّح: لا يُلتقط
+      if (kind === 'areas') {                                            // سطح المساحة نفسها (تلّاً أو وادياً أو مفروشةً على ما تحتها)، أو أحد أجزائها المدمجة
+        let t = areaHit(w, e, ray, gt, gx, gz); const P = e.parts;
+        if (P) {
+          for (const q of P.areas || []) { const tq = areaHit(w, q, ray, gt, gx, gz); if (tq !== null && (t === null || tq < t)) t = tq; }
+          if ((P.roads || []).length) { const g = groundHit(ray); if (g) for (const r of P.roads) { const sh = w.shapeOf(r); if (sh && sh.heightAt(g.x, g.z) !== null) { const tq = _v.set(g.x, g.y, g.z).sub(ray.origin).dot(ray.direction); if (t === null || tq < t) t = tq; } } }
+        }
+        if (t !== null) areaHits.push({ e, t });
+        continue;
+      }
+      if (kind === 'walls' && e.tunnel) {                                // النفق يُلتقط بقطع مساره (لا بصندوق واحد حول منحناه)
+        const T = w.tunList.find((q) => q.e === e); let bt = null;
+        if (T) for (const q of T.segs) { const t = rayBox(ray, { x: (q.ax + q.bx) / 2, y: Math.min(q.ya, q.yb), z: (q.az + q.bz) / 2, w: q.len, h: q.H + Math.abs(q.yb - q.ya), d: 2 * q.ho, rot: q.ang }, pad); if (t !== null && (bt === null || t < bt)) bt = t; }
+        if (bt !== null) take(kind, e, bt);
+        continue;
+      }
       const f = w.frame(e); if (!f) continue;
       const t = rayBox(ray, f, pad);
       if (t !== null) take(kind, e, t);
@@ -220,10 +248,11 @@ export function pick(ray, opts = {}) {
       if (opts.skip === r) continue;
       const v = w.viewOf(r); if (!v || !v.obj) continue;
       const mesh = v.obj.children[0]; if (!mesh) continue; const hit = _rc.intersectObject(mesh, false)[0];
-      if (!hit) continue;
+      if (!hit || (r.erase && w.erasedAt(r, hit.point.x, hit.point.z))) continue;
       if (hit.point.y < w.terrainY(hit.point.x, hit.point.z) + 0.45) layer('roads', r, hit.distance); else take('roads', r, hit.distance + 0.02);   // الجسر المرتفع يُلتقط بقربه
     }
   }
+  if (areaHits.length) { let tm = Infinity; for (const h of areaHits) tm = Math.min(tm, h.t); for (const h of areaHits) if (h.t <= tm + 0.8) layer('areas', h.e, h.t); }   // من السطوح المتطابقة: الأعلى في ترتيب الطبقات
   if (flat) take(flat.kind, flat.e, flat.t + 0.05);
   if (best) best.point = ray.at(best.t, new THREE.Vector3());
   return best;

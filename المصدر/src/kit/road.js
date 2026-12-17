@@ -112,7 +112,9 @@ export class RoadShape {
     // الطريق المدمج بالمساحة (merge): جزءٌ من سطح الأرض نفسها كأنه لونٌ من ألوانها — على مستواها تماماً بلا ارتفاع ولا نفق ولا جسر،
     // فلا تصطدم به السيارة ولا تصعد عليه كطبقة، ويبقى له نوعه وخطوطه وأثره في القيادة
     this.merged = !!road.merge || !!merged;      // (merged: الطريق جزءٌ من مساحة دُمج فيها)
-    this.width = road.width || T.width; this.hw = this.width / 2; this.lift = this.merged ? 0 : T.lift;
+    this.width = road.width || T.width; this.hw = this.width / 2;
+    // الطريق على مستوى الأرض تماماً: لا درجة تصعدها السيارة عند حافّته ولا تنزلها (يظهر فوق الأرض برتبة طبقته في الرسم، لا بارتفاعٍ في الفيزياء). الرصيف وحده له حافّة
+    this.lift = this.merged || T.lift <= 0.1 ? 0 : T.lift;
     this.closed = !!road.closed && n >= 3; this.rails = road.rails !== false;
     const xs = [], zs = [], node = [0], o = [0, 0];
     const get = (i) => {
@@ -138,8 +140,11 @@ export class RoadShape {
     this.node = node;
     // الارتفاع
     const S = [], H = [];
-    const drape = this.drape = terr || null;     // الشارع مطبوعٌ على الأرض: ارتفاعه فوق سطحها (التلّ والوادي)
-    const yMin = this.yMin = drape ? -1000 : 0;          // المطبوع ينزل مع الوادي
+    // drape: ما يُفرش عليه الطريق (ما تحته في ترتيب الطبقات) — ارتفاع نقطته فوقه. ground: الأرض الفعلية بكل طبقاتها: منها يُعرف
+    // أهو على الأرض أم جسرٌ فوقها (وادٍ أعلى منه رتبةً حُفر تحته) أم مدفونٌ فيها (تلٌّ أعلى منه رتبةً غطّاه). والطريق المستقيم (level) لا drape له
+    const TF = typeof terr === 'function' ? { drape: terr, ground: terr } : (terr || {});
+    const drape = this.drape = TF.drape || null, ground = this.ground = TF.ground || drape;
+    const yMin = this.yMin = drape || road.level ? -1000 : 0;          // المطبوع ينزل مع الوادي (والمستقيم يبدأ من حيث رُسم ولو في قاعه)
     for (let k = 0; k < n; k++) { S.push(s[node[k]] || 0); H.push(this.merged ? 0 : Math.max(yMin, P[k][1] || 0)); }
     if (this.closed) { S.push(this.total); H.push(H[0]); }
     this.nodeS = S;
@@ -152,8 +157,8 @@ export class RoadShape {
       y[i] = Math.max(yMin, (2 * t3 - 3 * t2 + 1) * H[k] + (t3 - 2 * t2 + t) * hh * m[k] + (-2 * t3 + 3 * t2) * H[k + 1] + (t3 - t2) * hh * m[k + 1]);
     }
     // ارتفاع الأرض تحت المحور: الشارع المطبوع يُرفع فوقها (ونقطةٌ ارتفاعها صفر تجلس على سطحها أينما كانت)
-    const tg = this.tg = new Float32Array(N);
-    if (drape) for (let i = 0; i < N; i++) { tg[i] = drape(x[i], z[i]); y[i] += tg[i]; }
+    const td = this.td = new Float32Array(N), tg = this.tg = new Float32Array(N);       // تحت المحور: ما فُرش عليه، والأرض الفعلية
+    for (let i = 0; i < N; i++) { const d = drape ? drape(x[i], z[i]) : 0; td[i] = d; y[i] += d; tg[i] = ground ? (ground === drape ? d : ground(x[i], z[i])) : d; }
     // العمودي الأيسر على اتجاه السير
     const nx = this.nx = new Float32Array(N), nz = this.nz = new Float32Array(N);
     for (let i = 0; i < N; i++) {
@@ -255,7 +260,7 @@ export class RoadShape {
     // نجد موضع النقطة بين المقطعين (t) من حلّ: النقطة = المحور(t) + d × العمودي(t). (الإسقاط العمودي على القطعة كان يترك عند المنعطف
     // فجوات من الخارج تصير درجات مسطّحة، وتداخلاً من الداخل يصير قفزات، على الجسر الصاعد المنعطف، فترتجّ السيارة عليها)
     // المطبوع على الأرض: ما كان منه على سطحها يتبعها بعرضه أيضاً (حافة الوادي: ينخفض جانبه الذي فوقه ويبقى الآخر)
-    const tg = this.tg, dr = this.drape; let tH = null;
+    const tg = this.td, dr = this.drape; let tH = null;
     const cor = (i, j, t) => { if (!dr) return 0; const g = tg[i] + (tg[j] - tg[i]) * t; if (this.y[i] + (this.y[j] - this.y[i]) * t - g >= 0.08) return 0; if (tH === null) tH = dr(px, pz); return tH - g; };
     const { x, z, y, nx, nz, N, closed, segs, hw } = this, lim = hw + 1e-3, hw2 = hw * hw, eL = this.extL, eR = this.extR, hx = hw + this.extMax, hx2 = hx * hx;
     let best = null, cov = false, old = null, inn = false, joint = null, jd = Infinity;
@@ -324,7 +329,7 @@ const C_PILLAR = color('#a29f96'), C_FOOT = color('#8d8a82'), C_RAIL = color('#c
  * ctx.index: ترتيب الطريق (لتفادي تداخل الأسطح) · ctx.onOtherRoad(x,z,y,shape): هل النقطة داخل طريق آخر
  */
 /** خطوط طريق مستقيم في إحداثيات محلية: على طول x من -len/2 إلى len/2 وبعرض width (لمساحة بنمط طريق) */
-export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012, layer = 0) {
+export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012, layer = 0, erase = '') {
   const hw = width / 2, mb = new MeshBuilder(), yb = new MeshBuilder(), out = [];
   if (width < 5) return out;
   lanes = Math.max(1, Math.min(6, lanes || 1));
@@ -338,14 +343,14 @@ export function straightMarks(len, width, lanes = 1, center = 'dash', y = 0.012,
     if (center === 'dash' && width >= 7) strip(x, x1, -0.1, 0.1);
     for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(x, x1, o - 0.08, o + 0.08); strip(x, x1, -o - 0.08, -o + 0.08); }
   }
-  if (!mb.empty) out.push(new THREE.Mesh(mb.geometry(), lineMat(false, layer)));
-  if (!yb.empty) out.push(new THREE.Mesh(yb.geometry(), lineMat(true, layer)));
+  if (!mb.empty) out.push(new THREE.Mesh(mb.geometry(), lineMat(false, layer, erase || '')));
+  if (!yb.empty) out.push(new THREE.Mesh(yb.geometry(), lineMat(true, layer, erase || '')));
   return out;
 }
 export function buildRoad(shape, ctx = {}) {
   const { x, y, z, nx, nz, s, N, hw, width, closed, segs, type: T } = shape;
-  const tg = shape.tg || new Float32Array(N), dr = shape.drape, rel = (i) => y[i] - tg[i];
-  const onG = (i) => dr && rel(i) < 0.08, gcor = (i, px, pz) => (onG(i) ? dr(px, pz) - tg[i] : 0);   // على سطح الأرض: يتبعها بعرضه
+  const tg = shape.tg || new Float32Array(N), td = shape.td || tg, dr = shape.drape, rel = (i) => y[i] - tg[i];
+  const onG = (i) => dr && y[i] - td[i] < 0.08, gcor = (i, px, pz) => (onG(i) ? dr(px, pz) - td[i] : 0);   // على السطح الذي فُرش عليه: يتبعه بعرضه
   const grp = new THREE.Group();
   // المنعطف الحادّ في الطريق العريض: الخطوط الموازية للمحور (حوافه وأعمدة سطحه وخطوطه) تُقصّ أنشوطتها فلا ينطوي على نفسه
   const OC = new Map(), oc = (o) => { let c = OC.get(o); if (!c) OC.set(o, c = offsetCurve(shape, o)); return c; };
@@ -465,9 +470,9 @@ export function buildRoad(shape, ctx = {}) {
   }
   for (let k = 0; k < nrm.length; k += 3) { const L = Math.hypot(nrm[k], nrm[k + 1], nrm[k + 2]); if (L > 1e-12) { nrm[k] /= L; nrm[k + 1] /= L; nrm[k + 2] /= L; } else nrm[k + 1] = 1; }
   sg.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  const sx = { pw: true, ...(soft && !wet ? { soft: true, ruts: !paved } : null) };
+  const sx = { pw: true, ...(soft && !wet ? { soft: true, ruts: !paved } : null), ...(ctx.erase ? { erase: ctx.erase } : null) };
   // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
-  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4 })
+  const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4, erase: ctx.erase })
     : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx, layer: rank }) : surfaceMat(T.tex, shape.road.color || T.color, 2, { ...(sx || {}), layer: rank }));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
   if (soft || wet) surf.renderOrder = layerOrder(rank);              // الشفاف يُرسم بترتيب طبقته: لا يحجب طرفُ طريقٍ الطريقَ الذي تحته عند التقاطع
@@ -494,8 +499,8 @@ export function buildRoad(shape, ctx = {}) {
       else if (dbl) { strip(i, j, 0.12, 0.27, cb); strip(i, j, -0.27, -0.12, cb); }  // الخط المزدوج
       if (lanes > 1 && dash(i)) for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(i, j, o - 0.08, o + 0.08); strip(i, j, -o - 0.08, -o + 0.08); }  // فواصل المسارات
     }
-    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat(false, rank)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
-    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, rank)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat(false, rank, ctx.erase || '')); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, rank, ctx.erase || '')); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
   }
 
   // ----- الجوانب والدعامات -----
@@ -598,6 +603,7 @@ export function buildRoad(shape, ctx = {}) {
     for (const off of offs) {
       const pc = oc(off), px = pc[2 * i], pz = pc[2 * i + 1];      // داخل سطح الجسر حتى في المنعطف الحادّ
       if (other(px, pz, tg[i], shape)) continue;                    // لا عمود فوق طريقٍ يمرّ تحت الجسر
+      if (ctx.between && ctx.between(px, pz, tg[i] + 1.3, y[i] - dV(i) - 0.3, shape, rC + 1.2)) continue;   // ولا عمود يخترق جسراً آخر تحته: الجسر فوق الجسر بلا أعمدة هناك
       const g0 = tg[i] - (dr ? 1 : 0), capB = Math.min(under(-CD), under(CD)) - CH;
       for (let k = 0; k < 8; k++) { const a0 = (k + 0.5) / 8 * 6.2832, a1 = (k + 1.5) / 8 * 6.2832, Q = (a, yy) => [px + Math.cos(a) * rC, yy, pz + Math.sin(a) * rC]; mb.quad(Q(a1, g0), Q(a0, g0), Q(a0, capB), Q(a1, capB), C_PILLAR); }
       mb.box(px, tg[i] - 0.5, pz, rC * 2 + 0.9, 0.8, rC * 2 + 0.9, Math.atan2(tx, tz), C_FOOT, C_FOOT);             // قاعدة العمود بارزة قليلاً فوق الأرض

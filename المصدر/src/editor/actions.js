@@ -53,18 +53,23 @@ export function groupBounds(L = picked()) {
   return b && { x0: b[0], z0: b[1], x1: b[2], z1: b[3] };
 }
 /** موضع العنصر ودورانه (نسخة) ليُطبَّق التحريك أو التدوير من الأصل أثناء السحب */
-export const poseOf = (e) => JSON.parse(JSON.stringify({ points: e.points, pos: e.pos, from: e.from, to: e.to, rot: e.rot, dir: e.dir, parts: e.parts }));
+export const poseOf = (e) => JSON.parse(JSON.stringify({ points: e.points, pos: e.pos, from: e.from, to: e.to, rot: e.rot, dir: e.dir, parts: e.parts, erase: e.points && !e.pos ? e.erase : undefined }));
 export function setPose(e, o) {
   if (o.points) o.points.forEach((p, i) => { const q = e.points[i]; if (q) { q[0] = p[0]; q[1] = p[1]; q[2] = p[2]; } });
   for (const k of ['pos', 'from', 'to']) if (o[k]) e[k] = o[k].slice();
   for (const k of ['rot', 'dir']) { if (o[k] !== undefined) e[k] = o[k]; else delete e[k]; }
   if (o.parts && e.parts) e.parts = JSON.parse(JSON.stringify(o.parts));          // وما دُمج في المساحة يرجع معها
+  if (o.erase && e.erase) e.erase = JSON.parse(JSON.stringify(o.erase));          // وما مُسح من الطريق (بإحداثيات العالم) يرجع معه
 }
 const normDeg = (d) => { d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d; };
 /** يدوّر العنصر من حالته الأصلية o حول (cx, cz) بزاوية th (راديان): موضعه يدور حول المركز، ودورانه يزيد بالزاوية نفسها */
 export function rotateFrom(e, kind, o, cx, cz, th) {
   const c = Math.cos(th), s = Math.sin(th), X = (x, z) => r2(cx + (x - cx) * c + (z - cz) * s), Z = (x, z) => r2(cz - (x - cx) * s + (z - cz) * c);
-  if (o.points) { o.points.forEach((p, i) => { const q = e.points[i]; if (q) { q[0] = X(p[0], p[2]); q[2] = Z(p[0], p[2]); } }); return; }
+  if (o.points) {
+    o.points.forEach((p, i) => { const q = e.points[i]; if (q) { q[0] = X(p[0], p[2]); q[2] = Z(p[0], p[2]); } });
+    if (o.erase && e.erase) o.erase.forEach((st, k) => { const t = e.erase[k]; if (t) for (let i = 1; i + 1 < st.length; i += 2) { t[i] = X(st[i], st[i + 1]); t[i + 1] = Z(st[i], st[i + 1]); } });   // ما مُسح منه يدور معه
+    return;
+  }
   if (kind === 'walls') { e.from = [X(o.from[0], o.from[1]), Z(o.from[0], o.from[1])]; e.to = [X(o.to[0], o.to[1]), Z(o.to[0], o.to[1])]; return; }
   if (!o.pos) return;
   const n = o.pos.length, x = o.pos[0], z = o.pos[n - 1], deg = th / DEG;
@@ -116,7 +121,7 @@ export function deleteSelection() {
   remove(e, kind); commit();
 }
 export function shift(e, kind, dx, dz) {
-  if (e.points) for (const p of e.points) { p[0] += dx; p[2] += dz; }
+  if (e.points) { for (const p of e.points) { p[0] += dx; p[2] += dz; } if (e.erase && kind === 'roads') for (const st of e.erase) for (let i = 1; i + 1 < st.length; i += 2) { st[i] += dx; st[i + 1] += dz; } }   // وما مُسح من الطريق يتحرّك معه
   else if (kind === 'walls') { e.from[0] += dx; e.from[1] += dz; e.to[0] += dx; e.to[1] += dz; }
   else if (e.pos) { e.pos[0] += dx; e.pos[e.pos.length - 1] += dz; }
   if (e.parts) { for (const r of e.parts.roads || []) shift(r, 'roads', dx, dz); for (const a of e.parts.areas || []) shift(a, 'areas', dx, dz); }   // وما دُمج في المساحة يتحرّك معها
@@ -126,7 +131,7 @@ export function turnParts(a, deg) {
   const p = a.parts; if (!p || !deg) return;
   const th = deg * DEG, c = Math.cos(th), s = Math.sin(th), cx = a.pos[0], cz = a.pos[1];
   const R = (x, z) => [cx + (x - cx) * c + (z - cz) * s, cz - (x - cx) * s + (z - cz) * c];
-  for (const r of p.roads || []) for (const q of r.points) { const v = R(q[0], q[2]); q[0] = v[0]; q[2] = v[1]; }
+  for (const r of p.roads || []) { for (const q of r.points) { const v = R(q[0], q[2]); q[0] = v[0]; q[2] = v[1]; } for (const st of r.erase || []) for (let i = 1; i + 1 < st.length; i += 2) { const v = R(st[i], st[i + 1]); st[i] = v[0]; st[i + 1] = v[1]; } }
   for (const b of p.areas || []) { const v = R(b.pos[0], b.pos[1]); b.pos[0] = v[0]; b.pos[1] = v[1]; b.rot = normDeg((b.rot || 0) + deg); }
 }
 /** معرّفات جديدة لما دُمج في المساحة (بعد نسخها أو لصقها: لا يتكرّر معرّف في الخريطة) */

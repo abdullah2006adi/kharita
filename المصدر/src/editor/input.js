@@ -1,6 +1,6 @@
 // الإدخال: الماوس واللمس ولوحة المفاتيح → الكاميرا أو الأداة الفعّالة
 import { ed } from './core.js';
-import { rig, rayAt, planeHit, groundHit, pick } from './view.js';
+import { rig, rayAt, planeHit, groundHit } from './view.js';
 
 const P = new Map();
 let g = null; // الحركة الجارية: tool | pan | orbit | pinch
@@ -18,6 +18,10 @@ export function mkEvent(e, st) {
   return ev;
 }
 const tool = () => ed.tools[ed.tool];
+/** Ctrl مضغوطاً في أداةٍ غير «تحريك»: الماوس يعمل مؤقتاً أداةَ تحريكٍ واختيار (والحدث يصلها بلا Ctrl: نقرةٌ تختار، وسحبٌ يحرّك) */
+const ctrlOn = (e) => (e.ctrlKey || e.metaKey) && e.pointerType !== 'touch' && !!ed.tools.select && ed.tool !== 'select' && ed.tool !== 'pickstart';
+const evOf = (e, st, via) => { const ev = mkEvent(e, st); if (via) ev.ctrl = false; return ev; };
+let hoverVia = false;
 const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable); };
 
 function pinchInfo() {
@@ -49,17 +53,25 @@ export function initInput() {
     if (e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && e.altKey))) { e.preventDefault(); g = { kind: 'orbit', st, lx: e.clientX, ly: e.clientY }; cv.style.cursor = 'grabbing'; return; }
     if (e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && ed.keys.Space))) { e.preventDefault(); g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY) }; cv.style.cursor = 'grabbing'; return; }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    // Ctrl مع النقر على عنصر، من أي أداة رسم: ننتقل إلى «تحريك» ليُضاف العنصر إلى المحدَّد
-    if ((e.ctrlKey || e.metaKey) && ed.setTool && !['select', 'paint', 'erase'].includes(ed.tool) && pick(rayAt(e.clientX, e.clientY))) ed.setTool('select');
-    const t = tool(), r = t && t.down ? t.down(mkEvent(e, st)) : 'pan';
-    if (r === 'pan') g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY), viaTool: true };
-    else g = { kind: 'tool', st };
+    // Ctrl مضغوطاً، من أي أداة كانت: الماوس أداة «تحريك» مؤقتاً — النقرة العادية تختار ما تحتها، والضغط مع السحب يحرّكه. وبإفلات Ctrl تعود الأداة كما كانت
+    let t = tool(); const via = ctrlOn(e);
+    if (via) { if (t && t.exit) t.exit(); t = ed.tools.select; }
+    const r = t && t.down ? t.down(evOf(e, st, via)) : 'pan';
+    if (r === 'pan') g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY), viaTool: true, tool: t, via };
+    else g = { kind: 'tool', st, tool: t, via };
   });
   cv.addEventListener('pointermove', (e) => {
     if (ed.playing) return;
     const p = P.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; }
-    if (!g) { if (e.pointerType === 'mouse') { const t = tool(); if (t && t.hover) t.hover(mkEvent(e)); } return; }
-    if (g.kind === 'tool') { const t = tool(); if (t && t.move) t.move(mkEvent(e, g.st)); }
+    if (!g) {
+      if (e.pointerType === 'mouse') {
+        const via = ctrlOn(e), t = via ? ed.tools.select : tool();
+        if (via !== hoverVia) { hoverVia = via; const o = via ? tool() : ed.tools.select; if (via) { if (o.ghost) o.ghost.visible = false; if (o.ringObj) o.ringObj.visible = false; } else if (o.exit) o.exit(); ed.invalidate(); }
+        if (t && t.hover) t.hover(evOf(e, null, via));
+      }
+      return;
+    }
+    if (g.kind === 'tool') { const t = g.tool || tool(); if (t && t.move) t.move(evOf(e, g.st, g.via)); }
     else if (g.kind === 'pan') { mkEvent(e, g.st); if (g.st.moved) { grabMove(g.g0, e.clientX, e.clientY); cv.style.cursor = 'grabbing'; } }
     else if (g.kind === 'orbit') { rig.set({ yaw: rig.g.yaw - (e.clientX - g.lx) * 0.006, pitch: rig.g.pitch + (e.clientY - g.ly) * 0.005 }, true); g.lx = e.clientX; g.ly = e.clientY; }
     else if (g.kind === 'pinch' && P.size >= 2) {
@@ -77,9 +89,9 @@ export function initInput() {
     if (cur.kind === 'pinch') { if (P.size === 0) g = null; return; }
     g = null; cv.style.cursor = '';
     if (ed.playing) return;
-    const t = tool();
+    const t = cur.tool || tool();
     if (cur.kind === 'tool' || cur.viaTool) {
-      const ev = mkEvent(e, cur.st); ev.panned = !!cur.viaTool; ev.cancelled = e.type === 'pointercancel';
+      const ev = evOf(e, cur.st, cur.via); ev.panned = !!cur.viaTool; ev.cancelled = e.type === 'pointercancel';
       if (ev.cancelled) { if (t && t.cancel) t.cancel(); } else if (t && t.up) t.up(ev);
     }
   };

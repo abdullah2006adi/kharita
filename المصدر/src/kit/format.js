@@ -116,6 +116,9 @@ function pos(a) {
   return [0, 0];
 }
 const p3 = (a) => (Array.isArray(a) && a.every(isNum) ? (a.length === 2 ? [a[0], 0, a[1]] : a.length >= 3 ? [a[0], Math.max(0, a[1]), a[2]] : null) : null);
+/** ضربات الممحاة: [[نصف القطر, x0, z0, x1, z1, ...], ...] — أو null */
+const strokes = (E) => { if (!Array.isArray(E)) return null; const out = E.filter((s) => Array.isArray(s) && s.length >= 3 && s.length % 2 === 1 && s.every(isNum) && s[0] > 0).map((s) => s.slice()); return out.length ? out : null; };
+const p3n = (a) => (Array.isArray(a) && a.every(isNum) ? (a.length === 2 ? [a[0], 0, a[1]] : a.length >= 3 ? [a[0], Math.max(-1000, a[1]), a[2]] : null) : null);   // (الطريق المستقيم level: ارتفاعاته مطلقة، وقد يبدأ في قاع منخفض)
 
 /** هل النقطة (x,z) داخل شكل المساحة (مستطيلاً أو دائرة، بدورانها)؟ */
 export function inAreaXZ(a, x, z) {
@@ -124,7 +127,7 @@ export function inAreaXZ(a, x, z) {
   return a.shape === 'circle' ? (lx * lx) / (hw * hw || 1) + (lz * lz) / (hd * hd || 1) <= 1 : Math.abs(lx) <= hw && Math.abs(lz) <= hd;
 }
 /** الطريق حين يصير جزءاً من مساحة: لونٌ على سطحها — بلا ارتفاع ولا حواجز ولا رتبة طبقة */
-export function flatRoad(rd) { for (const p of rd.points) p[1] = 0; delete rd.merge; delete rd.rails; delete rd.z; delete rd.tunnel; return rd; }
+export function flatRoad(rd) { for (const p of rd.points) p[1] = 0; delete rd.merge; delete rd.rails; delete rd.z; delete rd.tunnel; delete rd.level; return rd; }
 /** النفق: سماكة جداره وسقفه وأرضيته، وأصغر مقاس كلي له */
 export const TUNNEL = { wall: 0.6, roof: 0.8, floor: 0.1, minW: 5.2, minH: 3.3 };
 /** أرضية النفق: ستايل من ستايلات الأرض (لا الماء)، والأصل أسفلت */
@@ -151,8 +154,8 @@ function mergeLegacy(m) {
  * (النفق الآن جسم مستقل يُرسم بأداته)، والطريق «المدمج» ينتقل إلى أجزاء مساحته. يُنادى عند فتح خريطة محفوظة، لا مع التراجع والإعادة
  */
 export function upgradeMap(m) {
-  for (const r of m.roads || []) { delete r.tunnel; for (const p of r.points || []) if (p[1] < 0) p[1] = 0; }
-  for (const w of m.walls || []) if (!w.tunnel && w.y < 0) w.y = 0;
+  for (const r of m.roads || []) { delete r.tunnel; if (!r.level) for (const p of r.points || []) if (p[1] < 0) p[1] = 0; }
+  for (const w of m.walls || []) { if (!w.tunnel && w.y < 0) w.y = 0; if (w.tunnel && !(Array.isArray(w.points) && w.points.length >= 2) && w.from && w.to) w.points = [[w.from[0], 0, w.from[1]], [w.to[0], 0, w.to[1]]]; }
   mergeLegacy(m);
   return m;
 }
@@ -175,7 +178,7 @@ export function normalizeMap(raw) {
   // (النفق لم يعد صفةً للطريق: صار جسماً مستقلاً يُرسم بأداته — انظر الجدران. طريقُ نفقٍ قديم يُقرأ طريقاً عادياً على الأرض)
   const road = (r) => {
     if (!r || !Array.isArray(r.points)) return null;
-    const pts = r.points.map(p3).filter(Boolean); if (pts.length < 2) return null;
+    const pts = r.points.map(r.level === true ? p3n : p3).filter(Boolean); if (pts.length < 2) return null;
     const type = ROAD_TYPES[r.type] ? r.type : 'asphalt';
     const rd = { ...r, _id: newId(), type, width: Math.max(2, Math.min(60, num(r.width, ROAD_TYPES[type].width))), closed: !!r.closed && pts.length >= 3, points: pts };
     if (rd.lanes !== undefined) { const l = Math.round(num(rd.lanes, 1)); if (l > 1) rd.lanes = Math.min(6, l); else delete rd.lanes; }
@@ -183,6 +186,8 @@ export function normalizeMap(raw) {
     if (rd.ground !== undefined && !GROUNDS[rd.ground]) delete rd.ground;
     delete rd.tunnel;
     if (r.merge === true) rd.merge = true; else delete rd.merge;          // (صيغة قديمة: طريق مدمج بالمساحة يبقى طبقةً — يُنقل أدناه إلى مساحته)
+    if (r.level === true) rd.level = true; else delete rd.level;
+    const er = strokes(r.erase); if (er) rd.erase = er; else delete rd.erase;   // ما مُسح منه بالممحاة: ضربات [نصف القطر, x, z, x, z, ...] بإحداثيات العالم          // مستقيم لا يتبع ميل الأرض (رُسم مع Shift): ارتفاعاته مطلقة، فيعبر المنخفض جسراً ويشقّ التلّ
     if (rd.edge !== 'soft' && rd.edge !== 'sharp') delete rd.edge;          // الأطراف: ناعمة تذوب في الأرض، أو حادّة، أو (بلا قيمة) تلقائية: تذوب حيث يلاقي الطريق رملاً
     if (Number.isFinite(+r.z) && r.z !== null && r.z !== '') rd.z = +r.z; else delete rd.z;   // رتبة الطبقة بين الطرق والمساحات
     return rd;
@@ -193,13 +198,18 @@ export function normalizeMap(raw) {
     m.buildings.push({ ...b, _id: newId(), shape: SHAPES[b.shape] ? b.shape : 'box', pos: pos(b.pos), size: vec(b.size, 3, D.size).map((v) => Math.max(0.2, v)), rot: num(b.rot, 0), color: b.color || D.color, style: STYLES[b.style] ? b.style : (b.shape === 'ramp' ? 'plain' : D.style), roof: ROOFS[b.roof] ? b.roof : 'flat' });
   }
   for (const wl of raw.walls || []) {
-    if (!wl) continue; const D = DEFAULTS.wall; const a = vec(wl.from, 2), b = vec(wl.to, 2); if (!a || !b) continue;
+    if (!wl) continue; const D = DEFAULTS.wall;
+    // النفق مسارٌ حرّ من نقاط [x, ارتفاع فوق قاعدته, z] (نقطتان فأكثر: ينعطف ويصعد وينزل)؛ from و to فوهتاه (أول نقطة وآخرها). والنفق القديم المستقيم يُقرأ من فوهتيه
+    let tp = null;
+    if (wl.tunnel === true && Array.isArray(wl.points)) { tp = wl.points.map(p3n).filter(Boolean).map((p) => [p[0], Math.max(-2000, Math.min(2000, p[1])), p[2]]); if (tp.length < 2) tp = null; }
+    const a = tp ? [tp[0][0], tp[0][2]] : vec(wl.from, 2), b = tp ? [tp[tp.length - 1][0], tp[tp.length - 1][2]] : vec(wl.to, 2); if (!a || !b) continue;
     if (wl.tunnel === true) {                                             // نفق: جسم مستقل مفتوح من طرفيه (from و to فوهتاه). thick عرضه الكلي وheight ارتفاعه الكلي
       const T = DEFAULTS.tunnel, t = { ...wl, _id: newId(), tunnel: true, from: a, to: b, height: Math.max(TUNNEL.minH, Math.min(60, num(wl.height, T.height))), thick: Math.max(TUNNEL.minW, Math.min(120, num(wl.thick, T.thick))), y: Math.max(-2000, Math.min(2000, num(wl.y, 0))), floor: tunnelFloor(wl.floor) };
-      delete t.color; delete t.style; if (wl.lights === false) t.lights = false; else delete t.lights;
+      delete t.color; delete t.style; delete t.level; if (wl.lights === false) t.lights = false; else delete t.lights;
+      t.points = tp || [[a[0], 0, a[1]], [b[0], 0, b[1]]];
       m.walls.push(t); continue;
     }
-    delete wl.tunnel; delete wl.floor;
+    delete wl.tunnel; delete wl.floor; delete wl.points; if (wl.level !== true) delete wl.level;      // level: جدار مستقيم القاعدة لا يتبع ميل الأرض (رُسم مع Shift)
     m.walls.push({ ...wl, _id: newId(), from: a, to: b, height: Math.max(0.2, num(wl.height, D.height)), thick: Math.max(0.1, num(wl.thick, D.thick)), y: Math.max(0, num(wl.y, 0)), color: wl.color || D.color, style: STYLES[wl.style] ? wl.style : D.style });
   }
   const area = (a, part) => {
@@ -211,6 +221,7 @@ export function normalizeMap(raw) {
     if (A.type === 'water' && a.waves === true) A.waves = true; else delete A.waves;           // ماء: أمواج الشاطئ تتقدّم على اليابسة وتنحسر
     if (Number.isFinite(+a.z) && a.z !== null && a.z !== '') A.z = +a.z; else delete A.z;     // رتبة الطبقة بين الطرق والمساحات
     if (A.edge !== 'soft' && A.edge !== 'sharp') delete A.edge;          // الأطراف: مختلطة بما تحتها، أو حادّة، أو (بلا قيمة) تلقائية
+    const er = strokes(a.erase); if (er) A.erase = er; else delete A.erase;   // ما مُسح منها بالممحاة: ضربات [نصف القطر, x, z, ...] بإحداثياتها المحلية (من مركزها، قبل دورانها)
     // parts: ما دُمج في هذه المساحة فصار جزءاً منها — طرقٌ هي لونٌ على سطحها (بلا ارتفاع ولا حافّة) ومساحاتٌ اتّحدت بها. بإحداثيات العالم،
     // وليست طبقاتٍ: تتحرّك وتُحذف مع مساحتها. (لا أجزاء داخل الأجزاء)
     delete A.parts;
@@ -256,15 +267,15 @@ function js(v) {
 const ORDER = {
   roads: ['type', 'width', 'closed', 'rails', 'z', 'points'],
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
-  walls: ['tunnel', 'from', 'to', 'height', 'thick', 'y', 'floor', 'color', 'style'],
+  walls: ['tunnel', 'from', 'to', 'points', 'height', 'thick', 'y', 'floor', 'color', 'style'],
   areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color', 'z'],
   objects: ['type', 'pos', 'rot', 'scale', 'color', 'text', 'move', 'mass'],
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
 const SKIP = {
-  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'merge' && !v) || k === 'tunnel',
+  roads: (k, v) => (k === 'closed' && !v) || (k === 'rails' && v !== false) || (k === 'merge' && !v) || k === 'tunnel' || (k === 'level' && !v),
   buildings: (k, v) => (k === 'shape' && v === 'box') || (k === 'rot' && !v) || (k === 'roof' && v === 'flat') || (k === 'style' && v === 'windows'),
-  walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain') || (k === 'tunnel' && !v),
+  walls: (k, v) => (k === 'y' && !v) || (k === 'style' && v === 'plain') || (k === 'tunnel' && !v) || (k === 'level' && !v),
   areas: (k, v) => (k === 'shape' && v === 'rect') || (k === 'rot' && !v) || (k === 'height' && !v) || (k === 'depth' && !(v > 0)) || (k === 'waves' && !v),
   objects: (k, v) => (k === 'rot' && !v) || (k === 'scale' && v === 1) || (k === 'text' && !v) || (k === 'move' && !v),
   markers: (k, v) => (k === 'dir' && !v) || (k === 'loop' && !v),
@@ -337,7 +348,7 @@ export function contentBounds(m) {
   for (const r of m.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2);
   for (const a of m.areas || []) { P(a.pos[0], a.pos[1], Math.hypot(a.size[0], a.size[1]) / 2); if (a.parts) { for (const q of a.parts.areas || []) P(q.pos[0], q.pos[1], Math.hypot(q.size[0], q.size[1]) / 2); for (const r of a.parts.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2); } }
   for (const o of m.buildings || []) P(o.pos[0], o.pos[o.pos.length - 1], Math.hypot(o.size[0], o.size[2]) / 2);
-  for (const w of m.walls || []) { const r = w.tunnel ? w.thick / 2 : 0; P(w.from[0], w.from[1], r); P(w.to[0], w.to[1], r); }
+  for (const w of m.walls || []) { const r = w.tunnel ? w.thick / 2 : 0; P(w.from[0], w.from[1], r); P(w.to[0], w.to[1], r); if (w.tunnel && w.points) for (const p of w.points) P(p[0], p[2], r); }
   for (const o of m.objects || []) P(o.pos[0], o.pos[o.pos.length - 1], 3);
   for (const k of m.markers || []) { if (k.points) for (const p of k.points) P(p[0], p[2]); else if (k.pos) P(k.pos[0], k.pos[k.pos.length - 1], 3); }
   return b;

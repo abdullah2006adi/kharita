@@ -51,7 +51,7 @@ function render() {
       f.img ? el('img', { class: 'lthumb', src: f.img, alt: '' }) : el('span', { class: 'lthumb', style: 'background:' + (f.color || '#888') }),
       el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }));
     row.addEventListener('pointerdown', (ev) => down(ev, row, list, L, i));
-    row.addEventListener('pointerenter', () => { if (drag) return; const k = kindOf(e); placeBox(ed.hoverBox, k === 'areas' ? ed.world.frame(e) : null); ed.invalidate(); });
+    row.addEventListener('pointerenter', () => { if (drag) return; const k = kindOf(e); placeBox(ed.hoverBox, k === 'areas' ? ed.world.boxOf(e) : null); ed.invalidate(); });
     row.addEventListener('pointerleave', () => { placeBox(ed.hoverBox, null); ed.invalidate(); });
     row.addEventListener('dblclick', () => { const b = boundsOf(e, kindOf(e)); if (b) rig.frame({ x0: b[0], z0: b[1], x1: b[2], z1: b[3] }); });
     list.append(row);

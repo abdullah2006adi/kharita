@@ -104,6 +104,7 @@ function world(p) {
     { t: 'chips', label: 'الوقت', options: o(SKIES), get: () => w.sky, set: (v) => { w.sky = v; delete w.skyColor; } },
     { t: 'colors', label: 'لون السماء', palette: SKYPAL, get: () => w.skyColor || '', set: (v) => { if (v) w.skyColor = v; else delete w.skyColor; }, reset: 'اللون الأصلي' },
     { t: 'range', label: 'شدّة الإضاءة', min: 0.4, max: 1.6, step: 0.05, get: () => w.light || 1, set: (v) => { w.light = r2(v); } },
+    { t: 'chips', label: 'الظلال في المحرّر (على هذا الجهاز)', options: [{ id: 'on', name: 'تعمل' }, { id: 'off', name: 'بلا ظلال — أخفّ على الجهاز' }], get: () => (ed.opts.shadows ? 'on' : 'off'), set: (v) => { ed.setShadows(v === 'on'); toast(v === 'on' ? 'الظلال تعمل' : 'أُزيلت الظلال من المحرّر: أخفّ على الجهاز الضعيف'); } },
   ];
   renderControls(box, specs, (final, soft) => { ed.world.refreshEnv(); ed.invalidate(); if (final) { commit(); if (!soft) world(p); } });
   p.append(head('الأرض والجو'), box);
