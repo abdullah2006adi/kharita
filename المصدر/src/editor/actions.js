@@ -178,7 +178,7 @@ export function paste() {
 ed.setMapState = (m) => {
   const id = ed.sel && ed.sel._id, kind = ed.selKind, pt = ed.selPoint, gids = ed.group.map((g) => [g.e._id, g.kind]);
   const t = ed.tools[ed.tool]; if (t) { t.st = null; if (t.click) { t.click = null; if (t.showDot) t.showDot(null); } }
-  ed.map = m; ed.world.sync(m);
+  ed.map = m; ed.world.sync(m); if (ed.applyShadows) ed.applyShadows();
   const again = id && kind ? m[kind].find((x) => x._id === id) : null;
   ed.sel = again || null; ed.selKind = again ? kind : null; ed.selPoint = again && again.points && pt < again.points.length ? pt : -1;
   let G = gids.map(([gid, k]) => { const e = m[k].find((x) => x._id === gid); return e ? { e, kind: k } : null; }).filter(Boolean);
@@ -190,7 +190,7 @@ ed.setMapState = (m) => {
 export function loadMap(map, id) {
   ed.sel = null; ed.selKind = null; ed.selPoint = -1; ed.group = [];
   ed.map = map; ed.mapId = id || ('m' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-  ed.world.setMap(map); resetHistory(); rig.frame(null, true);
+  ed.world.setMap(map); if (ed.applyShadows) ed.applyShadows(); resetHistory(); rig.frame(null, true);
   ed.emit('select'); ed.emit('map'); ed.invalidate();
 }
 export { commit, snapshot };

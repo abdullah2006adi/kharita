@@ -149,6 +149,7 @@ export class Env {
     this.hemi.color.set(S.hs); this.hemi.groundColor.set(S.hg); this.hemi.intensity = S.hemi * L;
     this.amb.intensity = (S.amb === undefined ? 0.3 : S.amb) * L; this.amb.color.set(S.hs);
     this.sun.color.set(S.sun); this.sun.intensity = S.sunI * L;
+    this.shadows = world.shadows !== false; this.sun.castShadow = this.shadows;    // خيار الخريطة «بلا ظلال»: لا ظلّ فيها لأحد (واللعبة قد تُطفئها أيضاً لضعف الجهاز)
     this.stars.visible = !!S.stars; this.exposure = S.exposure; this.night = world.sky === 'night'; this._starKey = '';
     // إضاءة الماء: ضوء الأرض المستوية (شمس × ارتفاعها + سماء)، ولون الشمس وجهتها، والضباب
     const sc = new THREE.Color().copy(this.sun.color).multiplyScalar(this.sun.intensity / Math.PI), ac = new THREE.Color().copy(this.hemi.color).multiplyScalar(this.hemi.intensity / Math.PI).add(new THREE.Color().copy(this.amb.color).multiplyScalar(this.amb.intensity / Math.PI)), up = Math.max(0, this.sunDir.y);   // ÷π: الإضاءة الفيزيائية كما تُضاء الأرض

@@ -173,6 +173,7 @@ export function normalizeMap(raw) {
   m.world.border = BORDERS[w.border] ? w.border : DEFAULTS.world.border;
   m.world.sky = SKIES[w.sky] ? w.sky : DEFAULTS.world.sky;
   m.world.light = Math.max(0.2, Math.min(2, num(w.light, 1)));
+  if (w.shadows === false) m.world.shadows = false; else delete m.world.shadows;   // "shadows": false — خريطة بلا ظلال: أخفّ على كل جهاز يلعبها
   if (w.outside && !GROUNDS[w.outside]) delete m.world.outside;
 
   // (النفق لم يعد صفةً للطريق: صار جسماً مستقلاً يُرسم بأداته — انظر الجدران. طريقُ نفقٍ قديم يُقرأ طريقاً عادياً على الأرض)

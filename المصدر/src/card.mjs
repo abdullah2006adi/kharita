@@ -34,6 +34,7 @@ export function makeCard() {
 world — الأرض والجو
 - size: [عرض على x، طول على z] · ground: ${ids(GROUNDS)} · groundColor: لون اختياري · outside: نوع ما خلف الحدود
 - border: ${ids(BORDERS)} · sky: ${ids(SKIES)} · skyColor: لون اختياري · light: من 0.4 إلى 1.6
+- "shadows": false خريطة بلا ظلال: من يلعبها من أي جهاز فبلا ظلال (أخفّ على الأجهزة الضعيفة). وبدون هذا المفتاح: الظلال تعمل بقدر ما يتحمّل الجهاز
 
 roads — طريق منحنٍ ناعم يمرّ بالنقاط كلها
 {"type":"asphalt","width":12,"closed":true,"points":[[x,y,z],[x,y,z],[x,y,z]]}

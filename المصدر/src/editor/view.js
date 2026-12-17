@@ -59,22 +59,24 @@ export const rig = {
 export function initView(host) {
   const renderer = ed.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   ed.pr = Math.min(window.devicePixelRatio || 1, 1.5); renderer.setPixelRatio(ed.pr);
-  // الظلال: تثقل الأجهزة الضعيفة، فيمكن إيقافها من «الأرض والجو» (اختيارٌ يُحفظ في هذا الجهاز، لا في الخريطة)
-  try { ed.opts.shadows = localStorage.getItem('kharita-shadows') !== '0'; } catch (er) { ed.opts.shadows = true; }
-  renderer.shadowMap.enabled = ed.opts.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // الظلال: تثقل الأجهزة الضعيفة، فيمكن إيقافها من «الأرض والجو». والخيار يُحفظ في الخريطة نفسها: من فتحها في اللعبة من أي جهاز لعبها بلا ظلال
+  renderer.shadowMap.enabled = ed.opts.shadows = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   host.appendChild(renderer.domElement); ed.canvas = renderer.domElement;
   const scene = ed.scene = new THREE.Scene();
   try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) { /* بدون انعكاسات */ }
   ed.camera = new THREE.PerspectiveCamera(50, 1, 1, 16000);
   ed.world = new World(scene, { markers: true });
-  ed.world.env.sun.castShadow = ed.opts.shadows;
-  ed.setShadows = (on) => {
-    ed.opts.shadows = !!on; try { localStorage.setItem('kharita-shadows', on ? '1' : '0'); } catch (er) { /* */ }
-    renderer.shadowMap.enabled = !!on; ed.world.env.sun.castShadow = !!on; renderer.shadowMap.needsUpdate = true;
+  // يطبّق خيار الظلال المحفوظ في الخريطة على العرض (يُنادى عند فتح خريطة وعند تغيير الخيار)
+  ed.applyShadows = () => {
+    const on = !(ed.map && ed.map.world && ed.map.world.shadows === false);
+    ed.opts.shadows = on;
+    if (renderer.shadowMap.enabled === on && ed.world.env.sun.castShadow === on) return;
+    renderer.shadowMap.enabled = on; ed.world.env.sun.castShadow = on; renderer.shadowMap.needsUpdate = true;
     scene.traverse((o) => { const m = o.material; if (!m) return; for (const q of Array.isArray(m) ? m : [m]) q.needsUpdate = true; });   // الخامات تُعاد بلا حساب الظلّ (أو به)
     ed.invalidate();
   };
+  ed.setShadows = (on) => { const w = ed.map.world; if (on) delete w.shadows; else w.shadows = false; ed.applyShadows(); };
   ed.helpers = new THREE.Group(); scene.add(ed.helpers);
   const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
   const mkBox = (c, op) => { const l = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: op })); l.renderOrder = 50; l.visible = false; ed.helpers.add(l); return l; };
