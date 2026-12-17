@@ -236,6 +236,7 @@ export class Physics {
       let moved = false;
       this.grid.each(a.x - a.r, a.z - a.r, a.x + a.r, a.z + a.r, (it) => {
         if (it.gone || it._p === this._stamp) return; it._p = this._stamp;
+        if (a.skipTun && it.tun && it.ref && it.ref._id === a.skipTun) return;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
         if (a.y + a.h <= it.y0 || a.y >= it.y1) return;
         if (it.roof && a.y < it.y0) return;                             // من تحت سقف النفق لا يدفعه السقف جانباً (يحدّه ceilY من فوق)
         // من يقف على سطح الجسر لا تصدمه أعمدته ولا عوارضها التي تحته: على المنحدر الحادّ تعلو العارضةُ (صندوقها أفقي) سطحَ الطريق من جهتها المنخفضة،

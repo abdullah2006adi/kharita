@@ -11,7 +11,7 @@ import { buildModel } from './models.js';
 import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
-import { hillH, gridLocate, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
+import { hillH, gridLocate, gridSmoothY, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
 import { CUT_U, CUT_MAX, TUN_MAX, areaFeather } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
 import { ROAD_PRESETS } from './format.js';
@@ -224,13 +224,15 @@ export class World {
       const p = tunnelPath(e), D = tunnelDims(e), y0 = (e.y || 0) + this.footY('walls', e), T = { e, p, y0, D, segs: [], cuts: [], G: { L: [], R: [], roof: [], joined: [false, false], lift: 0 } };
       for (const q of p.seg) { const r = { e, T, ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, ya: y0 + q.ya, yb: y0 + q.yb, ux: q.ux, uz: q.uz, len: q.len, ang: q.ang, s0: q.s0, th0: p.th[q.i], th1: p.th[q.i + 1], ho: D.ho, hi: D.hi, H: D.H, Hi: D.Hi }; T.segs.push(r); S.push(r); }
       // صناديق فتح الأرض: من المسار الأخشن، أعرضَ بقدر زيغه، وممدودةً عند زواياه لتملأ أركانها
-      const CK = p.cut, hw0 = D.hi + TUNNEL.wall * 0.5 + CUT_TOL;
+      // عرض الفتح: جوف النفق + زيغ هذا الوتر عن المسار، ولا يتجاوز الجدار الخارجيّ أبداً (الفتحة أضيق من الجسم الذي يسدّها، وإلا رُئي ما تحت الأرض حولها)
+      const CK = p.cut, CD = p.cutDev || [], hwMax = D.ho - 0.04;
       for (let k = 0; k < CK.length - 1; k++) {
-        const i = CK[k], j = CK[k + 1]; let lo = Infinity, hi2 = -Infinity;
+        const i = CK[k], j = CK[k + 1], dv = Math.min(CUT_TOL, CD[k] || 0), hw0 = Math.min(hwMax - dv, D.hi + dv + 0.05); let lo = Infinity, hi2 = -Infinity;   // زيغ الوتر يزيح الصندوق: يتّسع بقدره من جهة ويضيق من الأخرى
         for (let q = i; q <= j; q++) { if (p.Y[q] < lo) lo = p.Y[q]; if (p.Y[q] > hi2) hi2 = p.Y[q]; }
         const dx = p.X[j] - p.X[i], dz = p.Z[j] - p.Z[i], len = Math.max(0.01, Math.hypot(dx, dz)), ux = dx / len, uz = dz / len;
         const prev = k > 0 ? [p.X[i] - p.X[CK[k - 1]], p.Z[i] - p.Z[CK[k - 1]]] : null, next = k + 2 < CK.length ? [p.X[CK[k + 2]] - p.X[j], p.Z[CK[k + 2]] - p.Z[j]] : null;
-        const bend = (v) => { if (!v) return 0; const l = Math.hypot(v[0], v[1]) || 1, c = Math.max(-1, Math.min(1, (v[0] * ux + v[1] * uz) / l)); return hw0 * Math.sqrt(Math.max(0, 1 - c * c)) / Math.max(0.35, 1 + c) * 2; };
+        // امتداد الركن: إلى نقطة الشطف لا أبعد، ولا يخرج ركن الصندوق عن غلاف النفق المشطوف (وإلا انفتحت الأرض حيث لا جسم يسدّها)
+        const bend = (v) => { if (!v) return 0; const l = Math.hypot(v[0], v[1]) || 1, c = Math.max(-1, Math.min(1, (v[0] * ux + v[1] * uz) / l)); const ch = Math.sqrt(Math.max(0.02, (1 + c) / 2)), e = hw0 * Math.sqrt(Math.max(0, 1 - c * c)) / Math.max(0.35, 1 + c); return Math.min(e, Math.sqrt(Math.max(0, (D.ho / ch) * (D.ho / ch) - hw0 * hw0))); };
         const e0 = bend(prev), e1 = bend(next), sl = (p.Y[j] - p.Y[i]) / len;
         T.cuts.push({ ax: p.X[i] - ux * e0, az: p.Z[i] - uz * e0, ya: y0 + Math.min(lo, p.Y[i] - sl * e0), bx: p.X[j] + ux * e1, bz: p.Z[j] + uz * e1, yb: y0 + Math.min(lo, p.Y[j] + sl * e1), hw: hw0, top: D.Hi - TUNNEL.floor + TUNNEL.roof * 0.5 + (hi2 - lo) });
       }
@@ -341,9 +343,34 @@ export class World {
       const dx = x - q.px, dz = z - q.pz;
       if (!gridLocate(v.grid, dx * q.c - dz * q.s, dx * q.s + dz * q.c, o)) continue;
       if (q.er && q.er.at(x, z)) continue;                           // مُسح هذا الجزء منها: الأرض هنا ما تحتها
-      const hy = v.hy; return hy[o.i0] * o.w0 + hy[o.i1] * o.w1 + hy[o.i2] * o.w2 - dip;
+      const hy = v.hy, sm = gridSmoothY(v.grid, hy, dx * q.c - dz * q.s, dx * q.s + dz * q.c);   // سطحٌ ناعم يمرّ برؤوس الشبكة: ميله متّصل فلا ترتجّ السيارة على حدود المثلثات
+      return (sm === null ? hy[o.i0] * o.w0 + hy[o.i1] * o.w1 + hy[o.i2] * o.w2 : sm) - dip;
     }
     return -dip;
+  }
+  /**
+   * جدار النفق الذي النقطة في جوفه: يُحسب من المسار نفسه لا من صناديق — فلا ينشأ «جدار في الهواء» عند منعطفٍ ولا عند منحدر.
+   * يملأ out بـ { dx, dz, depth } ويعيده، أو null إن كانت حرّة (أو ليست في نفق).
+   */
+  tunnelPush(x, z, y, r, out) {
+    const t = this.tunnelAt(x, z, y); if (!t || !t.seg || !t.seg.T) return null;
+    const T = t.seg.T, G = T.G || {}, Hi = T.D.Hi;
+    let ov = Infinity, nx = 0, nz = 0;
+    for (const q of T.segs) {
+      const rx = x - q.ax, rz = z - q.az, al = rx * q.ux + rz * q.uz;
+      if (al < -0.6 || al > q.len + 0.6) continue;
+      const yb = q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, al / q.len));
+      if (y < yb + TUNNEL.floor - 0.9 || y > yb + q.Hi + 0.4) continue;         // ليس في ارتفاع جوف هذه القطعة
+      const ac = rz * q.ux - rx * q.uz; if (Math.abs(ac) > q.ho + 2.5) continue;                 // بعيدةٌ عن هذه القطعة: لا شأن لها بها
+      const side = ac >= 0 ? 1 : -1, d = Math.abs(ac) + r - q.hi;
+      if (d <= 0) return null;                                                   // حرّة في جوف هذه القطعة
+      const list = side > 0 ? G.R : G.L, sv = q.s0 + al; let open = false;
+      for (const g of list || []) if (sv >= g[0] - 0.01 && sv <= g[1] + 0.01 && !(g[2] < Hi - 0.15)) { open = true; break; }
+      if (open) continue;                                                        // الجدار مفتوح هنا (ملتقى نفقين)
+      if (d < ov) { ov = d; nx = -side * -q.uz; nz = -side * q.ux; }              // الدفع إلى داخل الجوف
+    }
+    if (!isFinite(ov) || ov <= 0) return null;
+    const o = out || {}; o.dx = nx * ov; o.dz = nz * ov; o.depth = ov; o.nx = nx; o.nz = nz; return o;
   }
   /** ارتفاع الأرض نفسها عند (x,z): 0 في السهل، وسطح التلّ فوق التلال، وقاع الوادي (سالباً) في الأودية (دون الطرق) */
   terrainY(x, z) { return this._rel.length ? this._terrain(x, z) : 0; }

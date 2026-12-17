@@ -304,7 +304,7 @@ export function basicMat(hex, opts = {}) {
  * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والأنفاق):
  * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · جوف النفق [x0، y أرضيته، z0، نصف عرضه من الداخل] و[x1، y، z1، ارتفاعه من الداخل]
  */
-export const CUT_MAX = 12, TUN_MAX = 64;
+export const CUT_MAX = 12, TUN_MAX = 112;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
 // ومجاري الأنهار: صورةٌ واحدة بإحداثيات العالم (uChan) تغطّي مجرى كل نهر؛ تنفتح لها كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (uChanRank)
 export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX), uTunBox: { value: new THREE.Vector4(1, 1, -1, -1) }, uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };

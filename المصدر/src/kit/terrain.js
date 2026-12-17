@@ -35,8 +35,8 @@ export function hillAt(a, x, z) {
 /** دقّة شبكة المجسّم: الدائرة [حلقات، قطاعات]، والمستطيل [أعمدة، صفوف] — يقرؤها المجسّم ودالّة ارتفاعه معاً */
 export function hillRes(a) {
   const hw = a.size[0] / 2, hd = a.size[1] / 2;
-  if (a.shape === 'circle') return [Math.max(8, Math.min(90, Math.round(Math.min(hw, hd) / 1.5))), Math.max(64, Math.min(192, Math.round(Math.PI * 2 * Math.max(hw, hd) / 6)))];
-  const seg = (len) => Math.max(10, Math.min(160, Math.round(len / 1.5)));
+  if (a.shape === 'circle') return [Math.max(8, Math.min(110, Math.round(Math.min(hw, hd) / 1.5))), Math.max(64, Math.min(352, Math.round(Math.PI * 2 * Math.max(hw, hd) / 4.5)))];
+  const seg = (len) => Math.max(10, Math.min(240, Math.round(len / 1.5)));
   return [seg(a.size[0]), seg(a.size[1])];
 }
 /**
@@ -55,8 +55,8 @@ export function hillMeshAt(a, x, z) {
   };
   if (a.shape === 'circle') {
     const u = lx / hw, v = lz / hd, rho = Math.hypot(u, v); if (rho >= 1) return 0;
-    const [nr, ns] = hillRes(a), th = ((Math.atan2(u, v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), j = Math.min(ns - 1, Math.floor(th / (Math.PI * 2) * ns)), k = Math.min(nr - 1, Math.floor(rho * nr));
-    const V = (kk, jj) => { const an = (jj % ns) / ns * Math.PI * 2, r = kk / nr; return [Math.sin(an) * hw * r, Math.cos(an) * hd * r]; };
+    const [nr, ns] = hillRes(a), th = ((Math.atan2(u, v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), j = Math.min(ns - 1, Math.floor(th / (Math.PI * 2) * ns)), k = Math.min(nr - 1, Math.floor(ringT(rho) * nr));
+    const V = (kk, jj) => { const an = (jj % ns) / ns * Math.PI * 2, r = ringR(kk / nr); return [Math.sin(an) * hw * r, Math.cos(an) * hd * r]; };
     if (k === 0) { const A = V(1, j), B = V(1, j + 1); return tri(A[0], A[1], B[0], B[1], 0, 0); }
     const A = V(k + 1, j), B = V(k + 1, j + 1), C = V(k, j + 1), D = V(k, j);
     // القطعة بين القطر (k+1,j)–(k,j+1): المثلثان كما في المجسّم
@@ -112,11 +112,17 @@ export function drapeRes(a, ext = 0, cell = 2.2) {
   const seg = (len) => Math.max(2, Math.min(200, Math.round(len / cell)));
   return [seg(hw * 2), seg(hd * 2)];
 }
+/**
+ * توزيع الحلقات في الدائرة: متقاربة عند الحافّة وعند المركز، متباعدة في الوسط.
+ * (بتوزيعٍ متساوٍ تبقى آخر حلقة مرتفعةً عن الحافّة، فينكسر الميل عند أسفل التلّ وتُحَسّ «تعرّجات» — وهذا يُذيبها)
+ */
+export const ringR = (t) => (1 - Math.cos(Math.PI * t)) / 2;
+export const ringT = (r) => Math.acos(Math.max(-1, Math.min(1, 1 - 2 * r))) / Math.PI;
 /** موضع الرأس i المحلي → out [lx, lz] */
 export function gridVertex(g, i, out) {
   if (g.circ) {
     if (i === 0) { out[0] = 0; out[1] = 0; return out; }
-    const k = ((i - 1) / g.n1 | 0) + 1, j = (i - 1) % g.n1, an = j / g.n1 * Math.PI * 2, r = k / g.n0;
+    const k = ((i - 1) / g.n1 | 0) + 1, j = (i - 1) % g.n1, an = j / g.n1 * Math.PI * 2, r = ringR(k / g.n0);
     out[0] = Math.sin(an) * g.ew * r; out[1] = Math.cos(an) * g.ed * r; return out;
   }
   const ii = i % (g.n0 + 1), jj = (i / (g.n0 + 1)) | 0;
@@ -149,7 +155,7 @@ export function gridLocate(g, lx, lz, out) {
     const a0 = j / ns * Math.PI * 2, a1 = (j + 1) / ns * Math.PI * 2, ex = Math.sin(a1) - Math.sin(a0), ez = Math.cos(a1) - Math.cos(a0);
     const den = Math.sin(a0) * ez - Math.cos(a0) * ex, t = den ? (u * ez - v * ex) / den : rho;        // نسبة بُعد النقطة إلى وتر الحلقة الخارجية
     if (t >= 1) return false;
-    const k = Math.min(nr - 1, Math.floor(t * nr));
+    const k = Math.min(nr - 1, Math.floor(ringT(t) * nr));
     if (k === 0) { i0 = at(1, j); i1 = at(1, j + 1); i2 = 0; }
     else {
       const A = at(k + 1, j), B = at(k + 1, j + 1), C = at(k, j + 1), D = at(k, j);
@@ -168,6 +174,33 @@ export function gridLocate(g, lx, lz, out) {
   if (Math.abs(d) > 1e-12) { w0 = ((_vb[1] - _vc[1]) * (lx - _vc[0]) + (_vc[0] - _vb[0]) * (lz - _vc[1])) / d; w1 = ((_vc[1] - _va[1]) * (lx - _vc[0]) + (_va[0] - _vc[0]) * (lz - _vc[1])) / d; }
   out.i0 = i0; out.i1 = i1; out.i2 = i2; out.w0 = w0; out.w1 = w1; out.w2 = 1 - w0 - w1;
   return true;
+}
+const TAU = Math.PI * 2;
+/** كاتمَل-روم: منحنى يمرّ بالنقاط الأربع وميله متّصل، فلا ينكسر الميل عند حدود الخلايا */
+const crom = (p0, p1, p2, p3, t) => {
+  const t2 = t * t, t3 = t2 * t;
+  return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - 3 * p2 + p3 - p0) * t3);
+};
+/**
+ * ارتفاع ناعم من ارتفاعات رؤوس الشبكة نفسها (يمرّ بالرؤوس كما يمرّ المجسّم، لكن ميله متّصل بين الخلايا).
+ * مستوى المثلّث ينكسر ميله عند كل حدّ مثلّث، فترتجّ السيارة وتُحَسّ «تعرّجات» في المنحدرات — وهذا يزيلها من أصلها.
+ * يعيد العدد، أو null إن كانت النقطة خارج الشبكة.
+ */
+export function gridSmoothY(g, hy, lx, lz) {
+  if (g.circ) {
+    const u = lx / g.ew, v = lz / g.ed, rho = Math.hypot(u, v); if (rho >= 1) return null;
+    const nr = g.n0, ns = g.n1, th = ((Math.atan2(u, v) % TAU) + TAU) % TAU;
+    const fa = th / TAU * ns, j = Math.floor(fa), ta = fa - j, fr = ringT(rho) * nr, k = Math.floor(fr), tr = fr - k;
+    const H = (kk, jj) => (kk <= 0 ? hy[0] : hy[1 + (Math.min(kk, nr) - 1) * ns + (((jj % ns) + ns) % ns)]);
+    const ring = (kk) => crom(H(kk, j - 1), H(kk, j), H(kk, j + 1), H(kk, j + 2), ta);
+    return crom(ring(k - 1), ring(k), ring(k + 1), ring(k + 2), tr);
+  }
+  if (Math.abs(lx) >= g.ew || Math.abs(lz) >= g.ed) return null;
+  const nx = g.n0, nz = g.n1, fu = (lx + g.ew) / (2 * g.ew) * nx, fv = (lz + g.ed) / (2 * g.ed) * nz;
+  const i = Math.min(nx - 1, Math.floor(fu)), tu = fu - i, j = Math.min(nz - 1, Math.floor(fv)), tv = fv - j;
+  const C = (a, b) => hy[Math.max(0, Math.min(nz, b)) * (nx + 1) + Math.max(0, Math.min(nx, a))];
+  const row = (jj) => crom(C(i - 1, jj), C(i, jj), C(i + 1, jj), C(i + 2, jj), tu);
+  return crom(row(j - 1), row(j), row(j + 1), row(j + 2), tv);
 }
 /**
  * ارتفاعات رؤوس الشبكة: شكل المساحة نفسها + base(x, z) ارتفاع ما تحتها عند الرأس في العالم (أو بلا base: على أرضٍ مستوية).

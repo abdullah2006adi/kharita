@@ -19,7 +19,7 @@ export function tunnelFrame(t) {
 
 const _cache = new WeakMap();
 const SEG_MAX = 24;                    // أقصى عدد قطع للنفق الواحد
-export const CUT_TOL = 1.3;            // زيغ المسار الأخشن الذي تنفتح به الأرض (م): يُعوَّض بزيادة عرض الفتح، وهي لا تُرى لأن الفتح لا يبدأ إلا فوق أرضية النفق
+export const CUT_TOL = 0.28;            // زيغ المسار الأخشن الذي تنفتح به الأرض (م): يُعوَّض بزيادة عرض الفتح، وهي لا تُرى لأن الفتح لا يبدأ إلا فوق أرضية النفق
 /**
  * مسار النفق كما يُبنى: خطّ منكسر من قطع مستقيمة تلتقي بزوايا مشطوفة (المنحنى الناعم المارّ بنقاط التحكّم، مبسَّطاً بحيث لا يبتعد عنه
  * أكثر من 10 سم تقريباً). من القطع نفسها يُبنى المجسّم وتُحسب الفيزياء وتنفتح الأرض، فتتطابق كلها.
@@ -70,20 +70,27 @@ export function tunnelPath(t) {
     const lf = b.ux * a.uz - b.uz * a.ux;                           // > 0: انعطاف إلى اليسار
     mx[i] = tz; mz[i] = -tx; mk[i] = 1 / cs; th[i] = i === 0 || i === n - 1 ? 0 : Math.sign(lf) * Math.sqrt(Math.max(0, 1 - cs * cs)) / cs;
   }
-  // مسار أخشن لفتح الأرض في الظلّ: كل فتحة تُكلّف في كل نقطة من الأرض تُرسم، فتُدمج القطع المتقاربة ويُعوَّض زيغها بزيادة العرض (CUT_TOL)
-  const CK = [0]; { let a = 0;
+  // مسار أخشن لفتح الأرض في الظلّ: كل فتحة تُكلّف في كل نقطة من الأرض تُرسم، فتُدمج القطع المتقاربة.
+  // زيغ كل وتر عن المسار محفوظ معه (CD): منه يُحسب عرض فتحه، فلا يضيق عن جوف النفق ولا يتجاوز جداره الخارجيّ (وإلا بان شريط شفاف حول النفق)
+  const CK = [0], CD = []; { let a = 0;
+    const devOf = (a0, e) => {
+      const dx = X[e] - X[a0], dz = Z[e] - Z[a0], L2 = dx * dx + dz * dz || 1e-9; let m = 0;
+      for (let q = a0 + 1; q < e; q++) { const u = ((X[q] - X[a0]) * dx + (Z[q] - Z[a0]) * dz) / L2, ex = X[q] - X[a0] - dx * u, ez = Z[q] - Z[a0] - dz * u; m = Math.max(m, Math.hypot(ex, ez)); }
+      return m;
+    };
     while (a < n - 1) {
-      let b = a + 1;
+      let b = a + 1, bd = 0;
       for (let e = a + 2; e < n; e++) {
         const dx = X[e] - X[a], dz = Z[e] - Z[a], dy = Y[e] - Y[a], L2 = dx * dx + dz * dz || 1e-9; let ok = true;
         if (L2 > 200 * 200) break;
-        for (let q = a + 1; q < e; q++) { const u = ((X[q] - X[a]) * dx + (Z[q] - Z[a]) * dz) / L2, ex = X[q] - X[a] - dx * u, ez = Z[q] - Z[a] - dz * u; if (ex * ex + ez * ez > CUT_TOL * CUT_TOL || Math.abs(Y[q] - Y[a] - dy * u) > CUT_TOL * 0.5) { ok = false; break; } }
+        for (let q = a + 1; q < e; q++) { const u = ((X[q] - X[a]) * dx + (Z[q] - Z[a]) * dz) / L2, ex = X[q] - X[a] - dx * u, ez = Z[q] - Z[a] - dz * u; if (ex * ex + ez * ez > CUT_TOL * CUT_TOL || Math.abs(Y[q] - Y[a] - dy * u) > CUT_TOL * 0.6) { ok = false; break; } }
         if (!ok) break; b = e;
       }
-      CK.push(b); a = b;
+      bd = b > a + 1 ? devOf(a, b) : 0;
+      CK.push(b); CD.push(bd); a = b;
     }
   }
-  const out = { key, n, X, Y, Z, S, total: S[n - 1], mx, mz, mk, th, seg, flat2, cut: CK };
+  const out = { key, n, X, Y, Z, S, total: S[n - 1], mx, mz, mk, th, seg, flat2, cut: CK, cutDev: CD };
   _cache.set(t, out); return out;
 }
 /** نقطة من مقطع النفق عند الرأس i: إزاحة جانبية o (+ يسار) وارتفاع h فوق أرضية المسار → [x, y, z] */
