@@ -66,7 +66,7 @@ export function initView(host) {
   const scene = ed.scene = new THREE.Scene();
   try { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); } catch (e) { /* بدون انعكاسات */ }
   ed.camera = new THREE.PerspectiveCamera(50, 1, 1, 16000);
-  ed.world = new World(scene, { markers: true });
+  ed.world = new World(scene, { markers: true, onRefine: () => ed.invalidate() });   // (بعد السحب تُدقَّق مجسّمات التضاريس: يُعاد الرسم)
   // يطبّق خيار الظلال المحفوظ في الخريطة على العرض (يُنادى عند فتح خريطة وعند تغيير الخيار)
   ed.applyShadows = () => {
     const on = !(ed.map && ed.map.world && ed.map.world.shadows === false);

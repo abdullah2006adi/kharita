@@ -20,15 +20,22 @@ export function tunnelFrame(t) {
 const _cache = new WeakMap();
 const SEG_MAX = 24;                    // أقصى عدد قطع للنفق الواحد
 export const CUT_TOL = 0.28;
+/** عمق أساس النفق تحت قاعدته (م): جداراه الخارجيان وبطنه ينزلان بقدره، فيبدو من الخارج جسماً مصمتاً ولا تتجاوزه فتحة الأرض من أسفل */
+export const SKIRT = 0.6;
+/** أقصى زيغ رأسيّ لوتر فتح الأرض عن أرضيّة النفق (م) — أقلّ من عمق الأساس ومن سمك السقف، فتبقى الفتحة داخل جسم النفق من فوق ومن تحت */
+export const CUT_DY = 0.2;
 /**
- * ارتفاع أرضيّة النفق داخل قطعة من قطع مساره: منحنى إرميت بين طرفيها بميلين متّصلين مع جارتيها (q.m0 و q.m1).
- * المسار قطعٌ مستقيمة؛ فلو أُخذ الارتفاع خطّياً لانكسر ميل الأرضيّة عند كل وصلة وارتجّت السيارة على الطلعة.
+ * ارتفاع أرضيّة النفق (المطلق) داخل قطعة من قطع مساره في العالم q، على بُعد al من بدايتها.
+ * مصدره جدول المسار الرأسيّ نفسه الذي يُبنى عليه المجسّم (p.yAt) — فما يُرسم وما يُقاد عليه سطحٌ واحد، ميله متّصل.
  */
-export function pathY(q, al) {
-  const L = q.len || 1, t = Math.max(0, Math.min(1, al / L)), t2 = t * t, t3 = t2 * t;
-  const m0 = q.m0 === undefined ? (q.yb - q.ya) / L : q.m0, m1 = q.m1 === undefined ? (q.yb - q.ya) / L : q.m1;
-  return (2 * t3 - 3 * t2 + 1) * q.ya + (t3 - 2 * t2 + t) * m0 * L + (-2 * t3 + 3 * t2) * q.yb + (t3 - t2) * m1 * L;
-}            // زيغ المسار الأخشن الذي تنفتح به الأرض (م): يُعوَّض بزيادة عرض الفتح، وهي لا تُرى لأن الفتح لا يبدأ إلا فوق أرضية النفق
+export function pathY(q, al, ac = 0) {
+  const T = q.T, L = q.len || 1;
+  // عند المنعطف يُشطف طرفا القطعة: النقطة التي على جانب المحور (ac، موجبه يسار المسير) محطّتُها ليست محطّة مسقطها العموديّ،
+  // بل نسبتُها بين الطرفين المشطوفين — كما يُبنى المجسّم تماماً، فيتطابق الارتفاعان على جانبَي النفق في المنعطف الصاعد
+  const d = L + ((q.th0 || 0) + (q.th1 || 0)) * ac, t = Math.max(0, Math.min(1, d > 1e-3 ? (al + (q.th0 || 0) * ac) / d : al / L));
+  if (T && T.p && T.p.yAt) return T.y0 + T.p.yAt(q.s0 + t * L);
+  return q.ya + (q.yb - q.ya) * t;
+}
 /**
  * مسار النفق كما يُبنى: خطّ منكسر من قطع مستقيمة تلتقي بزوايا مشطوفة (المنحنى الناعم المارّ بنقاط التحكّم، مبسَّطاً بحيث لا يبتعد عنه
  * أكثر من 10 سم تقريباً). من القطع نفسها يُبنى المجسّم وتُحسب الفيزياء وتنفتح الأرض، فتتطابق كلها.
@@ -37,7 +44,7 @@ export function pathY(q, al) {
 export function tunnelPath(t) {
   const P = tunnelPoints(t), key = JSON.stringify(P) + '|' + t.thick;
   const c = _cache.get(t); if (c && c.key === key) return c;
-  let X = [], Y = [], Z = [];
+  let X = [], Y = [], Z = [], fine = null;
   const flat2 = P.length === 2;
   if (flat2) { X = [P[0][0], P[1][0]]; Y = [P[0][1] || 0, P[1][1] || 0]; Z = [P[0][2], P[1][2]]; }
   else {
@@ -52,7 +59,7 @@ export function tunnelPath(t) {
           if (L2 > 90 * 90) break;
           for (let q = a + 1; q < e; q++) {
             const u = ((sx[q] - sx[a]) * dx + (sz[q] - sz[a]) * dz) / L2, ex = sx[q] - sx[a] - dx * u, ez = sz[q] - sz[a] - dz * u;
-            if (ex * ex + ez * ez > tol * tol || Math.abs(sy[q] - sy[a] - dy * u) > tol * 0.5) { ok = false; break; }
+            if (ex * ex + ez * ez > tol * tol) { ok = false; break; }                       // الأفقيّ وحده: الرأسيّ له جدوله الدقيق (PS/PY) فلا يُبسَّط هنا
           }
           if (!ok) break; b = e;
         }
@@ -63,6 +70,7 @@ export function tunnelPath(t) {
     let tol = 0.1, K = simplify(tol);
     for (let it = 0; it < 6 && K.length - 1 > SEG_MAX; it++) { tol *= 1.7; K = simplify(tol); }
     for (const i of K) { X.push(sx[i]); Y.push(sy[i]); Z.push(sz[i]); }
+    fine = { K, sx, sy, sz };
   }
   const n = X.length, seg = [], S = [0], mx = new Float64Array(n), mz = new Float64Array(n), mk = new Float64Array(n), th = new Float64Array(n);
   for (let i = 0; i < n - 1; i++) {
@@ -79,27 +87,70 @@ export function tunnelPath(t) {
     const lf = b.ux * a.uz - b.uz * a.ux;                           // > 0: انعطاف إلى اليسار
     mx[i] = tz; mz[i] = -tx; mk[i] = 1 / cs; th[i] = i === 0 || i === n - 1 ? 0 : Math.sign(lf) * Math.sqrt(Math.max(0, 1 - cs * cs)) / cs;
   }
-  // مسار أخشن لفتح الأرض في الظلّ: كل فتحة تُكلّف في كل نقطة من الأرض تُرسم، فتُدمج القطع المتقاربة.
-  // زيغ كل وتر عن المسار محفوظ معه (CD): منه يُحسب عرض فتحه، فلا يضيق عن جوف النفق ولا يتجاوز جداره الخارجيّ (وإلا بان شريط شفاف حول النفق)
-  const CK = [0], CD = []; { let a = 0;
-    const devOf = (a0, e) => {
-      const dx = X[e] - X[a0], dz = Z[e] - Z[a0], L2 = dx * dx + dz * dz || 1e-9; let m = 0;
-      for (let q = a0 + 1; q < e; q++) { const u = ((X[q] - X[a0]) * dx + (Z[q] - Z[a0]) * dz) / L2, ex = X[q] - X[a0] - dx * u, ez = Z[q] - Z[a0] - dz * u; m = Math.max(m, Math.hypot(ex, ez)); }
-      return m;
-    };
-    while (a < n - 1) {
-      let b = a + 1, bd = 0;
-      for (let e = a + 2; e < n; e++) {
-        const dx = X[e] - X[a], dz = Z[e] - Z[a], dy = Y[e] - Y[a], L2 = dx * dx + dz * dz || 1e-9; let ok = true;
-        if (L2 > 200 * 200) break;
-        for (let q = a + 1; q < e; q++) { const u = ((X[q] - X[a]) * dx + (Z[q] - Z[a]) * dz) / L2, ex = X[q] - X[a] - dx * u, ez = Z[q] - Z[a] - dz * u; if (ex * ex + ez * ez > CUT_TOL * CUT_TOL || Math.abs(Y[q] - Y[a] - dy * u) > CUT_TOL * 0.6) { ok = false; break; } }
-        if (!ok) break; b = e;
+  // الجدول الرأسيّ: محطّات على المسار (PS) وارتفاع الأرضيّة عندها (PY)، مأخوذةً من المنحنى الأصليّ الناعم بين كل وصلتين.
+  // منه يُبنى المجسّم (خطّاً بين المحطّات) ومنه تُحسب الفيزياء (منحنىً متّصل الميل يمرّ بها): سطحٌ واحد، لا ينكسر عند الوصلات ولا تغوص فيه السيارة.
+  // تُحذف المحطّة التي لا تغيّر الخطّ أكثر من 4 مم، فالنفق المستوي أو ذو الميل الثابت لا يزيد مجسّمه شيئاً.
+  const PS = [0], PY = [Y[0]];
+  for (let i = 0; i < n - 1; i++) {
+    const q = seg[i], cand = [];
+    if (fine) {
+      const a = fine.K[i], b = fine.K[i + 1], L2 = q.len * q.len; let last = S[i];
+      for (let j = a + 1; j < b; j++) {
+        const u = ((fine.sx[j] - q.ax) * (q.bx - q.ax) + (fine.sz[j] - q.az) * (q.bz - q.az)) / L2, sv = S[i] + Math.max(0, Math.min(1, u)) * q.len;
+        if (sv > last + 0.3 && sv < S[i + 1] - 0.3) { cand.push([sv, fine.sy[j]]); last = sv; }
       }
-      bd = b > a + 1 ? devOf(a, b) : 0;
-      CK.push(b); CD.push(bd); a = b;
+    }
+    let a0 = [S[i], Y[i]], k = 0; const C = cand.concat([[S[i + 1], Y[i + 1]]]);
+    while (k < C.length - 1) {
+      let e = k;                                               // أبعد محطّة يُوصل إليها من a0 بخطّ لا يبتعد عمّا بينهما أكثر من 4 مم
+      for (let f = k + 1; f < C.length; f++) {
+        const dy = (C[f][1] - a0[1]) / (C[f][0] - a0[0]); let ok = true;
+        for (let g = k; g < f; g++) if (Math.abs(a0[1] + dy * (C[g][0] - a0[0]) - C[g][1]) > 0.004) { ok = false; break; }
+        if (!ok) break; e = f;
+      }
+      if (e === C.length - 1) break;                           // تُوصل نهاية القطعة مباشرة
+      PS.push(C[e][0]); PY.push(C[e][1]); a0 = C[e]; k = e + 1;
+    }
+    PS.push(S[i + 1]); PY.push(Y[i + 1]);
+  }
+  { let k = 0; for (const q of seg) { while (PS[k] < q.s0 - 1e-6) k++; q.k0 = k; } }
+  const NP = PS.length, PM = new Float64Array(NP);             // ميل كل محطّة (PCHIP): متّصل، ولا يتجاوز المنحنى طرفَي كل فترة
+  for (let k = 0; k < NP; k++) {
+    const h0 = k > 0 ? PS[k] - PS[k - 1] : 0, h1 = k < NP - 1 ? PS[k + 1] - PS[k] : 0;
+    const d0 = h0 > 0 ? (PY[k] - PY[k - 1]) / h0 : 0, d1 = h1 > 0 ? (PY[k + 1] - PY[k]) / h1 : 0;
+    PM[k] = k === 0 ? d1 : k === NP - 1 ? d0 : (d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1));
+  }
+  const find = (sv) => { let lo = 0, hi = NP - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (PS[m] <= sv) lo = m; else hi = m - 1; } return lo; };
+  /** ارتفاع الأرضيّة كما يُرسم (خطّ بين المحطّات) */
+  const yLin = (sv) => { sv = Math.max(0, Math.min(PS[NP - 1], sv)); const k = find(sv), h = PS[k + 1] - PS[k] || 1; return PY[k] + (PY[k + 1] - PY[k]) * (sv - PS[k]) / h; };
+  /** ارتفاع الأرضيّة كما يُقاد عليه (منحنى متّصل الميل يمرّ بالمحطّات نفسها؛ لا يبتعد عن المرسوم إلا بسهم القوس بين محطّتين متجاورتين) */
+  const yAt = (sv) => {
+    sv = Math.max(0, Math.min(PS[NP - 1], sv)); const k = find(sv), h = PS[k + 1] - PS[k] || 1, t = (sv - PS[k]) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * PY[k] + (t3 - 2 * t2 + t) * PM[k] * h + (-2 * t3 + 3 * t2) * PY[k + 1] + (t3 - t2) * PM[k + 1] * h;
+  };
+  /** موضع المحور الأفقيّ عند المحطّة sv → [x, z] */
+  const xzAt = (sv) => { sv = Math.max(0, Math.min(S[n - 1], sv)); let i = 0; while (i < n - 2 && sv > S[i + 1]) i++; const q = seg[i], al = sv - S[i]; return [q.ax + q.ux * al, q.az + q.uz * al]; };
+  // أوتار فتح الأرض في الظلّ: كل وتر يُكلّف في كل نقطة من الأرض تُرسم، فتُدمج المحطّات المتقاربة في وتر واحد ما دام لا يزيغ عن النفق
+  // أفقيّاً أكثر من CUT_TOL (نصف سمك الجدار) ولا رأسيّاً أكثر من CUT_DY (أقلّ من عمق الأساس وسمك السقف) — فتبقى الفتحة داخل جسم النفق من كل جهة.
+  // الوتر: { sa, sb (محطّتاه), dev (زيغه الأفقيّ), dv (الرأسيّ) }. والزيغ يُقاس كما يقيس الظلّ: بإسقاط النقطة على الوتر.
+  const CUT = []; {
+    const PX = new Float64Array(NP), PZ = new Float64Array(NP); for (let k = 0; k < NP; k++) { const q = xzAt(PS[k]); PX[k] = q[0]; PZ[k] = q[1]; }
+    const dev = (a, e) => {
+      const dx = PX[e] - PX[a], dz = PZ[e] - PZ[a], dy = PY[e] - PY[a], L2 = dx * dx + dz * dz || 1e-9; let mh = 0, mv = 0;
+      for (let k = a + 1; k < e; k++) {
+        const u = ((PX[k] - PX[a]) * dx + (PZ[k] - PZ[a]) * dz) / L2, ex = PX[k] - PX[a] - dx * u, ez = PZ[k] - PZ[a] - dz * u;
+        mh = Math.max(mh, Math.hypot(ex, ez)); mv = Math.max(mv, Math.abs(PY[a] + dy * u - PY[k]));
+      }
+      return [mh, mv, L2];
+    };
+    let a = 0;
+    while (a < NP - 1) {
+      let b = a + 1, bd = [0, 0];
+      for (let e = a + 2; e < NP; e++) { const d = dev(a, e); if (d[2] > 200 * 200 || d[0] > CUT_TOL || d[1] > CUT_DY) break; b = e; bd = d; }
+      CUT.push({ sa: PS[a], sb: PS[b], dev: bd[0], dv: bd[1] }); a = b;
     }
   }
-  const out = { key, n, X, Y, Z, S, total: S[n - 1], mx, mz, mk, th, seg, flat2, cut: CK, cutDev: CD };
+  const out = { key, n, X, Y, Z, S, total: S[n - 1], mx, mz, mk, th, seg, flat2, cut: CUT, PS, PY, yLin, yAt, xzAt };
   _cache.set(t, out); return out;
 }
 /** نقطة من مقطع النفق عند الرأس i: إزاحة جانبية o (+ يسار) وارتفاع h فوق أرضية المسار → [x, y, z] */
@@ -113,7 +164,7 @@ export function pathAt(p, s) {
 /** نقطة من المقطع عند المسافة s على المسار */
 export function sweepPoint(p, s, o, h) {
   const { i, t } = pathAt(p, s), a = ringPoint(p, i, o, h), b = ringPoint(p, i + 1, o, h);
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  return [a[0] + (b[0] - a[0]) * t, (p.yLin ? p.yLin(s) : a[1] - h + (b[1] - a[1]) * t) + h, a[2] + (b[2] - a[2]) * t];
 }
 /** ما يبقى من [0, total] بعد حذف الفتحات gaps = [[s0, s1], ...] */
 export function keepRanges(total, gaps) {
@@ -143,11 +194,18 @@ export function buildTunnel(t, G = null) {
     const A = pathAt(p, sa), Z = pathAt(p, sb);
     for (let i = A.i; i <= Z.i; i++) {
       const s0 = i === A.i ? sa : p.S[i], s1 = i === Z.i ? sb : p.S[i + 1]; if (s1 - s0 < 1e-5) continue;
-      const a0 = sweepSeg(i, s0, o0, h0), b0 = sweepSeg(i, s1, o0, h0), b1 = sweepSeg(i, s1, o1, h1), a1 = sweepSeg(i, s0, o1, h1);
-      B.quad(a0, b0, b1, a1, col, uv ? uv(s0, s1) : undefined);
+      // القطعة تُقسَم عند محطّات الجدول الرأسيّ التي فيها: فيتبع المجسّم انحناء الأرضيّة (الطلعة والنزلة) ولا ينكسر عند الوصلة وحدها
+      let u = s0, k = p.seg[i].k0; while (k < PS.length && PS[k] <= u + 1e-5) k++;
+      for (;;) {
+        const v = k < PS.length && PS[k] < s1 - 1e-5 ? PS[k] : s1;
+        const a0 = sweepSeg(i, u, o0, h0), b0 = sweepSeg(i, v, o0, h0), b1 = sweepSeg(i, v, o1, h1), a1 = sweepSeg(i, u, o1, h1);
+        B.quad(a0, b0, b1, a1, col, uv ? uv(u, v) : undefined);
+        if (v >= s1) break; u = v; k++;
+      }
     }
   };
-  const sweepSeg = (i, s, o, h) => { const tt = Math.max(0, Math.min(1, (s - p.S[i]) / Math.max(1e-6, p.S[i + 1] - p.S[i]))), a = ringPoint(p, i, o, h), b = ringPoint(p, i + 1, o, h); return [a[0] + (b[0] - a[0]) * tt, a[1] + (b[1] - a[1]) * tt, a[2] + (b[2] - a[2]) * tt]; };
+  const PS = p.PS;
+  const sweepSeg = (i, s, o, h) => { const tt = Math.max(0, Math.min(1, (s - p.S[i]) / Math.max(1e-6, p.S[i + 1] - p.S[i]))), a = ringPoint(p, i, o, 0), b = ringPoint(p, i + 1, o, 0); return [a[0] + (b[0] - a[0]) * tt, p.yLin(s) + h, a[2] + (b[2] - a[2]) * tt]; };
   const gL = (G && G.L) || [], gR = (G && G.R) || [], gT = (G && G.roof) || [];
   const p1 = Math.min(2.6, Hi * 0.45);
   // الجداران: من الداخل حافّة داكنة عند الأرض، ثم ألواح فاتحة تعكس الضوء (كما في أنفاق الطرق) يعلوها شريط، ثم خرسانة — ومن الخارج الغلاف.
@@ -156,7 +214,7 @@ export function buildTunnel(t, G = null) {
     const wall = (sa, sb, yLo) => {
       const band = (y0, y1, col) => { const a = Math.max(y0, yLo), b = y1; if (b - a < 0.01) return; if (sg > 0) strip(mb, sa, sb, hi, a, hi, b, col); else strip(mb, sa, sb, -hi, b, -hi, a, col); };
       band(0, 0.35, C_KERB); band(0.35, p1, C_PANEL); band(p1, p1 + 0.14, C_BAND); band(p1 + 0.14, Hi, C_WALL);
-      const oLo = Math.max(0, yLo); if (H - oLo > 0.01) { if (sg > 0) strip(mb, sa, sb, ho, H, ho, oLo, C_OUT); else strip(mb, sa, sb, -ho, oLo, -ho, H, C_OUT); }
+      const oLo = yLo > 0.01 ? yLo : -SKIRT; if (H - oLo > 0.01) { if (sg > 0) strip(mb, sa, sb, ho, H, ho, oLo, C_OUT); else strip(mb, sa, sb, -ho, oLo, -ho, H, C_OUT); }   // الجدار الخارجيّ ينزل إلى أساس النفق
       if (yLo > 0.01) { if (sg > 0) strip(mb, sa, sb, ho, yLo, hi, yLo, C_PORT); else strip(mb, sa, sb, -hi, yLo, -ho, yLo, C_PORT); }   // بطن العتبة فوق الفتحة
     };
     for (const [a, b] of keepRanges(total, gaps)) {
@@ -170,6 +228,12 @@ export function buildTunnel(t, G = null) {
   }
   // السقف من الداخل والسطح من الخارج (لا يُبنيان حيث يمرّ النفق داخل نفق أعلى منه: يُرى هناك سقف الأعلى)
   for (const [a, b] of keepRanges(total, gT)) { strip(mb, a, b, hi, Hi, -hi, Hi, C_CEIL); strip(mb, a, b, -ho, H, ho, H, C_TOP); }
+  // بطن النفق (أسفل أساسه): يُغلق الجسم من تحت، فالنفق المرفوع عن الأرض لا يُرى جوفه من أسفله. ووجها بلاطة الأرضيّة عند الفوهتين.
+  strip(mb, 0, total, ho, -SKIRT, -ho, -SKIRT, C_OUT);
+  for (const end of [0, 1]) {
+    const sv = end ? total : 0, q0 = sweepPoint(p, sv, -ho, -SKIRT), q1 = sweepPoint(p, sv, ho, -SKIRT), q2 = sweepPoint(p, sv, ho, FL), q3 = sweepPoint(p, sv, -ho, FL);
+    if (end) mb.quad(q0, q1, q2, q3, C_OUT); else mb.quad(q1, q0, q3, q2, C_OUT);
+  }
   // إطار الفوهة: قائمتان وعتبة عليا أعرض وأعلى من جسم النفق قليلاً، يحدّان الفتحة ويستران حافة التلّ حولها — إلا فوهةً التحمت بنفق آخر
   const PD = 0.9, PO = 0.55, lip = 0.12, joined = (G && G.joined) || [false, false];
   for (const end of [0, 1]) {

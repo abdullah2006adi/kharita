@@ -333,7 +333,7 @@ if (vCutW.x > uTunBox.x && vCutW.x < uTunBox.z && vCutW.z > uTunBox.y && vCutW.z
   if (t < 0.0 || t > 1.0) continue;
   vec2 q = a + ab * t; if (length(vCutW.xz - q) > uTunA[i].w) continue;
   float ry = mix(uTunA[i].y, uTunB[i].y, t);
-  if (vCutW.y > ry + 0.12 && vCutW.y < ry + uTunB[i].w) discard;
+  if (vCutW.y > ry && vCutW.y < ry + uTunB[i].w) discard;
 }`);
   };
 }

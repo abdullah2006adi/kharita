@@ -445,7 +445,9 @@ export class GroundFx {
     const mx = dx / d, mz = dz / d, co = Math.abs(mx * fxh + mz * fzh), si = Math.sqrt(Math.max(0, 1 - co * co));
     const w = kind ? 0.25 * co + 0.6 * si : 0.42 * co + 0.8 * si;      // الأخدود: مجرى بعرض الإطار وعلى جانبيه حافتا الرمل المزاح (وفي الانزلاق الجانبي أعرض)
     // فوق التلال والمنحدرات: كل طرف من الأثر يأخذ ارتفاع الأرض تحته (opts.heightAt)، فيلتصق الأثر بالسفح ولا يغوص فيه ولا يطفو
-    const px = mz * w / 2, pz = -mx * w / 2, hA = this.opts.heightAt, up = 0.03, y0 = L.y === undefined ? y : L.y;
+    let px = mz * w / 2, pz = -mx * w / 2; const hA = this.opts.heightAt, up = 0.03, y0 = L.y === undefined ? y : L.y;
+    // العرض يُقاس على السطح لا في مسقطه: على سفحٍ جانبيّ حادّ يتمدّد العرض الأفقي على طول السفح أضعافاً، فيُقصَّر حتى يبقى الأثر بعرض الإطار
+    if (hA) { const dh = hA(x + px, z + pz, y) - hA(x - px, z - pz, y), sc = w / Math.hypot(w, dh); px *= sc; pz *= sc; }
     const l1 = [x + px, (hA ? hA(x + px, z + pz, y) : y) + up, z + pz], r1 = [x - px, (hA ? hA(x - px, z - pz, y) : y) + up, z - pz];
     const l0 = L.l || [L.x + px, (hA ? hA(L.x + px, L.z + pz, y0) : y0) + up, L.z + pz], r0 = L.r || [L.x - px, (hA ? hA(L.x - px, L.z - pz, y0) : y0) + up, L.z - pz];
     const k = kind ? Math.min(1, Math.max(0.15, power)) * Math.min(1, Math.max(0.5, 0.25 / w)) : sm(0.55, 0.95, co), ax = -2 * px, az = -2 * pz;   // اتجاه العرض مضروباً في العرض

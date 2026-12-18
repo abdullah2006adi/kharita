@@ -115,7 +115,7 @@ export function wallFrame(wl) {
 function buildWater(a, index, base, er) {
   const [w, d] = a.size, hw = w / 2, hd = d / 2, waves = !!a.waves, m = waves ? WAVE_AMP / WATER_OUT + 1.5 : 0.6, mb = new MeshBuilder();
   let geo = null;
-  if (base) { const g = areaGrid(a, drapeRes(a, m), m); geo = gridGeometry(g, drapeLift(a, g, gridHeights(a, g, base), base, 0.02), 1); }      // الماء على تضاريس: يُفرش على ما تحته
+  if (base) { const g = areaGrid(a, drapeRes(a, m), m); geo = gridGeometry(g, drapeLift(a, g, gridHeights(a, g, base), base, 0.02), 1, 0); }      // الماء على تضاريس: يُفرش على ما تحته
   else if (a.shape === 'circle') {
     const n = 72, rx = hw + m, rz = hd + m;
     for (let k = 0; k < n; k++) {
@@ -133,7 +133,8 @@ function buildWater(a, index, base, er) {
 /** soft: حدود مختلطة بما تحت المساحة (يقرّرها العالم من edge وما تحتها) */
 /** base(x, z): ارتفاع ما تحت المساحة من طبقات (تضاريس أدنى منها رتبةً) — تُفرش عليه؛ وبلا base تجلس على أرضٍ مستوية */
 /** er (اختياري): ما مُسح منها بالممحاة — { id: رقم قناعها (يُسقط به الظلّ ما مُسح), fade(x, z): معامل التضاريس قرب ما مُسح } */
-export function buildArea(a, index = 0, soft = false, base = null, er = null) {
+/** tol (اختياري): دقّة مطابقة المجسّم للسطح الناعم — 0 أثناء السحب في المحرّر (شبكةٌ خام سريعة، تُدقَّق عند التوقّف) */
+export function buildArea(a, index = 0, soft = false, base = null, er = null, tol = undefined) {
   if (a.type === 'water' && !(a.road && ROAD_PRESETS[a.road])) return buildWater(a, index, base, er);
   const erase = er && er.id ? { erase: er.id } : null;
   const RP = a.road && ROAD_PRESETS[a.road], RT = RP && ROAD_TYPES[RP.type];   // مساحة بنمط طريق: سطحه وخطوطه
@@ -153,7 +154,7 @@ export function buildArea(a, index = 0, soft = false, base = null, er = null) {
     mb.quad([-ew, 0, ed], [ew, 0, ed], [ew, 0, -ed], [-ew, 0, -ed], null, [[-ew / t, ed / t], [ew / t, ed / t], [ew / t, -ed / t], [-ew / t, -ed / t]]);
   }
   const cut = { cut: true };                                    // كل طبقة تنفتح داخل الأودية التي فوقها في الترتيب، وداخل أجواف الأنفاق
-  const mesh = new THREE.Mesh(grid ? gridGeometry(grid, hy, t) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut, ...erase }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...erase, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, dig ? 2 : hill ? 1 : 0] } : null) }));
+  const mesh = new THREE.Mesh(grid ? gridGeometry(grid, hy, t, tol) : mb.geometry(), RT ? surfaceMat(RT.tex, a.color || RT.color, 1, { layer: index, ...cut, ...erase }) : surfaceMat(G.tex, a.color || G.color, 1, { ...(groundOpts(G, !!a.color) || {}), layer: index, ...cut, ...erase, ...(sf ? { asoft: [hw, hd, a.shape === 'circle' ? 1 : 0, dig ? 2 : hill ? 1 : 0] } : null) }));
   if (sf) {
     mesh.renderOrder = layerOrder(index);                       // الشفاف يُرسم بترتيب طبقته فوق ما تحته
     if (ex) {                                                   // النقر يلتقط المساحة داخل حدّها فقط، لا شريطها الممتدّ خارجه
@@ -162,7 +163,7 @@ export function buildArea(a, index = 0, soft = false, base = null, er = null) {
     }
   }
   if (hill) mesh.castShadow = true;                             // التلّ يلقي ظله على ما حوله (وجدار الوادي على قاعه)
-  if (grid) { mesh.userData.grid = grid; mesh.userData.hy = hy; }  // منها يسأل العالم «ما ارتفاع الأرض هنا؟» (التلّ والوادي، والمسطّحة المفروشة على تضاريس)
+  if (grid) { mesh.userData.grid = grid; mesh.userData.hy = hy; mesh.userData.tile = t; }  // منها يسأل العالم «ما ارتفاع الأرض هنا؟» (التلّ والوادي، والمسطّحة المفروشة على تضاريس)
   if (hy) { let lo = Infinity, hi = -Infinity; for (let i = 0; i < hy.length; i++) { if (hy[i] < lo) lo = hy[i]; if (hy[i] > hi) hi = hy[i]; } mesh.userData.span = [lo, hi]; }
   if (RT && RT.marks && a.shape !== 'circle' && !grid) {                 // الخطوط على طول الضلع الأطول
     const along = w >= d, len = along ? w : d, wid = along ? d : w;

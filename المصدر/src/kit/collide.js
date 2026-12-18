@@ -218,7 +218,7 @@ export class Physics {
     const cell = this.grid.at(x, z);
     if (cell) for (let i = 0; i < cell.length; i++) {
       const it = cell[i]; if (it.gone || it.border || it.under || (car && it.push)) continue;   // أعمدة الجسر وعوارضها تحت سطحه: ليست أرضاً يُوقف عليها
-      if (it.roof && yMax < it.y1 - 0.05) continue;                    // سقف النفق ليس أرضاً لمن تحته
+      if (it.tun) continue;                                            // أرضيّة النفق وسطحه من مساره نفسه (world.groundY) لا من صناديقه: سطحٌ واحد ناعم، لا عتبة عند منعطفٍ صاعد
       if (it.t === 'surf') { const t = this._surfTop(it, x, z, yMax); if (t != null && t > best) best = t; continue; }
       if (!this._inside(it, x, z)) continue;
       const top = this._top(it, x, z); if (top <= yMax && top > best) best = top;
@@ -234,10 +234,15 @@ export class Physics {
     let hit = null;
     const note = (nx, nz, depth, item) => { if (!hit || depth > hit.depth) hit = { nx, nz, depth, item }; };
     for (let pass = 0; pass < 3; pass++) {
-      let moved = false;
+      let moved = false, tops = null;
       this.grid.each(a.x - a.r, a.z - a.r, a.x + a.r, a.z + a.r, (it) => {
         if (it.gone || it._p === this._stamp) return; it._p = this._stamp;
-        if (a.skipTun && it.tun && it.ref && it.ref._id === a.skipTun) return;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
+        if (it.tun && it.ref) {
+          if (a.skipTun && it.ref._id === a.skipTun) return;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
+          // ومن يقف على ظهر النفق: سطحُه الناعم (من مساره) أرضُه، وصناديقه — وهي مدرّجةٌ على المنحدر، يعلو كلٌّ منها عن السطح عند طرفه الأدنى — لا تصدّه
+          if (!tops) tops = this.world.tunnelTops(a.x, a.z, this._tops || (this._tops = []));
+          for (let k = 0; k < tops.length; k++) if (tops[k].id === it.ref._id && a.y >= tops[k].top - a.step - 0.1) return;
+        }
         if (a.y + a.h <= it.y0 || a.y >= it.y1) return;
         if (it.roof && a.y < it.y0) return;                             // من تحت سقف النفق لا يدفعه السقف جانباً (يحدّه ceilY من فوق)
         // من يقف على سطح الجسر لا تصدمه أعمدته ولا عوارضها التي تحته: على المنحدر الحادّ تعلو العارضةُ (صندوقها أفقي) سطحَ الطريق من جهتها المنخفضة،

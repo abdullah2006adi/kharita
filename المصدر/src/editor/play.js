@@ -45,6 +45,7 @@ export function startPlay(mode, at) {
   P.custom = at || null;
   const t = ed.tools[ed.tool]; if (t && t.exit) t.exit();
   if (document.activeElement) document.activeElement.blur();
+  ed.world.refineNow();                                 // ما بُني خاماً أثناء سحبٍ قبل لحظة: يُدقَّق قبل التجربة
   ed.playing = true; P.mode = mode; document.body.classList.add('playing');
   P.saved = { fov: ed.camera.fov, near: ed.camera.near };
   ed.world.layers.markers.visible = false; ed.helpers.visible = false; ed.world.setEditOnly(false);
@@ -247,14 +248,18 @@ function drive(dt) {
   // الأرض تحت السيارة في خمس نقاط على طولها: المصدّان والعجلتان والوسط. الحركة من العجلتين (قاعدة العجلات 2.7 م)،
   // وهيئة السيارة المرسومة جسمٌ صلب يستقرّ على أعلاها (عند أسفل منحدر حادّ يرتكز المصدّ فلا يدخل في الأرض)
   const D = [-2.2, -L2, 0, L2, 2.2], Gs = [];
-  const se = S.ground ? S.slope : clamp(S.vy / Math.max(hs, 1), -4, 4);     // ميل الأرض المتوقَّع (في الطيران: اتجاه الحركة)
+  const SMAX = 7;                                                           // أقصى ميلٍ يُعدّ سفحاً تسير عليه السيارة (≈ 82°) — ما فوقه جدار
+  const se = S.ground ? S.slope : clamp(S.vy / Math.max(hs, 1), -SMAX, SMAX);     // ميل الأرض المتوقَّع (في الطيران: اتجاه الحركة)
   for (const d of D) { const e = Math.max(S.y, S.y + se * d); Gs.push(gAt(S.x + fx * d, S.z + fz * d, e + 0.6 + CLR[2], e + 1 + step + CLR[2], S.ground ? undefined : S.y)); }   // (والقاعدة قد تنزل عن قمّة حادّة بقدر خلوص البطن)
   // فوق هوّة عند حافة لا تُحسب العيّنة: ولا ما هبط فجأة تحت خطّ الميل الحالي (طرف منحدر القفز: العجلتان الأماميتان خرجتا منه
   // والخلفيتان تحملان السيارة حتى تغادره، لا «منحدر نازل» وهميّ إلى الأرض البعيدة تحته)
-  const gC = Gs[2], gF = Gs[3], gB = Gs[1], ok = Gs.map((g, i) => Math.abs(g - gC) < 1 + 3 * Math.abs(D[i]) && (!S.ground || g > gC + se * D[i] - (0.6 + 1.2 * Math.abs(D[i]))));   // (الحافّة تُعرف والسيارة على الأرض، لا في الهبوط)
+  // «الأرض متّصلة» عند كل عيّنة: قريبةٌ من الخطّ المارّ بالوسط بميل السفح نفسه — لا من الأفق. فالسفح المستوي متّصلٌ مهما اشتدّ ميله
+  // (كان القياس من الأفق، فكل سفحٍ أشدّ من ~74° يُحسب جرفاً: يُصفَّر الميل وتستوي السيارة وترتجّ)، والجرف والجدار ما خرج عن ذلك الخطّ
+  const gC = Gs[2], gF = Gs[3], gB = Gs[1], plane = Math.abs(gF + gB - 2 * gC) < 0.5 + 0.2 * Math.abs(gF - gB), sK = plane ? (gF - gB) / C.L : (S.ground ? se : 0);
+  const ok = Gs.map((g, i) => Math.abs(g - gC - sK * D[i]) < 1 + 3 * Math.abs(D[i]) && (!S.ground || g > gC + se * D[i] - (0.6 + 1.2 * Math.abs(D[i]))));   // (الحافّة تُعرف والسيارة على الأرض، لا في الهبوط)
   const okF = ok[3], okB = ok[1];
   const gy = okF && okB ? Math.max(gC - CLR[2], (gF + gB) / 2) : gC;   // العجلتان على الأرض، وفوق قمّة أعلى من خلوص البطن (30 سم) ترتكز عليها
-  const sNow = clamp(okF && okB ? (gF - gB) / C.L : okF ? (gF - gC) / L2 : okB ? (gC - gB) / L2 : 0, -4, 4);
+  const sNow = clamp(okF && okB ? (gF - gB) / C.L : okF ? (gF - gC) / L2 : okB ? (gC - gB) / L2 : 0, -SMAX, SMAX);
   const kap = okF && okB ? (gF - 2 * gC + gB) / (L2 * L2) : 0;   // انحناء الأرض تحت السيارة (سالب فوق القمّة)
   // خطّ الارتكاز: يمرّ بنقطتين ولا تعلوه نقطة أخرى، وأدناها. العجلتان تلمسان الأرض، والمصدّان والبطن أعلى منها بـ 30 سم:
   // فلا يرتكز جسم السيارة عليها إلا إذا ارتفعت الأرض تحتها أكثر من ذلك (في المنحنى المقعّر تبقى العجلتان على السطح)
@@ -264,7 +269,7 @@ function drive(dt) {
     if (!ok[i] || !ok[j]) continue;
     const sl = (Gc[j] - Gc[i]) / (D[j] - D[i]), y0 = Gc[i] - sl * D[i];
     let fit = true; for (let k = 0; k < 5; k++) if (ok[k] && Gc[k] > y0 + sl * D[k] + 1e-3) { fit = false; break; }
-    if (fit && y0 < best) { best = y0; showY = Math.max(gy, y0); showS = clamp(sl, -4, 4); }
+    if (fit && y0 < best) { best = y0; showY = Math.max(gy, y0); showS = clamp(sl, -SMAX, SMAX); }
   }
   const free = S.y + S.vy * dt - 0.5 * GR * dt * dt;
   const stay = !S.ground ? free <= gy + 0.002                  // هبوط
@@ -303,8 +308,11 @@ function drive(dt) {
   const bs = -Math.tan(S.pitch); let dispY = S.ground || S.near ? Math.max(S.y, showY) : S.y;
   for (let k = 0; k < 5; k++) if (ok[k]) dispY = Math.max(dispY, Gs[k] - CLR[k] - D[k] * bs);
   // الميل الجانبي مع الأرض: فوق سفح التلّ تميل السيارة مع المنحدر
-  const yb = S.ground ? undefined : S.y, yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 1.1, true, yb), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 1.1, true, yb);
-  const tr = S.ground && Math.abs(yL - yR) > 0.06 && yL > S.y - 0.7 && yR > S.y - 0.7 ? clamp(Math.atan((yL - yR) / 1.84), -0.6, 0.6) : 0;
+  // وضع السيارة من عموديّ السطح تحتها: السفح المستوي (جانباه متناظران حول وسطه) تميل معه كلَّ ميله فتبقى عجلاتها الأربع عليه،
+  // ومقدار الميل الجانبي جيبُه = الميل الجانبي ÷ طول العمودي (يُدار حول محورها بعد أن مال أنفها مع السفح). والحافّة (جانبٌ يهوي) يؤخذ لها ميل الجانب الباقي
+  const yb = S.ground ? undefined : S.y, yL = ph.floorY(S.x + lx * 0.92, S.z + lz * 0.92, S.y + 3, true, yb), yR = ph.floorY(S.x - lx * 0.92, S.z - lz * 0.92, S.y + 3, true, yb);
+  let tr = 0;
+  if (S.ground && Math.abs(yL - yR) > 0.03) { const dL = yL - gC, dR = yR - gC, flat = Math.abs(dL + dR) < 0.35 + 0.18 * Math.abs(dL - dR), sL = flat ? (yL - yR) / 1.84 : (Math.abs(dL) < Math.abs(dR) ? dL : -dR) / 0.92; tr = clamp(Math.asin(sL / Math.hypot(1, sL, showS)), -1.36, 1.36); }
   S.roll = (S.roll || 0) + (tr - (S.roll || 0)) * Math.min(1, dt * 10);
   // في الماء تغوص السيارة بقدر عمقه، ويطشّ الماء عند اقتحامه
   S.sink = (S.sink || 0) + (Math.min(wd * 0.35, 0.42) - (S.sink || 0)) * Math.min(1, dt * 3);
