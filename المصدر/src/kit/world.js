@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { KINDS, GROUNDS, TUNNEL, tunnelFloor } from './format.js';
 import { RoadShape, buildRoad, DECK_H, DECK_T, pavedRoad } from './road.js';
-import { buildTunnel, tunnelPath, tunnelDims, tunnelPoints, ringPoint, CUT_TOL } from './tunnel.js';
+import { buildTunnel, tunnelPath, tunnelDims, tunnelPoints, ringPoint, pathY, CUT_TOL } from './tunnel.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
 import { LIBRARY } from './library.js';
@@ -223,6 +223,15 @@ export class World {
       const P = tunnelPoints(e); if (e.points) { e.from = [P[0][0], P[0][2]]; e.to = [P[P.length - 1][0], P[P.length - 1][2]]; }   // فوهتاه: أول نقطة وآخرها
       const p = tunnelPath(e), D = tunnelDims(e), y0 = (e.y || 0) + this.footY('walls', e), T = { e, p, y0, D, segs: [], cuts: [], G: { L: [], R: [], roof: [], joined: [false, false], lift: 0 } };
       for (const q of p.seg) { const r = { e, T, ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, ya: y0 + q.ya, yb: y0 + q.yb, ux: q.ux, uz: q.uz, len: q.len, ang: q.ang, s0: q.s0, th0: p.th[q.i], th1: p.th[q.i + 1], ho: D.ho, hi: D.hi, H: D.H, Hi: D.Hi }; T.segs.push(r); S.push(r); }
+      // ميل الأرضيّة عند كل وصلة: وسط ميلَي القطعتين (وصفرٌ إن اختلفت جهتاهما، فلا يتجاوز المنحنى طرفيه) — به تصير الأرضيّة متّصلة الميل فلا ارتجاج على الطلعة
+      {
+        const G = T.segs, sl = G.map((q) => (q.yb - q.ya) / (q.len || 1));
+        for (let i = 0; i < G.length; i++) {
+          const a = sl[i - 1], b = sl[i], c = sl[i + 1];
+          G[i].m0 = i === 0 ? b : (a * b <= 0 ? 0 : Math.sign(b) * Math.min(Math.abs((a + b) / 2), 3 * Math.min(Math.abs(a), Math.abs(b))));
+          G[i].m1 = i === G.length - 1 ? b : (b * c <= 0 ? 0 : Math.sign(b) * Math.min(Math.abs((b + c) / 2), 3 * Math.min(Math.abs(b), Math.abs(c))));
+        }
+      }
       // صناديق فتح الأرض: من المسار الأخشن، أعرضَ بقدر زيغه، وممدودةً عند زواياه لتملأ أركانها
       // عرض الفتح: جوف النفق + زيغ هذا الوتر عن المسار، ولا يتجاوز الجدار الخارجيّ أبداً (الفتحة أضيق من الجسم الذي يسدّها، وإلا رُئي ما تحت الأرض حولها)
       const CK = p.cut, CD = p.cutDev || [], hwMax = D.ho - 0.04;
@@ -294,8 +303,8 @@ export class World {
     for (let i = from; i < L.length; i++) {
       const q = L[i], rx = x - q.ax, rz = z - q.az, al = rx * q.ux + rz * q.uz; if (al < -q.ho * Math.abs(q.th0) || al > q.len + q.ho * Math.abs(q.th1)) continue;
       const ac = rz * q.ux - rx * q.uz; if (ac < -q.ho || ac > q.ho) continue;
-      const y0 = q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, al / q.len)), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
-      this._tAc = Math.abs(ac); this._tI = i; o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
+      const y0 = World.segY(q, al), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
+      this._tAc = Math.abs(ac); this._tI = i; this._tOv = Math.max(0, -al, al - q.len); o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
       return o;
     }
     return null;
@@ -349,6 +358,12 @@ export class World {
     return -dip;
   }
   /**
+   * ارتفاع أرضيّة النفق عند مسافة al من بداية القطعة: منحنى إرميت بين طرفيها بميلين متّصلين مع جارتيها.
+   * (المسار قطعٌ مستقيمة، فلو أُخذ الارتفاع خطّياً لانكسر الميل عند كل وصلة وارتجّت السيارة على الطلعة)
+   */
+  static segY(q, al) { return pathY(q, al); }
+
+  /**
    * جدار النفق الذي النقطة في جوفه: يُحسب من المسار نفسه لا من صناديق — فلا ينشأ «جدار في الهواء» عند منعطفٍ ولا عند منحدر.
    * يملأ out بـ { dx, dz, depth } ويعيده، أو null إن كانت حرّة (أو ليست في نفق).
    */
@@ -359,7 +374,7 @@ export class World {
     for (const q of T.segs) {
       const rx = x - q.ax, rz = z - q.az, al = rx * q.ux + rz * q.uz;
       if (al < -0.6 || al > q.len + 0.6) continue;
-      const yb = q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, al / q.len));
+      const yb = World.segY(q, al);
       if (y < yb + TUNNEL.floor - 0.9 || y > yb + q.Hi + 0.4) continue;         // ليس في ارتفاع جوف هذه القطعة
       const ac = rz * q.ux - rx * q.uz; if (Math.abs(ac) > q.ho + 2.5) continue;                 // بعيدةٌ عن هذه القطعة: لا شأن لها بها
       const side = ac >= 0 ? 1 : -1, d = Math.abs(ac) + r - q.hi;
@@ -432,9 +447,17 @@ export class World {
     }
     // النفق: من كان فيه (تحت سطحه الأعلى) أرضُه أرضيةُ النفق — والأرضُ التي يخترقها النفق أو تغطّيه (التلّ فوقه، الرمل حوله) ليست أرضاً له.
     // ومن كان فوقه فسطحُ النفق أرضٌ له إن برز عن الأرض
-    if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) {
-      if (yMax < t.top - 0.05) { if (T > t.F - 0.8) T = -Infinity; if (t.F <= yMax + 0.6 && t.F > best) best = t.F; }
-      else if (t.top > best) best = t.top;
+    if (this.tuns.length) {
+      // قطعتان متجاورتان تتداخلان عند الوصلة؛ أرضيّة النقطة من القطعة التي تحتويها حقّاً لا من جارتها الممتدّة فوقها (وإلا نشأت عتبة تُرتجّ عليها السيارة على الطلعة)
+      let fIn = -Infinity, fOut = -Infinity;
+      for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) {
+        if (yMax < t.top - 0.05) {
+          if (T > t.F - 0.8) T = -Infinity;
+          if (t.F <= yMax + 0.6) { if (this._tOv <= 0.001) { if (t.F > fIn) fIn = t.F; } else if (t.F > fOut) fOut = t.F; }
+        } else if (t.top > best) best = t.top;
+      }
+      const pick = fIn > -Infinity ? fIn : fOut;
+      if (pick > best) best = pick;
     }
     const g = Math.max(T, best);
     return g === -Infinity ? T0 : g;

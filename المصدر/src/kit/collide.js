@@ -1,3 +1,4 @@
+import { pathY } from './tunnel.js';
 // الاصطدام والأرضية: يُبنى من الخريطة مرة واحدة ثم تسأله اللعبة كل إطار
 import { Grid, clamp, DEG } from './util.js';
 import { getPrefab, prefabInfo } from './prefabs.js';
@@ -69,7 +70,7 @@ export class Physics {
       const cutsOf = (list, s0, s1) => { const c = [s0, s1]; for (const g of list || []) for (const v of [g[0], g[1]]) if (v > s0 + 0.05 && v < s1 - 0.05) c.push(v); return c.sort((x, y) => x - y); };
       for (const q of T.segs) {
         const dy = Math.abs(q.yb - q.ya), parts = Math.max(1, Math.ceil(dy / 0.8)), s = Math.sin(q.ang), c = Math.cos(q.ang);
-        const yAt = (sv) => q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, (sv - q.s0) / q.len));
+        const yAt = (sv) => pathY(q, sv - q.s0);   // أرضيّة النفق منحنىً ناعماً: صناديق الاصطدام على ارتفاعها نفسه، وإلا صارت عتبةً في الهواء
         // عند كل زاوية يطول الجدار الخارجيّ ويقصر الداخليّ بقدرٍ واحد (كما يلتقيان في المجسّم)، وإلا امتدّ الجدار الداخليّ عبر جوف النفق فصدم السيارة في الهواء
         const shCap = q.len * 0.45, exCap = Math.max(shCap, off * 0.5), lim = (v) => (v > 0 ? Math.min(v, shCap) : Math.max(v, -exCap));          // (th موجبٌ للانعطاف يساراً، ولا يتجاوز الامتداد نصف القطعة: المنعطف الحادّ يلتوي على نفسه)
         const S0 = q.s0, S1 = q.s0 + q.len, r0 = off * q.th0, r1 = off * q.th1;
