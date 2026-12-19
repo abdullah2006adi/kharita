@@ -39,6 +39,26 @@ export function tunnelSnap(x, z, skip) {
   return best;
 }
 /**
+ * فوهة نفقٍ قريبة من طرف طريق عند (x, z): { p: نقطة الفوهة (خارجها بقليل), h: ارتفاع الطريق فوق الأرض هناك ليلاقي أرضيّة النفق, u: اتجاه الدخول }
+ * أو null. الطريق الملتصق بالفوهة يصير وشارعَ النفق طريقاً واحداً (يأخذ النفق خطوطه وعرضه وسطحه)
+ */
+export function mouthSnap(x, z) {
+  const W = ed.world, lim = Math.max(4, mPerPx() * 16); let best = null, bd = Infinity;
+  for (const T of W.tunList || []) {
+    const p = T.p, n = p.n;
+    for (const [vi, end] of [[0, 0], [n - 1, 1]]) {
+      if (T.G && T.G.joined && T.G.joined[end]) continue;
+      const sg = end ? p.seg[p.seg.length - 1] : p.seg[0], ux = end ? -sg.ux : sg.ux, uz = end ? -sg.uz : sg.uz;
+      const dx = x - p.X[vi], dz = z - p.Z[vi], al = dx * ux + dz * uz, ac = dz * ux - dx * uz;
+      if (al > 3 || al < -lim * 1.5 || Math.abs(ac) > Math.max(T.D.hi, lim)) continue;
+      const d = Math.hypot(dx, dz); if (d >= bd) continue; bd = d;
+      const px = r2(p.X[vi] - ux * 0.05), pz = r2(p.Z[vi] - uz * 0.05), fl = T.y0 + p.Y[vi] + 0.1;
+      best = { T, end, p: [px, pz], h: Math.max(0, Math.round((fl - W.terrainY(px, pz)) * 2) / 2), u: [ux, uz] };
+    }
+  }
+  return best;
+}
+/**
  * يدمج النفق b في النفق a عند فوهةٍ التحمتا فيها (aEnd: نهاية a أم بدايته · bStart: بداية b أم نهايته) فيصيران نفقاً واحداً بمسار واحد.
  * يعيد a (وقد حُذف b من الخريطة)
  */

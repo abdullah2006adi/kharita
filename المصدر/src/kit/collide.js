@@ -1,4 +1,4 @@
-import { pathY } from './tunnel.js';
+import { pathY, pathAt, ringPoint, keepRanges, SKIRT } from './tunnel.js';
 // الاصطدام والأرضية: يُبنى من الخريطة مرة واحدة ثم تسأله اللعبة كل إطار
 import { Grid, clamp, DEG } from './util.js';
 import { getPrefab, prefabInfo } from './prefabs.js';
@@ -19,6 +19,27 @@ function clipF(P, n, f, out) {
     fa = fb;
   }
   return m;
+}
+
+/**
+ * قطعة جدار نفق: مضلّع رباعي (X, Z بالترتيب Ia, Ib, Ob, Oa) بأضلاعه واتجاهاتها وعموديّاتها الخارجة. r0/r1: طرفاها a/b وجهان حقيقيان
+ * (حافّة فتحة أو فوهة) لا وصلة مع جارة. يعيد null إن كان ملتوياً (غير محدّب) — ركنٌ داخليّ انطوى في منعطف أضيق من عرض النفق
+ */
+function tunnelQuad(ref, T, sa, sb, yLo, X, Z, r0, r1) {
+  let sgn = 0;
+  for (let k = 0; k < 4; k++) {
+    const a = k, b = (k + 1) & 3, c = (k + 2) & 3, cr = (X[b] - X[a]) * (Z[c] - Z[b]) - (Z[b] - Z[a]) * (X[c] - X[b]);
+    if (Math.abs(cr) < 1e-9) continue; const sg = cr > 0 ? 1 : -1; if (!sgn) sgn = sg; else if (sg !== sgn) return null;
+  }
+  if (!sgn) return null;
+  const gx = (X[0] + X[1] + X[2] + X[3]) / 4, gz = (Z[0] + Z[1] + Z[2] + Z[3]) / 4, E = [], N = [], L = [];
+  for (let e = 0; e < 4; e++) {
+    const b = (e + 1) & 3; let ex = X[b] - X[e], ez = Z[b] - Z[e]; const l = Math.hypot(ex, ez);
+    if (l < 1e-6 && (e === 0 || e === 2)) return null;
+    ex /= l || 1; ez /= l || 1; let nx = ez, nz = -ex; if ((gx - X[e]) * nx + (gz - Z[e]) * nz > 0) { nx = -nx; nz = -nz; }
+    E.push(ex, ez); N.push(nx, nz); L.push(l);
+  }
+  return { t: 'tq', ref, tun: true, T, sa, sb, yLo, X, Z, E, N, L, r0, r1, pv: null, nx: null };
 }
 
 export class Physics {
@@ -62,29 +83,41 @@ export class Physics {
       }
       if (!wl.tunnel) { addBox(f.cx, f.cz, f.len / 2, wl.thick / 2, f.ang, y0, y0 + wl.height, { ref: wl }); continue; }
     }
-    // الأنفاق: لكل قطعة مستقيمة من مسار النفق جداران يصدّان من الداخل والخارج (إلا حيث انفتحا لنفقٍ يقطعه)، وأرضيته وسقفه بلاطتان
-    // (يُوقف على سطحه إن برز عن الأرض، ويُصدم بحافّة أرضيته إن علت). القطعة المائلة تُقسم قطعاً قصيرة، كلٌّ على ارتفاعها
+    // الأنفاق: يُصدَم بها بما يُرسم منها فقط — جداراها مضلّعاتٍ بالرؤوس نفسها، وإطار الفوهة، وطرف بلاطة الأرضيّة عند الفوهة (حيث ترتفع عن الأرض).
+    // أمّا الأرضيّة والسقف والظهر فسطوحٌ ناعمة من المسار نفسه (world.groundY و ceilY): لا صناديق مدرّجة تصير عتبةً في الهواء على الطلعة أو في الملتقى
     for (const T of w.tunList || []) {
-      const wl = T.e, p = T.p, TW = TUNNEL.wall, { ho, H } = T.D, off = ho - TW / 2, G = T.G || {};
-      const inGap = (list, sa, sb) => { for (const g of list || []) if (sa >= g[0] - 0.01 && sb <= g[1] + 0.01 && !(g[2] < T.D.Hi - 0.15)) return true; return false; };
-      const cutsOf = (list, s0, s1) => { const c = [s0, s1]; for (const g of list || []) for (const v of [g[0], g[1]]) if (v > s0 + 0.05 && v < s1 - 0.05) c.push(v); return c.sort((x, y) => x - y); };
-      for (const q of T.segs) {
-        const dy = Math.abs(q.yb - q.ya), parts = Math.max(1, Math.ceil(dy / 0.8)), s = Math.sin(q.ang), c = Math.cos(q.ang);
-        const yAt = (sv) => pathY(q, sv - q.s0);   // أرضيّة النفق منحنىً ناعماً: صناديق الاصطدام على ارتفاعها نفسه، وإلا صارت عتبةً في الهواء
-        // عند كل زاوية يطول الجدار الخارجيّ ويقصر الداخليّ بقدرٍ واحد (كما يلتقيان في المجسّم)، وإلا امتدّ الجدار الداخليّ عبر جوف النفق فصدم السيارة في الهواء
-        const shCap = q.len * 0.45, exCap = Math.max(shCap, off * 0.5), lim = (v) => (v > 0 ? Math.min(v, shCap) : Math.max(v, -exCap));          // (th موجبٌ للانعطاف يساراً، ولا يتجاوز الامتداد نصف القطعة: المنعطف الحادّ يلتوي على نفسه)
-        const S0 = q.s0, S1 = q.s0 + q.len, r0 = off * q.th0, r1 = off * q.th1;
-        const piece = (sa, sb, lat, hw, y0, y1, extra) => { const m = (sa + sb) / 2 - q.s0, hl = (sb - sa) / 2; if (hl < 0.02) return; addBox(q.ax + q.ux * m + lat * s, q.az + q.uz * m + lat * c, hl, hw, q.ang, y0, y1, { ref: wl, tun: true, ...extra }); };
-        for (let k = 0; k < parts; k++) {
-          const a = S0 + (S1 - S0) * k / parts, b = S0 + (S1 - S0) * (k + 1) / parts, lo = Math.min(yAt(a), yAt(b)), hi = Math.max(yAt(a), yAt(b));
-          for (const [sg, list] of [[1, G.L], [-1, G.R]]) {
-            const a2 = k === 0 ? a + lim(sg * r0) : a, b2 = k === parts - 1 ? b - lim(sg * r1) : b;
-            const C = cutsOf(list, a2, b2); for (let j = 0; j < C.length - 1; j++) if (!inGap(list, C[j], C[j + 1])) piece(C[j], C[j + 1], -sg * off, TW / 2, lo, hi + H);
+      const wl = T.e, p = T.p, { ho, H } = T.D, G = T.G || {};
+      // الجداران: «ما يُرسم هو ما يُصدَم» — كل قطعة جدار مضلّعٌ رباعيٌّ بالرؤوس نفسها التي يُرسم بها (ringPoint بين رأسَي القطعة، وفتحات الملتقى نفسها G،
+      // والعتبة فوق فتحة نفقٍ أوطأ)، وعلوّها يتبع الأرضيّة الناعمة عند موضع السيارة. فلا جدارَ في الهواء حيث لا جدار مرسوماً — عند منعطفٍ أو ملتقى
+      // أو طلعة، من داخل النفق ومن خارجه — ولا جدارَ مرسوماً يُعبَر. وما كان قبلها: صناديق مدرّجة خارج الجوف، وبُعدٌ عن محور نفقٍ واحد داخله
+      const { hi: hI, Hi: HI } = T.D;
+      for (const [sg, gaps] of [[1, G.L || []], [-1, G.R || []]]) {
+        const runs = keepRanges(p.total, gaps).map((g) => [g[0], g[1], 0]);
+        for (const g of gaps) if (g[2] !== undefined && g[2] < HI - 0.15) runs.push([Math.max(0, g[0]), Math.min(p.total, g[1]), g[2]]);   // عتبة فوق فتحة نفقٍ أوطأ
+        for (const [a, b, yLo] of runs) {
+          if (b - a < 1e-4) continue;
+          const A = pathAt(p, a), Z = pathAt(p, b); let prev = null;
+          for (let i = A.i; i <= Z.i; i++) {
+            const s0 = i === A.i ? a : p.S[i], s1 = i === Z.i ? b : p.S[i + 1]; if (s1 - s0 < 1e-5) continue;
+            const P = (s, o) => { const tt = clamp((s - p.S[i]) / Math.max(1e-6, p.S[i + 1] - p.S[i]), 0, 1), u = ringPoint(p, i, o, 0), v = ringPoint(p, i + 1, o, 0); return [u[0] + (v[0] - u[0]) * tt, u[2] + (v[2] - u[2]) * tt]; };
+            const Ia = P(s0, sg * hI), Ib = P(s1, sg * hI), Ob = P(s1, sg * ho), Oa = P(s0, sg * ho);
+            const it = tunnelQuad(wl, T, s0, s1, yLo, [Ia[0], Ib[0], Ob[0], Oa[0]], [Ia[1], Ib[1], Ob[1], Oa[1]], s0 === a, s1 === b);
+            if (!it) { prev = null; continue; }                 // ركنٌ ملتوٍ (نفقٌ أعرض من قطر منعطفه): لا يُرسم سليماً ولا يُصدم به
+            if (prev && !prev.r1) { prev.nx = it; it.pv = prev; }
+            prev = it; items.push(it); grid.insert(it, Math.min(...it.X), Math.min(...it.Z), Math.max(...it.X), Math.max(...it.Z));
           }
-          const w0 = k === 0 ? a - Math.min(Math.abs(r0), exCap) : a, w1 = k === parts - 1 ? b + Math.min(Math.abs(r1), exCap) : b;    // السقف والأرضية بلاطتان تملآن الركن من الجهتين
-          const CR = cutsOf(G.roof, w0, w1); for (let j = 0; j < CR.length - 1; j++) if (!inGap(G.roof, CR[j], CR[j + 1])) piece(CR[j], CR[j + 1], 0, ho, hi + H - TUNNEL.roof, hi + H, { roof: true });
-          piece(w0, w1, 0, ho, lo - 0.6, lo + TUNNEL.floor);
         }
+      }
+      // إطار الفوهة (قائمتاه وعتبته العليا) كما يُرسم: صناديق بمقاساته — إلا فوهةً التحمت بنفق آخر
+      const PD = 0.9, PO = 0.55, lip = 0.12, joined = G.joined || [false, false];
+      for (const end of [0, 1]) {
+        if (joined[end]) continue;
+        const sgm = p.seg[end ? p.seg.length - 1 : 0], vi = end ? p.n - 1 : 0, dir = end ? -1 : 1, yb = T.y0 + p.Y[vi];
+        const cx = p.X[vi] + sgm.ux * dir * (PD / 2 - 0.15), cz = p.Z[vi] + sgm.uz * dir * (PD / 2 - 0.15), nx = sgm.uz, nz = -sgm.ux;
+        for (const sz of [1, -1]) { const o = sz * (hI - lip + ho + PO) / 2; addBox(cx + nx * o, cz + nz * o, PD / 2, (ho + PO - (hI - lip)) / 2, sgm.ang, yb - SKIRT, yb + HI - lip, { ref: wl, tun: true, portal: true }); }
+        addBox(cx, cz, PD / 2, ho + PO, sgm.ang, yb + HI - lip, yb + H, { ref: wl, tun: true, roof: true, portal: true });   // (إفريزها فوق الظهر لا يعثر به من يسير على ظهر النفق)
+        // وجه بلاطة الأرضيّة عند الفوهة (رقيقٌ خارجها، كما يُرسم): يصدّ من يأتي من خارج النفق وأرضيّته أعلى منه بأكثر من درجة؛ ومن في جوف النفق لا يصدّه (skipTun)
+        addBox(p.X[vi] - sgm.ux * dir * 0.15, p.Z[vi] - sgm.uz * dir * 0.15, 0.15, hI - lip, sgm.ang, yb - SKIRT, yb + TUNNEL.floor, { ref: wl, tun: true });
       }
     }
     for (const o of map.objects) {
@@ -237,8 +270,10 @@ export class Physics {
       let moved = false, tops = null;
       this.grid.each(a.x - a.r, a.z - a.r, a.x + a.r, a.z + a.r, (it) => {
         if (it.gone || it._p === this._stamp) return; it._p = this._stamp;
-        if (it.tun && it.ref) {
-          if (a.skipTun && it.ref._id === a.skipTun) return;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
+        if (it.t === 'tq') { const r = this._tqPush(it, a); if (r) { a.x += r.nx * r.push; a.z += r.nz * r.push; moved = true; note(r.nx, r.nz, r.push, it); } return; }
+        if (it.tun && it.ref && !it.portal) {
+          // أرضيّة النفق وسقفه (بلاطتان مدرّجتان على المنحدر) لا تصدّان من في جوفه — وفي الملتقى قد يكون في جوف نفقين معاً
+          const sk = a.skipTun; if (sk && (typeof sk === 'string' ? it.ref._id === sk : sk.has(it.ref._id))) return;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
           // ومن يقف على ظهر النفق: سطحُه الناعم (من مساره) أرضُه، وصناديقه — وهي مدرّجةٌ على المنحدر، يعلو كلٌّ منها عن السطح عند طرفه الأدنى — لا تصدّه
           if (!tops) tops = this.world.tunnelTops(a.x, a.z, this._tops || (this._tops = []));
           for (let k = 0; k < tops.length; k++) if (tops[k].id === it.ref._id && a.y >= tops[k].top - a.step - 0.1) return;
@@ -327,4 +362,55 @@ export class Physics {
 
   /** يعيد الأجسام الخفيفة المصدومة إلى أماكنها */
   reset() { for (const it of this.items) it.gone = false; }
+
+  /**
+   * دائرة الجسم مع قطعة جدار نفق (مضلّع رباعي: داخلي Ia→Ib، طرف b، خارجي Ob→Oa، طرف a). يعيد { nx, nz, push } أو null.
+   * · علوّ الجدار عند موضع الجسم من أرضيّة النفق هناك: يُصعد فوقه من على ظهر النفق، ويُمرّ تحت العتبة من النفق الأوطأ.
+   * · طرفا القطعة اللذان تشاركهما جارتها ليسا وجهين، ورأساهما يصدّان فقط في الزاوية البارزة (لا «ركن خفيّ» يعثر فيه من ينزلق على الجدار).
+   * · الجسم الذي دخل في سماكة الجدار يُردّ من الجهة التي دخل منها (من سرعته a.vx, a.vz): فالسريع لا يعبر الجدار ولا يُقذف إلى خلفه.
+   */
+  _tqPush(it, a) {
+    const X = it.X, Z = it.Z, N = it.N, E = it.E, L = it.L, r = a.r;
+    let inside = true; const D = this._tqD || (this._tqD = [0, 0, 0, 0]);
+    for (let e = 0; e < 4; e++) { D[e] = (a.x - X[e]) * N[2 * e] + (a.z - Z[e]) * N[2 * e + 1]; if (D[e] > r) return null; if (D[e] > 0) inside = false; }
+    // علوّ الجدار عند موضع الجسم
+    const u = clamp(((a.x - X[0]) * E[0] + (a.z - Z[0]) * E[1]) / Math.max(1e-6, L[0]), 0, 1), s = it.sa + (it.sb - it.sa) * u, fl = it.T.y0 + it.T.p.yLin(s);
+    const yBot = it.yLo > 0.01 ? fl + it.yLo : fl - SKIRT, yTop = fl + it.T.D.H;
+    if (a.y + a.h <= yBot || yTop <= a.y + a.step) return null;
+    let nx, nz, push;
+    if (!inside) {
+      let best = Infinity, be = -1, bt = 0, cx = 0, cz = 0;
+      for (let e = 0; e < 4; e++) {
+        const t = clamp((a.x - X[e]) * E[2 * e] + (a.z - Z[e]) * E[2 * e + 1], 0, L[e]), px = X[e] + E[2 * e] * t, pz = Z[e] + E[2 * e + 1] * t, d2 = (a.x - px) * (a.x - px) + (a.z - pz) * (a.z - pz);
+        if (d2 < best) { best = d2; be = e; bt = t; cx = px; cz = pz; }
+      }
+      if (best >= r * r) return null;
+      const at0 = bt <= 1e-6, at1 = bt >= L[be] - 1e-6, vtx = at0 ? be : at1 ? (be + 1) & 3 : -1;
+      if ((be === 1 && !it.r1 || be === 3 && !it.r0) && vtx < 0) return null;   // داخل الطرف المشترك: جارتها هي الجدار هناك
+      if (vtx >= 0) {
+        // رأسٌ في وصلةٍ مع الجارة: يصدّ فقط إن لم يكن الجسم أمام وجه الجارة (الزاوية بارزة نحوه)
+        const nb = vtx === 1 || vtx === 2 ? (it.r1 ? null : it.nx) : (it.r0 ? null : it.pv);
+        if (nb) {
+          let dx, dz;
+          if (vtx === 1) { dx = nb.E[0]; dz = nb.E[1]; } else if (vtx === 2) { dx = -nb.E[4]; dz = -nb.E[5]; } else if (vtx === 0) { dx = -nb.E[0]; dz = -nb.E[1]; } else { dx = nb.E[4]; dz = nb.E[5]; }
+          if ((a.x - X[vtx]) * dx + (a.z - Z[vtx]) * dz > 0) return null;
+        }
+      }
+      const d = Math.sqrt(best);
+      if (d > 1e-9) { nx = (a.x - cx) / d; nz = (a.z - cz) / d; } else { nx = N[2 * be]; nz = N[2 * be + 1]; }
+      push = r - d;
+    } else {
+      // في سماكة الجدار: يُردّ من الوجه الذي دخل منه (أوّل ما يقطعه المسار رجوعاً)، وإن لم تُعرف سرعته فمن أقرب وجه
+      const vx = a.vx || 0, vz = a.vz || 0, fast = vx * vx + vz * vz > 0.25; let pick = -1, bt = Infinity;
+      for (let e = 0; e < 4; e++) {
+        if ((e === 1 && !it.r1) || (e === 3 && !it.r0)) continue;
+        const vn = vx * N[2 * e] + vz * N[2 * e + 1];
+        if (fast) { if (vn < -1e-3) { const t = D[e] / vn; if (t < bt) { bt = t; pick = e; } } }
+        else if (pick < 0 || D[e] > D[pick]) pick = e;
+      }
+      if (pick < 0) for (let e = 0; e < 4; e++) if (!((e === 1 && !it.r1) || (e === 3 && !it.r0)) && (pick < 0 || D[e] > D[pick])) pick = e;
+      nx = N[2 * pick]; nz = N[2 * pick + 1]; push = r - D[pick];
+    }
+    return push > 1e-5 ? { nx, nz, push } : null;
+  }
 }

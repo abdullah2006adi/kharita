@@ -215,6 +215,8 @@ export function pick(ray, opts = {}) {
   let flat = null; const layer = (kind, e, t) => { const r = w.rankOf(e); if (!flat || r > flat.r) flat = { kind, e, t, r }; };
   const gt = ray.direction.y < -1e-6 ? -ray.origin.y / ray.direction.y : null, gx = gt === null ? 0 : ray.origin.x + ray.direction.x * gt, gz = gt === null ? 0 : ray.origin.z + ray.direction.z * gt;
   const areaHits = [];
+  // الطبقة المقفلة أو المخفيّة (نافذة الطبقات) لا تُلتقط: النقر يمرّ إلى ما تحتها
+  const solo = m.roads.some((r) => r._solo) || m.areas.some((a) => a._solo), off = (e) => e._lock || e._hide || (solo && !e._solo);
   for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {
@@ -224,6 +226,7 @@ export function pick(ray, opts = {}) {
         if (!best || best.e !== e) { const cv = pathCurve(e.points, e.loop); for (let q = 0; q <= 40; q++) { const p = cv.getPoint(q / 40); const tt = _v.copy(p).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(p) < 0.9) { take(kind, e, tt); break; } } }
         continue;
       }
+      if (kind === 'areas' && off(e)) continue;
       if (kind === 'areas') {                                            // سطح المساحة نفسها (تلّاً أو وادياً أو مفروشةً على ما تحتها)، أو أحد أجزائها المدمجة
         let t = areaHit(w, e, ray, gt, gx, gz); const P = e.parts;
         if (P) {
@@ -247,7 +250,7 @@ export function pick(ray, opts = {}) {
   if (!opts.only || opts.only.includes('roads')) {
     _rc.ray.copy(ray); _rc.near = 0; _rc.far = Infinity;
     for (const r of m.roads) {
-      if (opts.skip === r) continue;
+      if (opts.skip === r || off(r)) continue;
       const v = w.viewOf(r); if (!v || !v.obj) continue;
       const mesh = v.obj.children[0]; if (!mesh) continue; const hit = _rc.intersectObject(mesh, false)[0];
       if (!hit || (r.erase && w.erasedAt(r, hit.point.x, hit.point.z))) continue;

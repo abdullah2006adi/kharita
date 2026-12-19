@@ -40,6 +40,7 @@ function spawn() {
   } else P.W = { x: p.x, y, z: p.z, vx: 0, vz: 0, vy: 0, yaw: p.h, pitch: -0.05, ground: true, eye: y + 1.62 };
 }
 
+const _skip = new Set();      // الأنفاق التي في جوفها السيارة أو الماشي (يُعاد استعماله كل خطوة)
 export function startPlay(mode, at) {
   if (ed.playing) return;
   P.custom = at || null;
@@ -220,7 +221,8 @@ function drive(dt) {
   S.h += S.yr * dt; S.x += S.vx * dt; S.z += S.vz * dt;
   // الاصطدام: دائرتان أمامية وخلفية كما في اللعبة (والطريق الذي تسير عليه السيارة لا يصدّها منحدره، فتصعد الجسر)
   for (const sg of [1, -1]) {
-    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.ground ? S.y + 1.25 * sg * clamp(S.slope, -3, 3) : S.y, r: 1.05, h: 1.4, step: 0.45, car: true, on: onRoad }, ax = a.x, az = a.z;   // على المنحدر: ارتفاع السيارة عند الدائرة نفسها
+    const a = { x: S.x + Math.sin(S.h) * 1.25 * sg, z: S.z + Math.cos(S.h) * 1.25 * sg, y: S.ground ? S.y + 1.25 * sg * clamp(S.slope, -3, 3) : S.y, r: 1.05, h: 1.4, step: 0.45, car: true, on: onRoad, vx: S.vx, vz: S.vz }, ax = a.x, az = a.z;   // على المنحدر: ارتفاع السيارة عند الدائرة نفسها
+    a.skipTun = ed.world.tunnelsAt(a.x, a.z, a.y, _skip);              // بلاطتا أرضيّة النفق وسقفه لا تصدّان من في جوفه (وجدرانه تصدّ بالرؤوس التي تُرسم بها، كما في اللعبة)
     const hit = ph.collide(a, onPush); if (!hit) continue;
     S.x += a.x - ax; S.z += a.z - az;
     if (hit.depth > 0.011) {
@@ -382,7 +384,7 @@ function walk(dt) {
   W.vx += ((fx * f - fz * s) * sp - W.vx) * k; W.vz += ((fz * f + fx * s) * sp - W.vz) * k;
   const onRoadW = W.ground ? ed.world.roadUnder(W.x, W.z, W.y) : null;
   W.x += W.vx * dt; W.z += W.vz * dt;
-  const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5, on: onRoadW }; ph.collide(a); W.x = a.x; W.z = a.z;
+  const a = { x: W.x, z: W.z, y: W.y, r: 0.32, h: 1.78, step: 0.5, on: onRoadW, vx: W.vx, vz: W.vz, skipTun: ed.world.tunnelsAt(W.x, W.z, W.y, _skip) }; ph.collide(a); W.x = a.x; W.z = a.z;
   if (P.bodies && P.bodies.list.length) { const r = P.bodies.hit({ x: W.x, z: W.z, r: 0.32, y0: W.y, y1: W.y + 1.78, vx: W.vx, vz: W.vz, b0: 0.05, b1: 0.55 }, 75); if (r) { W.x += r.dx; W.z += r.dz; } }   // يركل الخفيف ويصدّه الثقيل
   if (W.ground && K.brake) { W.vy = 7.1; W.ground = false; K.brake = ed.touch ? 0 : K.brake; }
   const gy = ph.floorY(W.x, W.z, W.y + 0.5, false, W.y), free = W.y + W.vy * dt - 0.5 * G * dt * dt;

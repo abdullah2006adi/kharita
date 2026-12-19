@@ -19,6 +19,7 @@ export function mkEvent(e, st) {
 }
 const tool = () => ed.tools[ed.tool];
 /** Ctrl مضغوطاً في أداةٍ غير «تحريك»: الماوس يعمل مؤقتاً أداةَ تحريكٍ واختيار (والحدث يصلها بلا Ctrl: نقرةٌ تختار، وسحبٌ يحرّك) */
+let wheelAcc = 0;      // ما تجمّع من تمرير ناعم مع Ctrl والممحاة مفتوحة
 const ctrlOn = (e) => (e.ctrlKey || e.metaKey) && e.pointerType !== 'touch' && !!ed.tools.select && ed.tool !== 'select' && ed.tool !== 'pickstart';
 const evOf = (e, st, via) => { const ev = mkEvent(e, st); if (via) ev.ctrl = false; return ev; };
 let hoverVia = false;
@@ -67,6 +68,7 @@ export function initInput() {
       if (e.pointerType === 'mouse') {
         const via = ctrlOn(e), t = via ? ed.tools.select : tool();
         if (via !== hoverVia) { hoverVia = via; const o = via ? tool() : ed.tools.select; if (via) { if (o.ghost) o.ghost.visible = false; if (o.ringObj) o.ringObj.visible = false; } else if (o.exit) o.exit(); ed.invalidate(); }
+        if (via && tool().ringObj && tool().ringObj.visible) { tool().ringObj.visible = false; ed.invalidate(); }
         if (t && t.hover) t.hover(evOf(e, null, via));
       }
       return;
@@ -98,6 +100,15 @@ export function initInput() {
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   cv.addEventListener('wheel', (e) => {
     if (ed.playing) return; e.preventDefault();
+    // Ctrl مع العجلة والممحاة مفتوحة: تكبير فرشاتها وتصغيرها (لا تقريب الكاميرا)، وتظهر دائرتها بحجمها الجديد تحت المؤشّر
+    // (المفتاح مضغوطٌ بالفعل: حركة القرص على لوحة اللمس تصل عجلةً معها ctrlKey دون المفتاح، وتلك تقريبٌ للكاميرا كما كانت.
+    //  ودرجة العجلة العادية خطوة واحدة، والتمرير الناعم يُجمع حتى يبلغ خطوة)
+    const K = ed.keys;
+    if (ed.tool === 'erase' && (e.ctrlKey || e.metaKey) && (K.ControlLeft || K.ControlRight || K.MetaLeft || K.MetaRight)) {
+      const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; let n = 0;
+      if (Math.abs(d) >= 50) { n = Math.sign(d); wheelAcc = 0; } else { wheelAcc += d; n = Math.trunc(wheelAcc / 50); wheelAcc -= n * 50; }
+      const T = ed.tools.erase; T.ring({ ray: rayAt(e.clientX, e.clientY) }); T.resize(-n); return;
+    }
     const dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY, f = Math.exp(Math.max(-120, Math.min(120, dy)) * 0.0016);
     const at = planeHit(rayAt(e.clientX, e.clientY), rig.g.target.y), nd = Math.max(4, Math.min(2600, rig.g.dist * f)), k = nd / rig.g.dist;
     if (at && at.distanceTo(rig.g.target) < rig.g.dist * 3) rig.g.target.set(at.x + (rig.g.target.x - at.x) * k, rig.g.target.y, at.z + (rig.g.target.z - at.z) * k);

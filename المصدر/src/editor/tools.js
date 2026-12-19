@@ -16,8 +16,8 @@ export function roadProps(D) {
   return r;
 }
 import { wallSnap, roadTip } from './handles.js';
-import { tunnelSnap, mergeTunnels, absHeights, rebase, syncMouths, tunnelBase } from './tunnels.js';
-import { eraseTool } from './erase.js';
+import { tunnelSnap, mergeTunnels, absHeights, rebase, syncMouths, tunnelBase, mouthSnap } from './tunnels.js';
+import { eraseTool, erasable } from './erase.js';
 
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mPerPx = () => rig.dist * 0.93 / Math.max(300, innerHeight);
@@ -108,6 +108,45 @@ function nearRoadEnd(x, z) {
   }
   return null;
 }
+/**
+ * طرفا طريقٍ رُسم: إن وقع طرفٌ عند فوهة نفق التصق بها (ويصير وشارعُ النفق طريقاً واحداً)، وإن وقع على طريق آخر وصل إلى محوره وبارتفاعه.
+ * first/last: أيّ الطرفين يُفحص. يعيد true إن التصق طرفٌ بفوهة نفق
+ */
+function joinEnds(r, first, last) {
+  let mouth = false, road = false;
+  for (const [use, i] of [[first, 0], [last, r.points.length - 1]]) {
+    if (!use) continue; const p = r.points[i], m = mouthSnap(p[0], p[2]);
+    if (m) { p[0] = m.p[0]; p[2] = m.p[1]; p[1] = m.h; mouth = true; continue; }
+    const on = roadOn(p[0], p[2], r); if (on) { p[0] = on.p[0]; p[2] = on.p[1]; p[1] = on.y; road = true; }
+  }
+  if (mouth) toast('التصق الطريق بفوهة النفق: صار هو وشارعُ النفق طريقاً واحداً (بخطوطه وعرضه)');
+  else if (road) toast('وصل الطريق إلى الطريق الآخر فصار تقاطعاً');
+  return mouth;
+}
+/** أطراف الطرق القريبة من (x, z): { road, atStart, p, y (ارتفاعه فوق الأرض), out (اتجاه الخروج من الطرف) } */
+function roadEndsNear(x, z) {
+  const out = [];
+  for (const r of ed.map.roads) {
+    if (r.closed || r.points.length < 2 || r._lock) continue; const P = r.points, n = P.length, lim = Math.max(r.width * 0.6, 5, mPerPx() * 14);
+    for (const [atStart, a, b] of [[true, P[0], P[1]], [false, P[n - 1], P[n - 2]]]) {
+      if (Math.hypot(a[0] - x, a[2] - z) >= lim) continue;
+      const ox = a[0] - b[0], oz = a[2] - b[2], l = Math.hypot(ox, oz) || 1;
+      out.push({ road: r, atStart, p: [a[0], a[2]], y: a[1], out: [ox / l, oz / l] });
+    }
+  }
+  return out;
+}
+/** الطريق الذي تقع (x, z) على سطحه (الأعلى ترتيباً): نقطة محوره هناك وارتفاعه فوق الأرض — منه يتفرّع طريق جديد أو إليه يصل. skip: الطريق نفسه */
+function roadOn(x, z, skip) {
+  let best = null;
+  for (const r of ed.map.roads) {
+    if (r === skip || r.merge || r._lock || r._hide) continue; const sh = ed.world.shapeOf(r); if (!sh || sh.river) continue;
+    const loc = sh.locate(x, z, sh.hw); if (!loc || Math.abs(loc.d) > sh.hw) continue;
+    const rk = ed.world.rankOf(r); if (best && rk <= best.rk) continue;
+    best = { road: r, rk, p: [r2(loc.cx), r2(loc.cz)], y: Math.max(0, Math.round((loc.y - ed.world.terrainY(loc.cx, loc.cz)) * 2) / 2) };
+  }
+  return best;
+}
 const roadTool = {
   id: 'road', name: 'طريق', icon: 'road-horizon', st: null, click: null, dot: null,
   hint() {
@@ -115,18 +154,26 @@ const roadTool = {
     if (ed.selKind === 'roads') return ed.selPoint >= 0 ? 'اسحب النقطة جانباً لينعطف الطريق، واسحب السهم الأخضر للأعلى ليرتفع' : 'اضغط نقطة بيضاء لتحديدها · «+» تضيف نقطة · أو اسحب على الأرض لرسم طريق آخر';
     return 'اسحب على الأرض لترسم طريقاً يتبع الأرض · مع Shift يستقيم ولا يتبع ميلها (جسر فوق المنخفض) · أو اضغط نقطةً نقطة';
   },
-  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { g0: [g.x, g.z], ext: this.click ? null : nearRoadEnd(g.x, g.z) }; },
+  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { g0: [g.x, g.z], ext: null }; },
   move(ev) {
     const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
     const cur = [g.x, g.z], mpp = mPerPx();
     if (!st.drawing) {
+      if (dist2(st.g0, cur) < Math.max(2.5, mpp * 14)) return;        // اتجاه السحب يُعرف بعد أن يبتعد قليلاً
       this.finishClick(); st.drawing = true; st.pending = [];
+      // من طرف طريق: إن مضى السحب على امتداده (±25°) طال الطريق نفسه، وإلا تفرّع منه طريقٌ جديد. ومن وسط طريق: يتفرّع منه طريق جديد يبدأ على محوره وبارتفاعه.
+      // فمن نقطةٍ واحدة تتفرّع طرقٌ إلى جهات كثيرة
+      if (!this.click) {
+        const dx = cur[0] - st.g0[0], dz = cur[1] - st.g0[1], dl = Math.hypot(dx, dz) || 1, ends = roadEndsNear(st.g0[0], st.g0[1]); let bc = 0.9;
+        for (const E of ends) { const c = (E.out[0] * dx + E.out[1] * dz) / dl; if (c > bc) { bc = c; st.ext = E; } }
+        if (!st.ext) { const E = ends[0]; st.from = E ? { p: E.p, y: E.y } : roadOn(st.g0[0], st.g0[1]); }
+      }
       if (st.ext) {
         const r = st.ext.road, p = st.ext.atStart ? r.points[0] : r.points[r.points.length - 1];
         st.road = r; st.base = r.points.map((q) => q.slice()); st.y = p[1]; st.committed = [[p[0], p[2]]];
       } else {
-        const D = ed.defaults.road; st.committed = [st.g0]; st.y = 0;
-        st.road = add('roads', { ...roadProps(D), points: [[st.g0[0], 0, st.g0[1]], [cur[0], 0, cur[1]]] });
+        const D = ed.defaults.road, f = st.from; if (f) st.g0 = f.p; st.committed = [st.g0]; st.y = f ? f.y : 0;
+        st.road = add('roads', { ...roadProps(D), points: [[st.g0[0], st.y, st.g0[1]], [cur[0], st.y, cur[1]]] });
       }
       deselect();
     }
@@ -165,6 +212,11 @@ const roadTool = {
     if (r.points.length < 2 || len < 6) { revert(); return; }
     const a = r.points[0], b = r.points[r.points.length - 1];
     if (r.points.length >= 4 && len > 50 && Math.hypot(a[0] - b[0], a[2] - b[2]) < Math.max(10, r.width, mPerPx() * 18)) { r.points.pop(); r.closed = true; toast('أُغلق الطريق فصار حلقة'); }
+    else {
+      const m = st.ext ? joinEnds(r, st.ext.atStart, !st.ext.atStart) : joinEnds(r, !st.from, true);
+      // الفرع الجديد لا يبقى محدَّداً: مقبض طرفه على نقطة التفرّع كان يلتقط السحب التالي منها (لفرعٍ آخر إلى جهة أخرى)
+      if (st.from && !m) { touch(r, 'roads'); deselect(); commit(); hint(); toast('تفرّع الطريق الجديد من الطريق — اسحب من النقطة نفسها مرةً أخرى لفرعٍ إلى جهة أخرى'); return; }
+    }
     touch(r, 'roads'); select(r, 'roads'); commit(); hint();
   },
   // وضع «نقطة نقطة»
@@ -192,7 +244,7 @@ const roadTool = {
     const c = this.click; tip(); if (!c) return; this.click = null; this.showDot(null);
     if (c.road) {
       if (c.pts.length < 2) remove(c.road, 'roads');
-      else { c.road.points = c.pts.map((p) => [p[0], 0, p[1]]); c.road.closed = !!c.closed && c.pts.length >= 3; touch(c.road, 'roads'); select(c.road, 'roads'); }
+      else { c.road.points = c.pts.map((p) => [p[0], 0, p[1]]); c.road.closed = !!c.closed && c.pts.length >= 3; if (!c.road.closed) joinEnds(c.road, true, true); touch(c.road, 'roads'); select(c.road, 'roads'); }
       commit();
     }
     hint();
@@ -483,12 +535,17 @@ const reliefTool = {
   }, 1, (e, v) => { const h = snap(v, 0.5); if (h) e.height = h; else delete e.height; ed.defaults.relief.height = h || ed.defaults.relief.height; return h; }),
   hint() { return this.st && this.st.phase === 'height' ? 'حرّك الماوس للأعلى ليصير تلّاً، أو للأسفل ليصير وادياً، ثم اضغط للتثبيت' : 'اسحب على الأرض لتحدّد الجزء الذي تريد رفعه أو خفضه'; },
 };
-export const TOOLS = [selectTool, roadTool, buildingTool, wallTool, tunnelTool, areaTool, reliefTool, objectTool, markerTool, paintTool, eraseTool];
+// ترتيب المستخدم: تحريك، مساحة، تضاريس، طريق، نفق، أجسام، جدار، ممحاة — ثم ما لم يذكره (مبنى، تلوين). وأداة «علامات» أُزيلت من الشريط بطلبه
+// (العلامات الموجودة في الخرائط تبقى، وتُحرَّك وتُحذف بأداة التحريك)
+export const TOOLS = [selectTool, areaTool, reliefTool, roadTool, tunnelTool, objectTool, wallTool, eraseTool, buildingTool, paintTool];
 export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; ed.setTool = setTool; }
-export function setTool(id) {
+export function setTool(id, keepSel = false) {
   if (ed.tool === id) return;
+  // الممحاة والمحدَّد طريقٌ أو مساحة أو جدار: يبقى محدَّداً، وتمحو منه وحده (كزرّ «ممحاة» في خصائصه)
+  if (id === 'erase' && !keepSel && ed.sel && ed.selKind && !ed.sel._lock && erasable(ed.sel, ed.selKind)) { eraseTool.pend = { kind: ed.selKind, set: new Set([ed.sel]), ids: [ed.sel._id] }; keepSel = true; }
   const old = ed.tools[ed.tool]; if (old && old.exit) old.exit();
-  if (id !== 'select') deselect();
+  if (id !== 'select' && !keepSel) deselect();
   ed.tool = id; const t = ed.tools[id]; if (t && t.enter) t.enter();
   ed.emit('tool'); ed.emit('hint'); ed.invalidate();
 }
+ed.setTool = setTool;      // لمن لا يستورد هذا الملف (الممحاة تُفتح من خصائص المحدَّد وتعود إلى أداة التحريك)

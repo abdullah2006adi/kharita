@@ -12,6 +12,7 @@ import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
 import { guessMass } from './bodies.js';
+import { ERASE_MIN, ERASE_MAX, ONLY_NAME, erasable } from './erase.js';
 
 /** أقل عرض مريح لعدد المسارات (3.5 م للمسار + كتفان) */
 const laneWidth = (n) => (n <= 1 ? 8 : n * 7 + 2);
@@ -154,7 +155,12 @@ function areaExtra(a, hill) {
 /** خصائص العنصر المحدّد */
 function selSpecs() {
   const e = ed.sel, k = ed.selKind, D = ed.defaults, S = [];
-  const tail = () => { S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } }); };
+  const tail = () => {
+    S.push({ t: 'sep' });
+    // الممحاة من خصائص المحدَّد: تُفتح مقيَّدةً به، فلا يُمسح إلا منه ما دام هو المحدَّد (لا ما فوقه ولا ما تحته)
+    if (erasable(e, k) && !e._lock) S.push({ t: 'btn', icon: 'eraser', label: 'ممحاة', title: 'امحُ من هذا العنصر وحده: تبقى الممحاة مقيَّدة به ما دام محدَّداً، فلا تمسّ ما فوقه ولا ما تحته', fn: () => ed.tools.erase.lockTo(e, k) });
+    S.push({ t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } });
+  };
   if (k === 'roads') {
     S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(e), set: (v) => { styToRoad(v, e); styToRoad(v, D.road, true); } });
     if (marked(e)) {
@@ -197,6 +203,13 @@ function selSpecs() {
       set: (v) => { const f = wallFrame(e), ux = (e.to[0] - e.from[0]) / f.len, uz = (e.to[1] - e.from[1]) / f.len; e.from = [r2(f.cx - ux * v / 2), r2(f.cz - uz * v / 2)]; e.to = [r2(f.cx + ux * v / 2), r2(f.cz + uz * v / 2)]; if (e.points) { e.points[0][0] = e.from[0]; e.points[0][2] = e.from[1]; e.points[1][0] = e.to[0]; e.points[1][2] = e.to[1]; } } });
     S.push({ t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; } });
     S.push({ t: 'toggle', icon: 'lightbulb', label: 'إنارة', get: () => e.lights !== false, set: (v) => { if (v) delete e.lights; else e.lights = false; } });
+    // النقطة المحدَّدة من مسار النفق: ارتفاعها بالأرقام (كنقطة الجسر) — يميل النفق صعوداً أو نزولاً
+    const tp = e.points && e.points[ed.selPoint];
+    if (tp) {
+      S.push({ t: 'sep' });
+      S.push({ t: 'step', label: 'ارتفاع النقطة', title: 'ارتفاع أرضية النفق عند هذه النقطة فوق قاعدته (بالسالب: تحتها) — اضغط الرقم لتكتبه', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => tp[1], set: (v) => { tp[1] = r2(v); } });
+      if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
+    }
     tail();
     if (showNums) S.push({ t: 'nums', fields: [
       { label: 'من x', get: () => e.from[0], set: (v) => { e.from[0] = v; } }, { label: 'من z', get: () => e.from[1], set: (v) => { e.from[1] = v; } },
@@ -291,6 +304,13 @@ function toolSpecs() {
     { t: 'num', label: 'الارتفاع عند الضغط دون سحب', unit: 'م', step: 0.5, min: -hillMax(), max: hillMax(), title: 'موجب لتلّ، سالب لوادٍ', note: 'وبالسحب: حدّد الجزء ثم حرّك الماوس للأعلى أو للأسفل', get: () => D.relief.height, set: (v) => { D.relief.height = v; } }];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
+  if (t === 'erase') {
+    const L = ed.tools.erase.only, S = [];
+    if (L) S.push({ t: 'label', icon: 'eraser', text: 'تمحو من ' + ONLY_NAME[L.kind] });
+    S.push({ t: 'step', label: 'حجم الممحاة', step: 1, min: ERASE_MIN, max: ERASE_MAX, get: () => D.erase.size, set: (v) => { D.erase.size = Math.round(v); ed.invalidate(); } });
+    if (L) S.push({ t: 'btn', icon: 'check', label: 'تم', cls: 'go', title: 'ارجع إلى خصائص المحدَّد (Esc)', fn: () => setTool('select') });
+    return S;
+  }
   return [];
 }
 

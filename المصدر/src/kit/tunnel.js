@@ -3,7 +3,7 @@
 // يُدفن في تلّ أو يُنزل تحت الأرض وتبقى فوهتاه ظاهرتين. وحيث يلتقي نفقٌ بنفق أو يقطعه تنفتح الجدران المتقاطعة تلقائياً.
 import * as THREE from 'three';
 import { MeshBuilder, color } from './util.js';
-import { GROUNDS, TUNNEL, tunnelFloor } from './format.js';
+import { GROUNDS, TUNNEL, tunnelFloor, ROAD_TYPES } from './format.js';
 import { surfaceMat, structMat, glowMat, groundOpts, lineMat } from './materials.js';
 import { RoadShape } from './road.js';
 
@@ -262,12 +262,29 @@ export function buildTunnel(t, G = null) {
   shell.castShadow = true; shell.receiveShadow = true; shell.userData.part = 'structure'; grp.add(shell);
   if (!glow.empty) { const m = new THREE.Mesh(glow.geometry(), glowMat()); m.userData.part = 'lamps'; m.raycast = () => {}; grp.add(m); }
   // الأرضية: ستايل الأرض المختار، أغمق قليلاً كما تبدو في ظلّ النفق؛ وعلى الأسفلت خطوط الطريق
-  const key = tunnelFloor(t.floor), GR = GROUNDS[key], tl = GR.tile || 4, fb = new MeshBuilder(), fy = FL + ((G && G.lift) || 0);
+  // الطريق الملتصق بالفوهة (G.road): يصير وشارعُ النفق طريقاً واحداً — أرضيّة النفق بسطحه، وخطوطه هو (حافّتاه على عرضه، ووسطه، ومساراته) على امتداده
+  const RD = G && G.road, RG = RD && RD.ground && GROUNDS[RD.ground], RT = RD && (ROAD_TYPES[RD.type] || ROAD_TYPES.asphalt);
+  const key = tunnelFloor(t.floor), GR = RG || (RT && RT.tex && !t.floor ? { tex: RT.tex, color: RD.color || RT.color, tile: RT.tile } : GROUNDS[key]), tl = GR.tile || 4, fb = new MeshBuilder(), fy = FL + ((G && G.lift) || 0);
   strip(fb, 0, total, -hi, fy, hi, fy, null, (s0, s1) => [[s0 / tl, -hi / tl], [s1 / tl, -hi / tl], [s1 / tl, hi / tl], [s0 / tl, hi / tl]]);
-  const hex = '#' + color(t.floorColor || GR.color).clone().multiplyScalar(0.8).getHexString();
-  const floor = new THREE.Mesh(fb.geometry(), surfaceMat(GR.tex, hex, 0, groundOpts(GR, true)));
+  const hex = '#' + color(t.floorColor || (RD && RD.color) || GR.color).clone().multiplyScalar(0.8).getHexString();
+  const floor = new THREE.Mesh(fb.geometry(), surfaceMat(GR.tex, hex, 0, GROUNDS[key] === GR || RG ? groundOpts(GR, true) : undefined));
   floor.receiveShadow = true; floor.userData.part = 'floor'; grp.add(floor);
-  if (pavedFloor(key) && hi * 2 >= 6) {                          // خطوط الطريق على طول المسار: حافتان، ووسط متقطع (أو مزدوج في العريض)
+  if (RD && hi * 2 >= 4) {
+    const lm = new MeshBuilder(), ym = fy + 0.006, hw = Math.min(RD.w / 2, hi), o0 = Math.max(-(hi - hw), Math.min(hi - hw, RD.off || 0));
+    const lanes = Math.max(1, Math.min(6, RD.lanes || 1)), dbl = RD.center === 'double' || RD.center === 'yellow', ch = dbl ? 0.3 : 0, edge = hw - 0.53, laneW = (edge - ch) / lanes;
+    const line = (sa, sb, a, b, B = lm) => strip(B, sa, sb, o0 + a, ym, o0 + b, ym, null);
+    // حافّتا الطريق: تنقطعان حيث انفتح جدار النفق لنفقٍ آخر (إن لاصقت الحافّة الجدار)
+    const nearL = o0 + edge > hi - 1.2, nearR = o0 - edge < -hi + 1.2;
+    for (const [a, b] of nearL ? keepRanges(total, gL) : [[0, total]]) line(a, b, edge - 0.09, edge + 0.09);
+    for (const [a, b] of nearR ? keepRanges(total, gR) : [[0, total]]) line(a, b, -edge - 0.09, -edge + 0.09);
+    const yb = new MeshBuilder(), cb = RD.center === 'yellow' ? yb : lm, dash = (s) => ((s + (RD.ph || 0) + 0.8) % 9) < 3.4;
+    const each = (f) => { for (let s = 0; s < total; s += 0.5) { const e = Math.min(total, s + 0.5); if (dash(s + 0.25)) f(s, e); } };
+    if (RD.center === 'dash') { if (RD.w >= 7) each((s, e) => line(s, e, -0.1, 0.1)); }
+    else if (dbl) { line(0, total, 0.12, 0.27, cb); line(0, total, -0.27, -0.12, cb); }
+    if (lanes > 1) each((s, e) => { for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; line(s, e, o - 0.08, o + 0.08); line(s, e, -o - 0.08, -o + 0.08); } });
+    if (!lm.empty) { const m = new THREE.Mesh(lm.geometry(), lineMat(false, 0)); m.receiveShadow = true; m.raycast = () => {}; m.userData.part = 'marks'; grp.add(m); }
+    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, 0)); m.receiveShadow = true; m.raycast = () => {}; m.userData.part = 'marks'; grp.add(m); }
+  } else if (pavedFloor(key) && hi * 2 >= 6) {                          // خطوط الطريق على طول المسار: حافتان، ووسط متقطع (أو مزدوج في العريض)
     const lm = new MeshBuilder(), ym = fy + 0.006, wide = hi * 2 >= 15, edge = hi - 0.53;
     const line = (sa, sb, a, b) => strip(lm, sa, sb, a, ym, b, ym, null);
     for (const [a, b] of keepRanges(total, gL)) line(a, b, edge - 0.09, edge + 0.09);          // خطّ الحافة ينقطع حيث انفتح الجدار لنفقٍ آخر

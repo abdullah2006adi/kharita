@@ -240,7 +240,31 @@ export class World {
       L.push(T);
     }
     if (L.length > 1) this._tunnelGaps();
-    for (const T of L) T.sig = JSON.stringify(T.G);
+    for (const T of L) { const r = this._tunRoad(T); if (r) T.G.road = r; T.sig = JSON.stringify(T.G); }
+  }
+  /**
+   * الطريق الملتصق بفوهة النفق (طرفه عند الفوهة وداخل عرضه، ويتّجه إلى داخل النفق): يصير وشارعُ النفق طريقاً واحداً — يأخذ النفق خطوطه
+   * (الحافتين على عرضه، والوسط، والمسارات) وسطحه. يعيد وصفاً صغيراً يدخل في توقيع النفق، أو null
+   */
+  _tunRoad(T) {
+    const p = T.p, n = p.n, G = T.G || {};
+    for (const [vi, end] of [[0, 0], [n - 1, 1]]) {
+      if (G.joined && G.joined[end]) continue;
+      const sg = end ? p.seg[p.seg.length - 1] : p.seg[0], ux = end ? -sg.ux : sg.ux, uz = end ? -sg.uz : sg.uz;
+      for (const r of this.map.roads) {
+        const P = r.points; if (r.closed || r.merge || P.length < 2 || !pavedRoad(r)) continue;
+        for (const [a, b, atStart] of [[P[0], P[1], true], [P[P.length - 1], P[P.length - 2], false]]) {
+          const dx = a[0] - p.X[vi], dz = a[2] - p.Z[vi], al = dx * ux + dz * uz, ac = dz * ux - dx * uz;
+          if (al < -4 || al > 3 || Math.abs(ac) > T.D.hi) continue;
+          const rx = a[0] - b[0], rz = a[2] - b[2], rl = Math.hypot(rx, rz) || 1; if ((rx * ux + rz * uz) / rl < 0.64) continue;
+          let len = 0; for (let k = 1; k < P.length; k++) len += Math.hypot(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
+          // استمرار تقطيع الخطوط: الطريق ينتهي عند بداية النفق فيكمل عدّه فيه
+          const ph = !atStart && !end ? Math.round((len % 9) * 100) / 100 : 0;
+          return { id: r._id, end, w: r.width, lanes: r.lanes || 1, center: r.center || 'dash', type: r.type || 'asphalt', ground: r.ground || '', color: r.color || '', off: Math.round((end ? ac : -ac) * 100) / 100, ph };
+        }
+      }
+    }
+    return null;
   }
   /** فتحات الجدران حيث تتقاطع الأنفاق، والفوهات الملتحمة بنفق آخر */
   _tunnelGaps() {
@@ -261,6 +285,11 @@ export class World {
         if (B === A) continue; const lastB = B.segs.length - 1, eb = ends(B), ea = ends(A), R = Math.max(A.D.ho, B.D.ho) + 1;
         // فوهةُ B التي تقابل فوهةً لـ A (التحام طرفٍ بطرف): لا تُمدّ — المدّ لفوهةٍ تخترق جنب نفق آخر
         const m2m = eb.map((b) => ea.some((a) => Math.hypot(a[0] - b[0], a[1] - b[1]) < R));
+        // فوهةٌ تلاقي فوهةً (التحام طرفٍ بطرف، ولو بزاوية): ملتحمتان كلتاهما — فلا يُرسم إطارُ إحداهما داخل جوف الأخرى
+        for (const end of [0, 1]) for (const bend of [0, 1]) {
+          const vi = end ? n - 1 : 0, vb = bend ? B.p.n - 1 : 0;
+          if (Math.hypot(ea[end][0] - eb[bend][0], ea[end][1] - eb[bend][1]) < R && Math.abs(A.y0 + p.Y[vi] - (B.y0 + B.p.Y[vb])) < 1.5) A.G.joined[end] = true;
+        }
         B.segs.forEach((q, qi) => {
           const e0 = qi === 0 ? (m2m[0] ? 0.05 : EXT) : q.hi * Math.abs(q.th0) + 0.05, e1 = qi === lastB ? (m2m[1] ? 0.05 : EXT) : q.hi * Math.abs(q.th1) + 0.05;
           // فوهة A داخل B (أو عند فوهته): التحمت به فلا إطار لها
@@ -473,6 +502,14 @@ export class World {
     if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) { const u = t.y0 + t.f.Hi; if (y > t.F - 1 && u >= y - 0.05 && u < best) best = u; }   // سقف النفق لمن بداخله
     return best;
   }
+  /** يُظهر كل عنصر أو يُخفيه بحسب hideFn (يضعها المحرّر لإخفاء الطبقات أثناء التحرير؛ اللعبة لا تضعها) */
+  applyHide() { for (const v of this.views.values()) if (v.obj) v.obj.visible = !(this.hideFn && this.hideFn(v.e, v.kind)); }
+  /** معرّفات الأنفاق التي في جوفها جسمٌ قدماه على ارتفاع y عند (x,z) — في الملتقى قد تكون أكثر من نفق (out: Set يُعاد استعماله) */
+  tunnelsAt(x, z, y, out) {
+    const S = out || new Set(); S.clear();
+    if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) if (y > t.F - 0.7 && y < t.y0 + t.f.Hi) S.add(t.e._id);
+    return S;
+  }
   /** النفق الذي بداخله جسمٌ قدماه على ارتفاع y عند (x,z)، أو null */
   tunnelAt(x, z, y) {
     if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) if (y > t.F - 0.7 && y < t.y0 + t.f.Hi) return t;
@@ -612,7 +649,7 @@ export class World {
       if (!this.opts.markers) { v.sig = JSON.stringify(e); return v; }
       o = buildMarker(e, this.groundY);
     }
-    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; }
+    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (this.hideFn && this.hideFn(e, kind)) o.visible = false; }
     v.sig = JSON.stringify(e);
     return v;
   }
@@ -642,6 +679,7 @@ export class World {
     if (kind === 'roads') {
       const v0 = this.views.get(e._id), wasRiver = !!(v0 && v0.shape && v0.shape.river);
       this._shape(e); this._build(kind, e);
+      if (this.tunList.length) { this._tunnels(); this._retun(); }    // طريقٌ التصق بفوهة نفق (أو انفصل عنها، أو تغيّر ستايله): يُعاد النفق بخطوطه
       const isRiver = !!this.views.get(e._id).shape.river;
       if (isRiver || wasRiver) { this._channels(); if (!fast) this._overRiver(e); }       // مجرى النهر تغيّر: قناعه، وما فُرش فوقه
       if (!fast) for (const r of this.R) if (r !== e) this._build('roads', r);
@@ -686,9 +724,9 @@ export class World {
   }
   /** يعيد بناء عدّة عناصر معاً (تحريك المحدَّد أو تدويره): أثناء السحب تُبنى هي وحدها، وفي النهاية (final) تُعاد الطرق كلها مرّة واحدة */
   refreshMany(items, final = false) {
-    let lay = false, hill = false, tun = false; this._flat(); this._ranks(); this._relief(); if (items.some((g) => g.kind === 'walls' && g.e.tunnel)) this._tunnels();
+    let lay = false, hill = false, tun = false; this._flat(); this._ranks(); this._relief(); if (items.some((g) => (g.kind === 'walls' && g.e.tunnel) || (g.kind === 'roads' && this.tunList.length))) this._tunnels();
     for (const { e, kind } of items) {
-      if (kind === 'roads') { this._shape(e); if (!final) this._build('roads', e); lay = true; continue; }
+      if (kind === 'roads') { this._shape(e); if (!final) this._build('roads', e); lay = true; if (this.tunList.length) tun = true; continue; }
       const v = this.views.get(e._id), ob = v ? v.box2 : null; if (v && (v.hill || v.relParts)) hill = true;
       this._build(kind, e);
       if (kind === 'walls' && e.tunnel) { lay = true; tun = true; }

@@ -2,7 +2,7 @@
 // النقر يحدّد الطبقة (ومع Ctrl يضيف أو يزيل، ومع Shift يحدّد ما بينهما)، والسحب يضعها فوق طبقة أو تحتها، والنقر المزدوج يقرّب الكاميرا إليها
 import { ed } from './core.js';
 import { el, icon, clear, toast } from './dom.js';
-import { select, setGroup, toggleSelect, picked, commit, countAr, boundsOf, layerList, kindOf } from './actions.js';
+import { select, setGroup, toggleSelect, picked, commit, countAr, boundsOf, layerList, kindOf, layerHidden, soloOn } from './actions.js';
 import { rig, placeBox } from './view.js';
 import { setTool } from './tools.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES, roadPreset } from '../kit/index.js';
@@ -28,7 +28,30 @@ export function initLayers() {
   try { const v = localStorage.getItem(KEY); collapsed = v === null ? innerWidth <= 720 : v === '0'; } catch (er) { collapsed = innerWidth <= 720; }
   const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!drag) render(); }); };
   for (const ev of ['select', 'map', 'change', 'history']) ed.on(ev, later);
+  // إخفاء الطبقات في المحرّر فقط (اللعبة وعرض «جرّب الخريطة» يُظهران كل شيء)
+  ed.world.hideFn = (e, kind) => !ed.playing && (kind === 'roads' || kind === 'areas') && layerHidden(e);
+  ed.on('play', () => { ed.world.applyHide(); ed.invalidate(); });
+  ed.on('map', () => { ed.world.applyHide(); });
   render();
+}
+/** أزرار الطبقة الثلاثة (كبرامج المونتاج): «وحدها ظاهرة»، والإخفاء، والقفل */
+function flagBtns(e, solo) {
+  const set = (k, v, msg) => {
+    if (v) e[k] = true; else delete e[k];
+    ed.world.applyHide(); ed.invalidate(); ed.emit('select'); render();
+    if (msg) toast(msg);
+  };
+  const B = (cls, on, ic, title, fn) => {
+    const b = el('button', { class: 'lbtn ' + cls + (on ? ' on' : ''), title, html: icon(ic) });
+    b.addEventListener('pointerdown', (ev) => ev.stopPropagation()); b.addEventListener('dblclick', (ev) => ev.stopPropagation());
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); fn(); });
+    return b;
+  };
+  return el('span', { class: 'lbtns' },
+    B('lsolo', !!e._solo, 'target', e._solo ? 'إلغاء «هذه وحدها»' : 'أظهر هذه الطبقة وحدها (ومع غيرها مما ضغطت عليه هذا الزر): تختفي بقية الطرق والمساحات أثناء التحرير',
+      () => set('_solo', !e._solo, !e._solo ? (solo ? 'أُضيفت إلى الطبقات الظاهرة وحدها' : 'هذه الطبقة وحدها ظاهرة الآن — اضغط الزر نفسه لتعود البقية') : (soloOn() ? '' : 'عادت كل الطبقات ظاهرة'))),
+    B('lhide', !!e._hide, e._hide ? 'eye-slash' : 'eye', e._hide ? 'أظهر الطبقة' : 'أخفِ الطبقة (أثناء التحرير فقط، ولا تختفي في اللعبة)', () => set('_hide', !e._hide)),
+    B('llock', !!e._lock, e._lock ? 'lock-simple' : 'lock-simple-open', e._lock ? 'افتح قفل الطبقة' : 'اقفل الطبقة: لا تُحدَّد بالنقر عليها ولا تُحرَّك ولا تُمحى ولا تُحذف', () => set('_lock', !e._lock)));
 }
 
 function render() {
@@ -44,12 +67,12 @@ function render() {
   const infos = L.map((e) => info(e, kindOf(e))), cnt = {}, seen = {};
   for (const f of infos) cnt[f.name] = (cnt[f.name] || 0) + 1;
   for (let i = infos.length - 1; i >= 0; i--) { const f = infos[i]; if (cnt[f.name] > 1) { seen[f.name] = (seen[f.name] || 0) + 1; f.label = f.name + ' ' + seen[f.name]; } else f.label = f.name; }
-  const list = el('div', { class: 'llist' });
+  const list = el('div', { class: 'llist' }), solo = soloOn();
   L.forEach((e, i) => {
-    const f = infos[i], row = el('div', { class: 'lrow' + (sel.has(e) ? ' on' : ''), title: f.kind + ': ' + f.label + ' — انقر لتحديدها، واسحبها لتضعها فوق طبقة أو تحتها' },
+    const f = infos[i], row = el('div', { class: 'lrow' + (sel.has(e) ? ' on' : '') + (layerHidden(e) ? ' hid' : '') + (e._lock ? ' locked' : ''), title: f.kind + ': ' + f.label + ' — انقر لتحديدها، واسحبها لتضعها فوق طبقة أو تحتها' },
       el('span', { class: 'lgrip', html: icon('dots-six-vertical') }),
       f.img ? el('img', { class: 'lthumb', src: f.img, alt: '' }) : el('span', { class: 'lthumb', style: 'background:' + (f.color || '#888') }),
-      el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }));
+      el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }), flagBtns(e, solo));
     row.addEventListener('pointerdown', (ev) => down(ev, row, list, L, i));
     row.addEventListener('pointerenter', () => { if (drag) return; const k = kindOf(e); placeBox(ed.hoverBox, k === 'areas' ? ed.world.boxOf(e) : null); ed.invalidate(); });
     row.addEventListener('pointerleave', () => { placeBox(ed.hoverBox, null); ed.invalidate(); });

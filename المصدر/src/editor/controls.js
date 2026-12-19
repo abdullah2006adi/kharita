@@ -44,8 +44,22 @@ export function renderControls(host, specs, done) {
       host.append(group(s.label, box)); continue;
     }
     if (s.t === 'step') {
-      const val = el('b', { class: 'val', dir: 'auto' }), fmt = (v) => (s.fmt ? s.fmt(v) : r2(v) + (s.unit || ''));
+      const val = el('b', { class: 'val', dir: 'auto', title: 'اضغط لتكتب الرقم' }), fmt = (v) => (s.fmt ? s.fmt(v) : r2(v) + (s.unit || ''));
       const upd = () => { val.textContent = fmt(s.get()); };
+      // الضغط على الرقم: خانة تُكتب فيها القيمة مباشرة (أيّ رقم بين الحدّين، لا خطوات الزرّين فقط) — Enter أو الضغط خارجها يثبّتها، و Esc يلغي
+      val.addEventListener('click', () => {
+        const inp = el('input', { type: 'number', class: 'val-in', dir: 'ltr', step: 'any', min: s.min, max: s.max, value: r2(s.get()), title: 'اكتب الرقم ثم Enter' });
+        let closed = false;
+        const finish = (ok) => {
+          if (closed) return; closed = true;
+          const n = parseFloat(inp.value); inp.replaceWith(val);
+          if (ok && isFinite(n)) { const v = r2(Math.max(s.min, Math.min(s.max, n))); if (v !== r2(s.get())) { s.set(v); upd(); done(true, true); return; } }
+          upd();
+        };
+        inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+        inp.addEventListener('blur', () => finish(true));
+        val.replaceWith(inp); inp.focus(); inp.select();
+      });
       const bump = (d) => { const v = Math.max(s.min, Math.min(s.max, Math.round((s.get() + d * s.step) / s.step) * s.step)); s.set(r2(v)); upd(); done(false); };
       const hold = (d) => { // ضغط مطوّل = تكرار، ويُحسب كله خطوة تراجع واحدة
         let t1 = 0, t2 = 0, on = false; const stop = () => { clearTimeout(t1); clearInterval(t2); if (on) { on = false; done(true, true); } };

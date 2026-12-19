@@ -3,10 +3,10 @@ import * as THREE from 'three';
 import { ed, snap, snapAngle } from './core.js';
 import { rig, planeHit, verticalHit, toScreen, placeBox } from './view.js';
 import { mkEvent } from './input.js';
-import { touch, commit, poseOf, setPose, shift, rotateFrom, groupBounds, touchGroup, turnParts } from './actions.js';
+import { touch, commit, poseOf, setPose, shift, rotateFrom, groupBounds, touchGroup, turnParts, layerHidden } from './actions.js';
 import { icon, el, tip, toast } from './dom.js';
 import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve, hillH, hillMax, tunnelPoints, sweepPoint } from '../kit/index.js';
-import { tunnelSnap, mergeTunnels, absHeights, rebase, tunnelBase } from './tunnels.js';
+import { tunnelSnap, mergeTunnels, absHeights, rebase, tunnelBase, mouthSnap } from './tunnels.js';
 
 let layer, list = [], active = null, stale = false;
 const pad = () => clamp(rig.dist * 0.035, 0.7, 16);
@@ -78,7 +78,8 @@ function place() {
   if (stale && !active) { rebuild(); return; }
   if (gStale) groupViz();
   const e = ed.sel;
-  placeBox(ed.selBox, e && !ed.playing && !e.points && ed.selKind !== 'roads' ? ed.world.boxOf(e) : null);
+  // (والممحاة المقيَّدة بطريق: مقابضه مخفيّة، فيُحاط بإطارٍ ليُعرف أنه هو الذي يُمسح منه)
+  placeBox(ed.selBox, e && !ed.playing && !e.points && ed.selKind !== 'roads' ? ed.world.boxOf(e) : e && !ed.playing && ed.tool === 'erase' && ed.selKind === 'roads' ? roadFrame(e) : null);
   const W = innerWidth, Hh = innerHeight;
   for (const h of list) {
     const p = h.pos(), s = toScreen(p[0], p[1], p[2]), ox = h.off ? h.off[0] : 0, oy = h.off ? h.off[1] : 0;
@@ -299,9 +300,16 @@ function roadHandles(r) {
   const lift = (ROAD_TYPES[r.type] || ROAD_TYPES.asphalt).lift, done = (ev) => { if (ev.moved) touch(r, 'roads'); };
   const gy = (p) => ed.world.terrainY(p[0], p[2]);          // الشارع مطبوع على الأرض: ارتفاع نقطته فوق سطحها
   r.points.forEach((p, i) => {
-    H('pt', () => [p[0], p[1] + gy(p) + lift, p[2]], { index: i, sel: i === ed.selPoint, title: 'نقطة تحكّم: اسحبها ليتغيّر مسار الطريق',
-      start() { markPoint(i); },
-      drag(ev) { const q = planeHit(ev.ray, p[1] + gy(p)); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z); touch(r, 'roads', true); }, end: done, tip: () => roadTip(r) });
+    const isEnd = !r.closed && (i === 0 || i === r.points.length - 1); let ms = null;
+    H('pt', () => [p[0], p[1] + gy(p) + lift, p[2]], { index: i, sel: i === ed.selPoint, title: isEnd ? 'طرف الطريق: اسحبه ليتغيّر مساره — وقرّبه من فوهة نفق ليلتصق بها فيصير وشارعُ النفق طريقاً واحداً' : 'نقطة تحكّم: اسحبها ليتغيّر مسار الطريق',
+      start() { markPoint(i); ms = null; },
+      drag(ev) {
+        const q = planeHit(ev.ray, p[1] + gy(p)); if (!q) return; p[0] = snap(q.x); p[2] = snap(q.z);
+        ms = isEnd ? mouthSnap(q.x, q.z) : null; if (ms) { p[0] = ms.p[0]; p[2] = ms.p[1]; p[1] = ms.h; }
+        touch(r, 'roads', true);
+      },
+      end(ev) { done(ev); if (ev.moved && ms) toast('التصق الطريق بفوهة النفق: صار هو وشارعُ النفق طريقاً واحداً (بخطوطه وعرضه)'); },
+      tip: () => roadTip(r) + (ms ? ' · يلتصق بفوهة النفق' : '') });
   });
   const sp = r.points[ed.selPoint];
   if (sp) {
@@ -325,6 +333,17 @@ function roadHandles(r) {
       start() { const k = Math.max(r.width * 0.5 + 3, pad() * 2.2); np = [r2(q.x + q.tx * sg * k), q.y < 0.05 ? 0 : Math.round(q.y * 2) / 2, r2(q.z + q.tz * sg * k)]; if (atStart) { r.points.unshift(np); ed.selPoint = 0; } else { r.points.push(np); ed.selPoint = r.points.length - 1; } touch(r, 'roads', true); },
       drag(ev) { const g = planeHit(ev.ray, np[1]); if (!g) return; np[0] = snap(g.x); np[2] = snap(g.z); touch(r, 'roads', true); },
       end() { touch(r, 'roads'); }, tip: () => roadTip(r) });
+  }
+  // تعريض الطريق بالسحب: مقبضان على جانبيه (عند النقطة المحدَّدة، وإلا في منتصفه) — يتّسع أو يضيق من الجهتين معاً
+  if (sh) {
+    const at = () => { const S2 = ed.world.shapeOf(r) || sh, s = ed.selPoint >= 0 && S2.nodeS && S2.nodeS.length ? S2.nodeS[Math.min(ed.selPoint, S2.nodeS.length - 1)] : S2.total / 2; return S2.pointAt(s); };
+    for (const sg of [1, -1]) {
+      let q0 = null;
+      H('side', () => { const q = at(), k = r.width / 2 + 1.4; return [q.x + q.tz * sg * k, q.y + lift, q.z - q.tx * sg * k]; }, { icon: 'arrows-horizontal', title: 'اسحب لتعرّض الطريق أو تضيّقه (من الجهتين معاً)',
+        start() { q0 = at(); },
+        drag(ev) { const g = planeHit(ev.ray, q0.y); if (!g) return; const d = Math.abs((g.x - q0.x) * q0.tz - (g.z - q0.z) * q0.tx); r.width = clamp(Math.round((d - 1.4) * 2 * 2) / 2, 2, 60); ed.defaults.road.width = r.width; touch(r, 'roads', true); },
+        end: done, tip: () => 'عرض الطريق ' + r2(r.width) + ' م' });
+    }
   }
   moveAll(r, 'roads');
   spinHandle(() => [{ e: r, kind: 'roads' }], () => { const sh = ed.world.shapeOf(r); return sh && sh.box; }, (final) => touch(r, 'roads', !final));
@@ -361,6 +380,16 @@ function pathHandles(m) {
   moveAll(m, 'markers');
 }
 
+/** إطار يحيط بالطريق كله */
+function roadFrame(r) {
+  const sh = ed.world.shapeOf(r); if (!sh) return null;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < sh.N; i++) for (const o of [-1, 1]) {
+    const x = sh.x[i] + sh.nx[i] * sh.hw * o, z = sh.z[i] + sh.nz[i] * sh.hw * o;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; if (sh.y[i] < y0) y0 = sh.y[i]; if (sh.y[i] > y1) y1 = sh.y[i];
+  }
+  return { x: (x0 + x1) / 2, y: y0, z: (z0 + z1) / 2, w: x1 - x0, h: y1 - y0 + 0.8, d: z1 - z0, rot: 0 };
+}
 function rebuild() {
   if (active) { stale = true; return; }
   stale = false;
@@ -368,7 +397,7 @@ function rebuild() {
   const e = ed.sel, kind = ed.selKind;
   gStale = true;
   if (ed.group.length && !ed.playing) { groupHandles(); for (const h of list) mount(h); }
-  else if (e && !ed.playing) {
+  else if (e && !ed.playing && ed.tool !== 'erase' && !e._lock && !layerHidden(e)) {   // الممحاة المقيَّدة بالمحدَّد: بلا مقابض (تحجب الفرشاة وتلتقط الضغط)؛ والطبقة المقفلة أو المخفيّة لا تُحرَّك
     if (kind === 'roads') roadHandles(e); else if (kind === 'markers' && e.points) pathHandles(e);
     else if (kind === 'buildings') buildingHandles(e); else if (kind === 'walls') wallHandles(e);
     else if (kind === 'areas') areaHandles(e); else if (kind === 'objects') objectHandles(e); else if (kind === 'markers') markerHandles(e);
@@ -379,7 +408,7 @@ function rebuild() {
 
 export function initHandles() {
   layer = document.getElementById('handles');
-  ed.on('select', rebuild); ed.on('map', rebuild); ed.on('play', rebuild);
+  ed.on('select', rebuild); ed.on('map', rebuild); ed.on('play', rebuild); ed.on('tool', rebuild);
   ed.on('touch', () => { stale = true; gStale = true; });
   ed.on('render', place);
 }

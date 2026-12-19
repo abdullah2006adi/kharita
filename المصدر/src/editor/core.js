@@ -16,6 +16,7 @@ export const ed = {
     object: { type: 'palm' },
     marker: { type: 'start' },
     paint: '#e23b3b',
+    erase: { size: 4 },      // حجم فرشاة الممحاة بالدرجات (الدرجة 6 بكسل من نصف قطرها على الشاشة)
     scale: {},
   },
   playing: false, keys: {}, touch: false,

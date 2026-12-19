@@ -49,7 +49,7 @@ export function surfaceMat(texName, hex, offset = 0, extra) {
     const { bright, exact, soft, ruts, st, layer, pw, back, cut, asoft, erase, ...rest } = extra || {};
     const m = new THREE.MeshLambertMaterial({ map: texName ? getTexture(texName) : null, color: color(hex).clone(), ...rest });
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
-    if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st, !!pw); } else if (pw && m.map) planarLook(m);
+    if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st, !!pw, FINE_GRAIN.test(texName)); } else if (pw && m.map) planarLook(m);
     if (soft) softLook(m, !!ruts);
     if (asoft) areaSoftLook(m, asoft);
     if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
@@ -84,13 +84,17 @@ function eraseLook(m, id) {
  * st = [مدى الدوران بالراديان، ضلع الرقعة بوحدة البلاطة، حدّة المزج، تعرّج الحدود، تفاوت المقياس]
  */
 const ST_DEFAULT = [6.2832, 0.55, 2.5, 0.3, 0.14, 0.38];
-function photoLook(m, exact, st, pw) {
+/** صور كلُّ ما فيها حبيبات دقيقة (الأسفلت): تذوب حبيباتها على بُعد أمتار فيبدو الطريق أمام السيارة مغبَّشاً، فتأخذ طبقةً بعيدة (kPhotoFar).
+ *  الرمل والعشب فيهما نقشٌ أوسع (تموّجات، خُصَل) يبقى ظاهراً من بعيد، فيبقيان كما هما */
+const FINE_GRAIN = /^asphalt/;
+function photoLook(m, exact, st, pw, far) {
   const [ROT, EDGE, GAM, WARP, SCV, MAC] = ST_DEFAULT.map((d, i) => Number(st && st[i] != null ? st[i] : d).toFixed(4));
   m.color.multiplyScalar(1.1);
-  m.customProgramCacheKey = () => 'photo-stoch2' + (exact ? '-exact' : '') + (pw ? '-pw' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
+  m.customProgramCacheKey = () => 'photo-stoch3' + (exact ? '-exact' : '') + (pw ? '-pw' : '') + (far ? '-far2' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
   m.onBeforeCompile = (sh, renderer) => {
     const inv = exact && m.toneMapped && renderer && renderer.toneMapping === THREE.ACESFilmicToneMapping;   // المعكوس خاصّ بمنحنى ACES
     const grad = !renderer || renderer.capabilities.isWebGL2 || renderer.extensions.has('EXT_shader_texture_lod');
+    const TEXN = renderer && renderer.capabilities.isWebGL2 ? 'float(textureSize(t, 0).x)' : '768.0', FARK = '0.5', FAR0 = '1.5', FAR1 = '2.6', FARC = '0.7', FBIAS = '0.5', PH = far ? 'kPhotoFar' : 'kPhoto';   // الطبقة البعيدة: الصورة مكبَّرة 4 مرات، تدخل حين يبلغ تصغير القريبة 1.2 مستوى وتكتمل عند 2.2
     if (pw) pwVertex(sh);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${inv ? INV_GLSL : ''}
@@ -114,14 +118,28 @@ vec3 kPhoto(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) {     // لو
   vec3 kC = kWt.x * kPatch(t, kV1, kUv, kDx, kDy) + kWt.y * kPatch(t, kV2, kUv, kDx, kDy) + kWt.z * kPatch(t, kV3, kUv, kDx, kDy);
   return max(kMean + (kC - kMean) * inversesqrt(dot(kWt, kWt)), 0.0);
 }
+// بعيداً عن العين تصغر حبيبات الصورة عن البكسل فتذوب في لونها المتوسط: يبدو الطريق أمام السيارة وفي الأفق أملس مغبَّشاً وما تحت الكاميرا خشناً واضحاً.
+// فحيث تبدأ الحبيبات بالذوبان: (١) تؤخذ الصورة أحدّ بنصف مستوى (كما تفعل الألعاب عامة مع الفلترة المتباينة)، (٢) وتُمزج بها الصورة نفسها مكبَّرةً مرّتين
+// بتباينٍ أقلّ قليلاً (بترقيعها العشوائي نفسه)، فيبقى للسطح ملمسٌ ظاهر حتى الأفق — بلا وميض، لأن الطبقة المكبَّرة تؤخذ بمستوى تصغيرها الصحيح.
+// kL: مستوى التصغير على المحور الأدقّ من أثر البكسل (القيمة الذاتية الصغرى بصيغتها المستقرّة عددياً)
+vec3 kPhotoFar(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) {
+  float kA = dot(kDx, kDx) + dot(kDy, kDy), kD = kDx.x * kDy.y - kDx.y * kDy.x;
+  float kL = 0.5 * log2(max(2.0 * kD * kD / (kA + sqrt(max(kA * kA - 4.0 * kD * kD, 0.0)) + 1e-20), 1e-14)) + log2(${TEXN});
+  float kS = exp2(-${FBIAS} * smoothstep(0.0, 2.0, kL)); vec2 dx = kDx * kS, dy = kDy * kS;
+  float kF = smoothstep(${FAR0}, ${FAR1}, kL);
+  if (kF <= 0.002) return kPhoto(t, kUv, dx, dy, kMean);
+  vec3 kB = kMean + (kPhoto(t, kUv * ${FARK} + vec2(13.7, 4.1), dx * ${FARK}, dy * ${FARK}, kMean) - kMean) * ${FARC};
+  if (kF >= 0.998) return kB;
+  return max(kMean + (mix(kPhoto(t, kUv, dx, dy, kMean), kB, kF) - kMean) * inversesqrt(kF * kF + (1.0 - kF) * (1.0 - kF)), 0.0);
+}
 float kMacro(vec2 u) { return kN3(u * 0.05 + 7.0).x * 0.58 + kN3(mat2(0.8, 0.6, -0.6, 0.8) * u * 0.19 + 19.0).y * 0.42; }`)
       .replace('#include <map_fragment>', `#ifdef USE_MAP
   vec2 kUv = vMapUv, kDx = dFdx(kUv), kDy = dFdy(kUv);
   vec3 kMean = texture2D(map, kUv, 12.0).rgb;                       // متوسط الصورة (أصغر مستوياتها)
 ${pw ? `  // السطح المستوي يأخذ الخامة بإحداثيات العالم (فلا تتمطّط داخل المنعطف الحادّ)، والمنحدر بإحداثيات الطريق (فلا تتمطّط على ميله)، وبينهما مزج
   vec2 kUv2 = vPw.xy, kDx2 = dFdx(kUv2), kDy2 = dFdy(kUv2); float kW = clamp(vPw.z, 0.0, 1.0);
-  vec3 kC = kW > 0.995 ? kPhoto(map, kUv2, kDx2, kDy2, kMean) : (kW < 0.005 ? kPhoto(map, kUv, kDx, kDy, kMean) : mix(kPhoto(map, kUv, kDx, kDy, kMean), kPhoto(map, kUv2, kDx2, kDy2, kMean), kW));
-  float kV = mix(kMacro(kUv), kMacro(kUv2), kW);` : `  vec3 kC = kPhoto(map, kUv, kDx, kDy, kMean);
+  vec3 kC = kW > 0.995 ? ${PH}(map, kUv2, kDx2, kDy2, kMean) : (kW < 0.005 ? ${PH}(map, kUv, kDx, kDy, kMean) : mix(${PH}(map, kUv, kDx, kDy, kMean), ${PH}(map, kUv2, kDx2, kDy2, kMean), kW));
+  float kV = mix(kMacro(kUv), kMacro(kUv2), kW);` : `  vec3 kC = ${PH}(map, kUv, kDx, kDy, kMean);
   float kV = kMacro(kUv);`}
   vec4 sampledDiffuseColor = vec4(kC, 1.0);
   ${inv ? `sampledDiffuseColor.rgb = kInvTone(min(sampledDiffuseColor.rgb, 1.0)) * vec3(${EXACT_REF.join(', ')});` : ''}

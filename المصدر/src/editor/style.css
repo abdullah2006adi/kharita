@@ -104,7 +104,9 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-o
 .step{display:flex;align-items:center;gap:2px}
 .rb{width:36px;height:36px;border-radius:50%;background:#eef1f6;display:grid;place-items:center;font-size:14px;flex:none;touch-action:none}
 .rb:hover{background:#dfe5ee}
-.val{min-width:58px;text-align:center;font-weight:800;font-size:14.5px;white-space:nowrap}
+.val{min-width:58px;text-align:center;font-weight:800;font-size:14.5px;white-space:nowrap;cursor:text;border-radius:9px;padding:6px 4px;border:1.5px solid transparent}
+.val:hover{background:#eef1f6;border-color:var(--line)}
+.val-in{width:84px;height:36px;border-radius:10px;border:1.5px solid var(--acc);padding:0 6px;text-align:center;font-weight:800;font-size:15px;background:#fff;-webkit-user-select:text;user-select:text;outline:none}
 .sep{width:1.5px;align-self:stretch;background:var(--line);flex:none;margin:2px 0}
 .txt{height:36px;border-radius:11px;border:1.5px solid var(--line);padding:0 10px;width:150px;background:#fff;-webkit-user-select:text;user-select:text}
 input[type=range]{width:170px;height:36px;accent-color:var(--acc)}
@@ -216,7 +218,7 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 .cmenu .cm span{display:flex;width:20px;height:20px}
 
 /* ---------- نافذة الطبقات (فوق أزرار الكاميرا) ---------- */
-#layers{position:fixed;inset-inline-end:12px;bottom:172px;width:214px;background:var(--card);border-radius:var(--r);box-shadow:var(--sh);z-index:10;display:flex;flex-direction:column;max-height:calc(100% - 262px);overflow:hidden}
+#layers{position:fixed;inset-inline-end:12px;bottom:172px;width:268px;background:var(--card);border-radius:var(--r);box-shadow:var(--sh);z-index:10;display:flex;flex-direction:column;max-height:calc(100% - 262px);overflow:hidden}
 .lhead{display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:800;font-size:15px;width:100%;flex:none}
 .lhead>span{display:grid;flex:none}
 .lhead small{margin-inline-start:auto;background:#eef1f6;border-radius:999px;padding:0 8px;font-size:12px;color:var(--mut);font-weight:800}
@@ -231,8 +233,18 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 .lthumb{width:26px;height:26px;border-radius:7px;object-fit:cover;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.12)}
 .lname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lkind{color:var(--mut);font-size:11px;font-weight:700;flex:none}
+.lbtns{display:flex;gap:2px;flex:none}
+.lbtn{width:26px;height:26px;border-radius:8px;border:none;background:transparent;color:#9aa3b2;display:grid;place-items:center;cursor:pointer;padding:0}
+.lbtn .ic{width:17px;height:17px}
+.lbtn:hover{background:#e9edf4;color:#3b4250}
+.lbtn.on{color:#fff}
+.lbtn.lsolo.on{background:#e8590c}
+.lbtn.lhide.on{background:#5b6475}
+.lbtn.llock.on{background:#1f6fe0}
+.lrow.hid .lthumb,.lrow.hid .lname,.lrow.hid .lkind{opacity:.35}
+.lrow.locked .lname{color:#1f4e9a}
 .ldrop{position:absolute;inset-inline:8px;height:3px;border-radius:2px;background:var(--acc);pointer-events:none;top:0}
 body.has-layers #bottom{left:calc(50% + 68px);max-width:calc(100% - 340px)}
 body.has-layers .chips.many{max-width:min(1000px,calc(100vw - 380px))}
 body.playing #layers{display:none!important}
-@media(max-width:720px){#layers{bottom:auto;top:372px;inset-inline-end:8px;width:180px;max-height:calc(100% - 500px);z-index:12}body.has-layers #bottom{left:auto;max-width:calc(100% - 84px)}}
+@media(max-width:720px){#layers{bottom:auto;top:372px;inset-inline-end:8px;width:226px;max-height:calc(100% - 500px);z-index:12}body.has-layers #bottom{left:auto;max-width:calc(100% - 84px)}}
