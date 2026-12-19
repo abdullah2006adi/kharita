@@ -44,6 +44,8 @@ export function initLayers() {
   for (const ev of ['select', 'map', 'change', 'history']) ed.on(ev, later);
   // إخفاء الطبقات في المحرّر فقط (اللعبة وعرض «جرّب الخريطة» يُظهران كل شيء)
   ed.world.hideFn = (e) => !ed.playing && layerHidden(e);
+  // «إخفاء الجدار» في خصائص النفق: جداره وسقفه وإنارته تختفي أثناء التحرير ويبقى شارعه وخطوطه (وفي «جرّب الخريطة» وفي اللعبة يظهر كاملاً)
+  ed.world.partFn = (e, kind, part) => !ed.playing && kind === 'walls' && !!e.tunnel && !!e._noShell && (part === 'structure' || part === 'lamps');
   ed.on('play', () => { applyHide(); ed.invalidate(); });
   ed.on('map', () => { applyHide(); });
   render();

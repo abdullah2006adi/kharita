@@ -513,7 +513,7 @@ export class World {
    * إن كان عند مستواها فقط، لا تحتها: فمن تحت الجسر لا يُرفع إلى سطحه ما دامت البلاطة (سماكتها DECK_T) فوقه
    */
   groundY(x, z, yMax = Infinity, yBase) {
-    const T0 = this.terrainY(x, z); let T = T0;
+    const T0 = this.terrainY(x, z); let T = T0, fUp = Infinity;
     const roads = this.R, yM = yBase === undefined ? yMax : Math.min(yMax, yBase + DECK_T + 0.15);
     let best = -Infinity;
     for (let i = 0; i < roads.length; i++) {
@@ -529,13 +529,16 @@ export class World {
         if (yMax < t.top - 0.05) {
           if (T > t.F - 0.8) T = -Infinity;
           if (t.F <= yMax + 0.6) { if (this._tOv <= 0.001) { if (t.F > fIn) fIn = t.F; } else if (t.F > fOut) fOut = t.F; }
+          else if (t.F < fUp) fUp = t.F;
         } else if (t.top > best) best = t.top;
       }
       const pick = fIn > -Infinity ? fIn : fOut;
       if (pick > best) best = pick;
     }
     const g = Math.max(T, best);
-    return g === -Infinity ? T0 : g;
+    // لا شيء تحت yMax هنا: من كان تحت أرضيّة نفقٍ بقليل (على طلعته السريعة ترتفع أرضيّته بين إطارين أكثر من نافذة السؤال) فأقرب أرضٍ له
+    // أرضيّته تلك — لا الأرض التي فوق النفق (كانت تُعاد هي، فتُرفع السيارة من جوف النفق إلى ظهر التلّ في إطارٍ واحد)
+    return g === -Infinity ? (fUp < Infinity ? fUp : T0) : g;
   }
   /** (للتوافق مع ما سبق: لم يعد في الخريطة ما يظهر في المحرّر وحده) */
   setEditOnly(on) { this._edit = on; }
@@ -549,8 +552,10 @@ export class World {
     if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) { const u = t.y0 + t.f.Hi; if (y > t.F - 1 && u >= y - 0.05 && u < best) best = u; }   // سقف النفق لمن بداخله
     return best;
   }
-  /** يُظهر كل عنصر أو يُخفيه بحسب hideFn (يضعها المحرّر لإخفاء الطبقات أثناء التحرير؛ اللعبة لا تضعها) */
-  applyHide() { for (const v of this.views.values()) if (v.obj) v.obj.visible = !(this.hideFn && this.hideFn(v.e, v.kind)); }
+  /** يُظهر كل عنصر أو يُخفيه بحسب hideFn (يضعها المحرّر لإخفاء الطبقات أثناء التحرير؛ اللعبة لا تضعها)، وأجزاءه بحسب partFn */
+  applyHide() { for (const v of this.views.values()) if (v.obj) { v.obj.visible = !(this.hideFn && this.hideFn(v.e, v.kind)); this._partVis(v); } }
+  /** أجزاء العنصر (userData.part) التي يطلب partFn إخفاءها — جدار النفق وسقفه أثناء التحرير ليُرى شارعه (اللعبة لا تضعها) */
+  _partVis(v) { const f = this.partFn; if (!f && !v._partHid) return; let any = false; for (const c of v.obj.children) { const p = c.userData && c.userData.part; if (!p) continue; const h = !!(f && f(v.e, v.kind, p)); c.visible = !h; any = any || h; } v._partHid = any; }
   /** معرّفات الأنفاق التي في جوفها جسمٌ قدماه على ارتفاع y عند (x,z) — في الملتقى قد تكون أكثر من نفق (out: Set يُعاد استعماله) */
   tunnelsAt(x, z, y, out) {
     const S = out || new Set(); S.clear();
@@ -775,7 +780,7 @@ export class World {
       if (!this.opts.markers) { v.sig = JSON.stringify(e); return v; }
       o = buildMarker(e, this.groundY);
     }
-    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (this.hideFn && this.hideFn(e, kind)) o.visible = false; }
+    if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (this.hideFn && this.hideFn(e, kind)) o.visible = false; if (this.partFn) this._partVis(v); }
     v.sig = JSON.stringify(e);
     return v;
   }
