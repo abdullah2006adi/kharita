@@ -13,7 +13,7 @@ import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
 import { hillH, gridLocate, gridSmoothY, gridGeometry, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
-import { CUT_U, CUT_MAX, TUN_MAX, areaFeather } from './materials.js';
+import { CUT_U, CUT_MAX, TUN_MAX, areaFeather, setLayerDepths } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
 import { ROAD_PRESETS } from './format.js';
 
@@ -101,6 +101,24 @@ export class World {
     m.roads.forEach((r, i) => L.push([r, Number.isFinite(r.z) ? r.z : 1e6 + i, 1, i, 0]));
     L.sort((p, q) => p[1] - q[1] || p[2] - q[2] || p[3] - q[3] || p[4] - q[4]);
     this.rank = new Map(L.map((p, k) => [p[0]._id, k]));
+    // عمق التراكب لكل رتبة: فوق أعلى ما يتراكب معه مما تحته بدرجة (بصناديق محيطة واسعة)، لا فوق كل ما قبله في الترتيب —
+    // به تُحسب إزاحة العمق، فتكفي الطبقاتِ المتراكبة فعلاً وتبقى صغيرة مهما كثرت عناصر الخريطة
+    const box = (e) => {
+      if (Array.isArray(e.points) && e.points.length) {
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (const p of e.points) { const x = p[0], z = p[p.length - 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+        const g = (e.width || 10) / 2 + 15; return [x0 - g, z0 - g, x1 + g, z1 + g];
+      }
+      if (e.pos && e.size) { const g = Math.hypot(e.size[0], e.size[1]) / 2 + 3; return [e.pos[0] - g, e.pos[1] - g, e.pos[0] + g, e.pos[1] + g]; }
+      return null;
+    };
+    const B = [], D = new Map();
+    L.forEach((p, k) => {
+      const b = box(p[0]); let d = 0;
+      for (const [q, dq] of B) if (dq >= d && (!b || !q || (q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]))) d = dq + 1;
+      B.push([b, d]); D.set(k, d);
+    });
+    this.depth = D; setLayerDepths(D, this.root);
   }
   rankOf(e) { if (!this.rank || !this.rank.has(e._id)) this._ranks(); return this.rank.get(e._id) ?? 0; }
   /** المساحة الظاهرة عند (x,z): الأعلى رتبةً (والتلّ الأعلى فوق ما يغطّيه) */

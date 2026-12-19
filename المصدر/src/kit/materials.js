@@ -32,32 +32,55 @@ export function groundOpts(G, custom) {
   return o.bright || o.exact || o.st ? o : undefined;
 }
 
-// ترتيب الطبقات المسطّحة على الأرض — الطرق والمساحات معاً، كلٌّ برتبته (الأعلى فوق): ارتفاع ضئيل لكل رتبة، وإزاحة عمق
-// بوحدات دقّة مخزن العمق نفسه (فيبقى الترتيب صحيحاً من أي بُعد). خطوط الطريق فوق طريقها مباشرة، ثم علامات اللعب، ثم آثار الإطارات فوق الكل
+// ترتيب الطبقات المسطّحة على الأرض — الطرق والمساحات معاً، كلٌّ برتبته (الأعلى فوق): ارتفاع ضئيل لكل رتبة، وإزاحة عمق.
+// الإزاحة بشقّين: (١) وحدات من دقّة مخزن العمق نفسه، و(٢) مضاعِفٌ لميل السطح على الشاشة. الأول وحده (3 وحدات لكل رتبة) لم يكفِ:
+// حين يُنظر إلى السطح مائلاً (الأفق، أو من سقف نفق أو جسر) تتغيّر قيمة العمق عبر البكسل الواحد مئات الوحدات، فيتناوب السطحان
+// المتراكبان على البكسلات خطوطاً (ما يُرى «تغبيشاً» في أفق الشارع وأشرطةً في الأرضية). لذا تزيد كل رتبةٍ ربعَ ميلٍ و16 وحدة.
+// والرتبة هنا «عمق التراكب» (يضعه العالم): كم طبقةً تحت العنصر مما يتراكب معه فعلاً — لا ترتيبه بين كل عناصر الخريطة — فتبقى الإزاحة صغيرة
+// مهما كثرت العناصر (كل ربع ميلٍ يُخفي ربع بكسلٍ من قاعدة ما يقف على السطح: سيارة، جدار)، وأقصاها DEPTH_MAX.
+// خطوط الطريق فوق طريقها مباشرة (نصف رتبة)، ثم علامات اللعب، ثم آثار الإطارات فوق الكل
 export const LAYERS = 60;
 const rk = (r) => Math.min(Math.max(0, r | 0), LAYERS);
-export const layerUnits = (r) => -(4 + 3 * rk(r));
+const DEPTH_MAX = 8;
+let DEPTH = null;                                                  // رتبة → عمق التراكب (من العالم)، وإلا فالرتبة نفسها
+const dk = (r) => { const k = rk(r); return Math.min(DEPTH_MAX, DEPTH && DEPTH.has(k) ? DEPTH.get(k) : k); };
+export const layerUnits = (r, sub = 0) => -(4 + 16 * dk(r) + sub);
+export const layerFactor = (r, sub = 0) => -(1 + 0.25 * dk(r) + sub);
+const SUB = [[0, 0], [8, 0.125], [12, 0.1875]];                    // 0 سطح الطبقة · 1 خطوطها · 2 فواصل الجسر
+/** إزاحة العمق لطبقة برتبتها (part: 0 السطح، 1 الخطوط، 2 فواصل الجسر) — تُحفظ في المادة لتُحدَّث إن تغيّر عمق التراكب */
+export function layerOffset(m, r, part = 0) {
+  m.polygonOffset = true; m.userData.lay = [r, part];
+  m.polygonOffsetUnits = layerUnits(r, SUB[part][0]); m.polygonOffsetFactor = layerFactor(r, SUB[part][1]);
+  return m;
+}
+/** يضعه العالم بعد ترتيب الطبقات: عمق التراكب لكل رتبة (Map)، ويُحدَّث به كل ما في root من طبقات (الإزاحة حالةُ رسمٍ لا تعيد بناء البرنامج) */
+export function setLayerDepths(depths, root) {
+  DEPTH = depths;
+  if (root) root.traverse((o) => { const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []; for (const m of ms) if (m && m.userData && m.userData.lay) layerOffset(m, m.userData.lay[0], m.userData.lay[1]); });
+}
 export const layerY = (r) => 0.012 + rk(r) * 0.002;
 /** ترتيب رسم الطبقة الشفافة (طريق بأطراف ناعمة، ماء): الأدنى أولاً، فلا يحجب طرفُ طبقةٍ عليا ما تحتها ولا العكس */
 export const layerOrder = (r) => -1000 + rk(r);
 export const areaUnits = layerUnits;
-export const MARKER_UNITS = -190, DECAL_UNITS = -196;
+export const MARKER_UNITS = -190, DECAL_UNITS = -196;           // فوق كل الطبقات: أقصاها 4 + 16×8 + 12 = 144 وحدة، وميلها 3.19
 /** سطح بخامة مكرّرة ولون (أرض، طريق، مساحة، جدار). offset: 1 مساحة (extra.layer ترتيبها) · 2 طريق */
 export function surfaceMat(texName, hex, offset = 0, extra) {
   const key = `s|${texName}|${hex}|${offset}|${extra ? JSON.stringify(extra) : ''}`;
-  return get(key, () => {
+  const mat = get(key, () => {
     const { bright, exact, soft, ruts, st, layer, pw, back, cut, asoft, erase, ...rest } = extra || {};
     const m = new THREE.MeshLambertMaterial({ map: texName ? getTexture(texName) : null, color: color(hex).clone(), ...rest });
     if (bright) m.color.multiplyScalar(bright);   // الأرض البيضاء تبقى بيضاء تحت الإضاءة
     if (PHOTOS[texName]) { m.extensions = { shaderTextureLOD: true }; photoLook(m, !!exact, st, !!pw, FINE_GRAIN.test(texName)); } else if (pw && m.map) planarLook(m);
     if (soft) softLook(m, !!ruts);
     if (asoft) areaSoftLook(m, asoft);
-    if (offset) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = offset <= 2 ? layerUnits(layer) : -offset * 4; }
+    if (offset) layerOffset(m, layer, 0);
     if (back) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 8; }   // أرض ما خلف الحدود: تحت أرض العالم دائماً
     if (cut) cutLook(m, cut !== 'tun', Number.isFinite(layer) ? layer : -1);
     if (erase) eraseLook(m, erase);
     return m;
   });
+  if (offset) layerOffset(mat, (extra && extra.layer) || 0, 0);      // المادة محفوظة: يُعاد حسابها بعمق التراكب الحالي
+  return mat;
 }
 /**
  * الممحاة الجزئية: لكل عنصر مُسح منه شيء قناعٌ (صورة بإحداثيات العالم تغطّي ما مُسح) — uEr الصورة و uErO [x0, z0, 1/العرض, 1/الطول].
@@ -90,11 +113,11 @@ const FINE_GRAIN = /^asphalt/;
 function photoLook(m, exact, st, pw, far) {
   const [ROT, EDGE, GAM, WARP, SCV, MAC] = ST_DEFAULT.map((d, i) => Number(st && st[i] != null ? st[i] : d).toFixed(4));
   m.color.multiplyScalar(1.1);
-  m.customProgramCacheKey = () => 'photo-stoch3' + (exact ? '-exact' : '') + (pw ? '-pw' : '') + (far ? '-far3' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
+  m.customProgramCacheKey = () => 'photo-stoch3' + (exact ? '-exact' : '') + (pw ? '-pw' : '') + (far ? '-far2' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
   m.onBeforeCompile = (sh, renderer) => {
     const inv = exact && m.toneMapped && renderer && renderer.toneMapping === THREE.ACESFilmicToneMapping;   // المعكوس خاصّ بمنحنى ACES
     const grad = !renderer || renderer.capabilities.isWebGL2 || renderer.extensions.has('EXT_shader_texture_lod');
-    const TEXN = renderer && renderer.capabilities.isWebGL2 ? 'float(textureSize(t, 0).x)' : '768.0', FARK = '0.5', FAR0 = '1.5', FAR1 = '2.6', FARW = '1.1', FARN = '4', FARC = '0.75', FBIAS = '0.5', PH = far ? 'kPhotoFar' : 'kPhoto';   // الأوكتافات البعيدة: كلٌّ نصف مقياس سابقه، يدخل على مدى 1.1 مستوى بعد سابقه
+    const TEXN = renderer && renderer.capabilities.isWebGL2 ? 'float(textureSize(t, 0).x)' : '768.0', FARK = '0.5', FAR0 = '1.5', FAR1 = '2.6', FARC = '0.7', FBIAS = '0.5', PH = far ? 'kPhotoFar' : 'kPhoto';   // الطبقة البعيدة: الصورة مكبَّرة 4 مرات، تدخل حين يبلغ تصغير القريبة 1.2 مستوى وتكتمل عند 2.2
     if (pw) pwVertex(sh);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${inv ? INV_GLSL : ''}
@@ -119,25 +142,18 @@ vec3 kPhoto(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) {     // لو
   return max(kMean + (kC - kMean) * inversesqrt(dot(kWt, kWt)), 0.0);
 }
 // بعيداً عن العين تصغر حبيبات الصورة عن البكسل فتذوب في لونها المتوسط: يبدو الطريق أمام السيارة وفي الأفق أملس مغبَّشاً وما تحت الكاميرا خشناً واضحاً.
-// وحتى الفلترة المتباينة (16×) تبلغ حدّها على بُعد عشرات الأمتار (نسبة الأثر بُعدٌ ÷ ارتفاع الكاميرا)، فتذوب الحبيبات في شريطٍ أملس عند الأفق.
-// فحيث تبدأ الحبيبات بالذوبان: (١) تؤخذ الصورة أحدّ بنصف مستوى (كما تفعل الألعاب عامة مع الفلترة المتباينة)، (٢) ومع كل مستوى تصغيرٍ إضافي
-// تدخل الصورة نفسها مكبَّرةً مرّةً أخرى (أوكتافات: ×2 ثم ×4 ثم ×8 ثم ×16، بترقيعها العشوائي نفسه وبتباينٍ أقلّ قليلاً)، فيبقى للسطح ملمسٌ ظاهر
-// حتى الأفق — بلا وميض، لأن كل طبقة تؤخذ بمستوى تصغيرها الصحيح. (قيس على بطاقة المستخدم نفسها: RTX 4070 Ti، فلترة 16×)
+// فحيث تبدأ الحبيبات بالذوبان: (١) تؤخذ الصورة أحدّ بنصف مستوى (كما تفعل الألعاب عامة مع الفلترة المتباينة)، (٢) وتُمزج بها الصورة نفسها مكبَّرةً مرّتين
+// بتباينٍ أقلّ قليلاً (بترقيعها العشوائي نفسه)، فيبقى للسطح ملمسٌ ظاهر حتى الأفق — بلا وميض، لأن الطبقة المكبَّرة تؤخذ بمستوى تصغيرها الصحيح.
 // kL: مستوى التصغير على المحور الأدقّ من أثر البكسل (القيمة الذاتية الصغرى بصيغتها المستقرّة عددياً)
 vec3 kPhotoFar(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) {
   float kA = dot(kDx, kDx) + dot(kDy, kDy), kD = kDx.x * kDy.y - kDx.y * kDy.x;
   float kL = 0.5 * log2(max(2.0 * kD * kD / (kA + sqrt(max(kA * kA - 4.0 * kD * kD, 0.0)) + 1e-20), 1e-14)) + log2(${TEXN});
   float kS = exp2(-${FBIAS} * smoothstep(0.0, 2.0, kL)); vec2 dx = kDx * kS, dy = kDy * kS;
-  vec3 c = kPhoto(t, kUv, dx, dy, kMean);
-  float sc = 1.0;
-  for (int k = 1; k <= ${FARN}; k++) {
-    float f = smoothstep(${FAR0} + float(k - 1) * ${FARW}, ${FAR1} + float(k - 1) * ${FARW}, kL);
-    if (f <= 0.002) break;
-    sc *= ${FARK};
-    vec3 b = kMean + (kPhoto(t, kUv * sc + vec2(13.7, 4.1) * float(k), dx * sc, dy * sc, kMean) - kMean) * ${FARC};
-    c = kMean + (mix(c, b, f) - kMean) * inversesqrt(f * f + (1.0 - f) * (1.0 - f));
-  }
-  return max(c, 0.0);
+  float kF = smoothstep(${FAR0}, ${FAR1}, kL);
+  if (kF <= 0.002) return kPhoto(t, kUv, dx, dy, kMean);
+  vec3 kB = kMean + (kPhoto(t, kUv * ${FARK} + vec2(13.7, 4.1), dx * ${FARK}, dy * ${FARK}, kMean) - kMean) * ${FARC};
+  if (kF >= 0.998) return kB;
+  return max(kMean + (mix(kPhoto(t, kUv, dx, dy, kMean), kB, kF) - kMean) * inversesqrt(kF * kF + (1.0 - kF) * (1.0 - kF)), 0.0);
 }
 float kMacro(vec2 u) { return kN3(u * 0.05 + 7.0).x * 0.58 + kN3(mat2(0.8, 0.6, -0.6, 0.8) * u * 0.19 + 19.0).y * 0.42; }`)
       .replace('#include <map_fragment>', `#ifdef USE_MAP
@@ -313,13 +329,13 @@ export function glowMat() {
   return get('glow', () => new THREE.MeshBasicMaterial({ vertexColors: true }));
 }
 export function lineMat(yellow, layer = 0, erase = '', tcut = false) {
-  return get((yellow ? 'marksY' : 'marks') + '|' + layer + '|' + erase + (tcut ? '|t' : ''), () => {
+  const mat = get((yellow ? 'marksY' : 'marks') + '|' + layer + '|' + erase + (tcut ? '|t' : ''), () => {
     const m = new THREE.MeshLambertMaterial({ color: yellow ? 0xdcb12c : 0xe4e2da });
-    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = layerUnits(layer) - 2;   // فوق طريقها مباشرة وتحت الطبقة التي فوقه
     if (erase) eraseLook(m, erase);                                   // خطوط الطريق تُمسح مع ما مُسح منه
     if (tcut) cutLook(m, false);                                      // وما وقع منها في جوف نفق لا يُرسم
     return m;
   });
+  return layerOffset(mat, layer, 1);                                  // فوق طريقها مباشرة (نصف رتبة) وتحت الطبقة التي فوقه
 }
 /** ما وقع في جوف نفق من هذا السطح لا يُرسم (خامة خاصة بالطريق: حواجزه وأعمدته ووصلاته) */
 export function tunCut(m) { cutLook(m, false); return m; }

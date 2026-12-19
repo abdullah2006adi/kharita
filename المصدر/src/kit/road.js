@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
-import { surfaceMat, structMat, lineMat, groundOpts, layerY, layerOrder, layerUnits, tunCut } from './materials.js';
+import { surfaceMat, structMat, lineMat, groundOpts, layerY, layerOrder, layerOffset, tunCut } from './materials.js';
 import { waterMaterial } from './water.js';
 import { WATER_DEPTH, waterBank, RIVER_DROP, RIVER_LIP, riverBank, riverRamp } from './terrain.js';
 
@@ -713,7 +713,7 @@ export function buildRoad(shape, ctx = {}) {
   }
   if (!glow.empty) { const m = new THREE.Mesh(glow.geometry(), new THREE.MeshBasicMaterial({ color: 0xfff2d2, side: THREE.DoubleSide })); m.userData.part = 'lamps'; m.raycast = () => {}; grp.add(m); }
   if (!jt.empty) {
-    const jm = new THREE.MeshLambertMaterial({ color: 0x2b2b2d }); jm.polygonOffset = true; jm.polygonOffsetFactor = -1; jm.polygonOffsetUnits = layerUnits(rank) - 3; tunCut(jm);
+    const jm = layerOffset(new THREE.MeshLambertMaterial({ color: 0x2b2b2d }), rank, 2); tunCut(jm);
     const m = new THREE.Mesh(jt.geometry(), jm); m.receiveShadow = true; m.userData.part = 'joints'; m.raycast = () => {}; grp.add(m);
   }
   return grp;

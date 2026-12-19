@@ -258,7 +258,7 @@ export class GroundFx {
     tg.setIndex(new THREE.BufferAttribute(idx, 1));
     // خامة الأرض نفسها (لامبرت): ضوء الشمس والسماء وظلال الجسور والمباني وضباب المسافة، وشكل الأثر يُحسب في الشيدر
     this.tU = { uHead: { value: 0 }, uMax: { value: MAXT }, uTime: { value: 0 }, uNoise: { value: this.noise }, uFoam: { value: foamTexture() }, uSun: { value: new THREE.Vector3(0.4, 0.8, 0.45) } };
-    this.tMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: DECAL_UNITS });
+    this.tMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3.5, polygonOffsetUnits: DECAL_UNITS });   // فوق كل طبقة (أقصى ميلها 3.19)
     this.tMat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.tU);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + T_VDECL).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + T_VMAIN);

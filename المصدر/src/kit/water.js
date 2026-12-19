@@ -3,7 +3,7 @@
 // الأرض المجاورة من تحته (تداخل طبيعي) وزبد خفيف. ومع «أمواج الشاطئ» يتقدّم الماء على اليابسة ثم ينحسر ويترك الرمل مبتلّاً.
 import * as THREE from 'three';
 import { SKY_GLSL } from './skyglsl.js';
-import { INV_GLSL, layerUnits, eraseUniforms, ERASE_GLSL } from './materials.js';
+import { INV_GLSL, layerOffset, eraseUniforms, ERASE_GLSL } from './materials.js';
 import { WATER_OUT, WAVE_AMP } from './terrain.js';
 
 const V3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
@@ -200,11 +200,10 @@ export function waterMaterial(o) {
   const tint = new THREE.Vector3(0.01, 0.085, 0.17);
   if (o.color) { const k = new THREE.Color(o.color); tint.set(k.r * 0.3, k.g * 0.3, k.b * 0.3); }      // لون خاص: يصبغ الماء العميق
   const er = o.erase ? eraseUniforms(o.erase) : null;
-  return new THREE.ShaderMaterial({
+  return layerOffset(new THREE.ShaderMaterial({
     ...(er ? { defines: { K_ERASE: 1 } } : null),
     uniforms: { ...WATER_U, ...(er || {}), uFoam: { value: foamTexture() }, uFlow: { value: o.flow || 0 }, uWob: { value: o.wob || 0 }, uArea: { value: new THREE.Vector4(o.hw, o.hd || 1, o.depth, o.beach) }, uMode: { value: new THREE.Vector3(o.shape || 0, o.waves ? WAVE_AMP : 0, o.tile || 1) }, uTint: { value: tint } },
     vertexShader: W_VERT, fragmentShader: W_FRAG.replace('ERASE_BLOCK', ERASE_GLSL), transparent: true, depthWrite: false, fog: false,
-    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: layerUnits(o.layer),   // في طبقته كأي مساحة أو طريق
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-  });
+  }), o.layer, 0);   // في طبقته كأي مساحة أو طريق
 }
