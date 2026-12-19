@@ -16,3 +16,4 @@ export { GroundFx } from './fx.js';
 export { hillMax, hillH, hillAt, waterDepthAt, waterMax, WATER_DEPTH } from './terrain.js';
 export { waterMaterial } from './water.js';
 export { EraseMask, strokesWorld, toLocal } from './erase.js';
+export { cutRoad, brushSpan, bakeRoadErase, keepOf, mergeIv } from './roadcut.js';

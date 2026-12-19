@@ -6,6 +6,8 @@ import { getModel, modelSurface } from './models.js';
 import { wallFrame } from './solids.js';
 import { DECK_H, DECK_T, RAIL_H, RAIL_T } from './road.js';
 import { TUNNEL } from './format.js';
+/** عمق ردم الطريق الواطئ تحت الأرض (م): ما تحته أرضٌ تحملها التضاريس، أو جوف نفق */
+const FILL_DEEP = 2;
 
 const RAIL_MIN = 1.0;
 
@@ -136,8 +138,9 @@ export class Physics {
     }
     for (const r of w.R || map.roads) {                                   // أعمدة الجسر وعوارضها: تحت سطح الطريق نفسه (تصدّ من يمرّ تحته لا من يسير فوقه)
       const sh = w.shapeOf(r); if (!sh) continue;
-      for (const p of sh.pillars) addCircle(p.x, p.z, p.r, p.y0, p.y1, { under: sh });
-      for (const c of sh.caps || []) addBox(c.cx, c.cz, c.hw, c.hd, c.rot, c.y0, c.y1, { under: sh });
+      // (جوف النفق فراغ: لا يقوم فيه عمود ولا عارضة — كما يُقصّ رسمها هناك)
+      for (const p of sh.pillars) if (!w.tunnelAt(p.x, p.z, p.y0 + 0.3) && !w.tunnelAt(p.x, p.z, (p.y0 + p.y1) / 2)) addCircle(p.x, p.z, p.r, p.y0, p.y1, { under: sh });
+      for (const c of sh.caps || []) if (!w.tunnelAt(c.cx, c.cz, (c.y0 + c.y1) / 2)) addBox(c.cx, c.cz, c.hw, c.hd, c.rot, c.y0, c.y1, { under: sh });
     }
     if (w.env.hasBorder) {
       const [sx, sz] = map.world.size, hx = sx / 2, hz = sz / 2, T = 3;
@@ -322,9 +325,12 @@ export class Physics {
           const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : Math.hypot(a.x - cxp, a.z - czp);
           // مع الطرق متعدّدة الطوابق نختار القطعة الأقرب عمودياً إلى مستوى الجسم
           const score = d + Math.abs(ry - a.y) * 0.02;
-          if (score < bd) { bd = score; best = { tx, tz, lat, ry, g, beyond, end, d, sl: (y[j] - y[i]) / L, i, j }; }
+          if (score < bd) { bd = score; best = { tx, tz, lat, ry, g, beyond, end, d, sl: (y[j] - y[i]) / L, i, j, cx: cxp, cz: czp }; }
         }
         if (!best) continue;
+        // جوف النفق فراغ: ما مرّ فيه من طريقٍ (عند فوهته أو في جوفه) لا يُرسم ولا يُصطدم به — كالأرض التي يشقّها النفق. وإلا صدّ السيارةَ
+        // في النفق ردمُ طريقٍ يمرّ فوق أرضيّته أو بطنُه، ولا يُرى من تحته («اصطدام بالهواء»)
+        if (this.world.tunnelAt(best.cx, best.cz, best.ry + 0.05)) continue;
         const top = best.ry + sh.lift, sgn = best.lat >= 0 ? 1 : -1, nx = best.tz * sgn, nz = -best.tx * sgn, al = Math.abs(best.lat);
         const along = a.on === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
         if (top <= a.y + a.step || along) {
@@ -336,11 +342,14 @@ export class Physics {
           }
           continue;
         }
-        const solid = best.ry - best.g < DECK_H ? a.y < top : (a.y + a.h > best.ry - DECK_T && a.y < top);
+        // الطريق الواطئ: ردمٌ من الأرض إلى سطحه — لا يمتدّ تحت الأرض. كان «كل ما تحت سطحه» صلباً بلا قاع، فإن مرّ نفقٌ تحت الطريق
+        // (أو عبر جوفَه طريقٌ) صدّت السيارةَ في جوف النفق كتلةٌ لا تُرى بعرض الطريق كله («اصطدام بالهواء»)
+        const fillLo = Math.min(best.g, best.ry) - FILL_DEEP;
+        const solid = best.ry - best.g < DECK_H ? (a.y < top && a.y + a.h > fillLo) : (a.y + a.h > best.ry - DECK_T && a.y < top);
         // تحت الجسر (الجسم في عرض الطريق): الدائرة كلها لا مركزها — طرفها الأدنى على طول الطريق يلقى وجهَ الردم أو بطنَ البلاطة قبل المركز
         // بنصف قطرها، فيقف الجسم ومقدّمته عند الجدار لا غائصةً فيه
         const asl = Math.abs(best.sl), ryE = al < hw && asl > 0.02 && !best.end ? best.ry - asl * a.r : best.ry;
-        const solidE = ryE - best.g < DECK_H ? a.y < ryE + sh.lift : (a.y + a.h > ryE - DECK_T && a.y < ryE + sh.lift);
+        const solidE = ryE - best.g < DECK_H ? (a.y < ryE + sh.lift && a.y + a.h > fillLo) : (a.y + a.h > ryE - DECK_T && a.y < ryE + sh.lift);
         if (!solid && !solidE) continue;
         if (best.end) {
           if (solid && al < hw + a.r * 0.5 && best.beyond < a.r) { const p = a.r - best.beyond; a.x += best.tx * best.end * p; a.z += best.tz * best.end * p; moved = true; note(best.tx * best.end, best.tz * best.end, p, { road: true }); }

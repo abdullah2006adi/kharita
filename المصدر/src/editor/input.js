@@ -3,7 +3,30 @@ import { ed } from './core.js';
 import { rig, rayAt, planeHit, groundHit } from './view.js';
 
 const P = new Map();
-let g = null; // الحركة الجارية: tool | pan | orbit | pinch
+let g = null; // الحركة الجارية: tool | pan | orbit | look | pinch
+
+// ----- التنقّل الحر: الزر الأيمن مع تحريك الماوس يوجّه النظر، وW/S/A/D تسير (وQ/E نزولاً وصعوداً)، وشريط السرعة يحدّد سرعة السير -----
+// السرعة درجاتٌ من 1 إلى 10 (كلٌّ 1.7 ضعف سابقتها: من 4 م/ث إلى نحو 475 م/ث)، وShift يضاعفها ثلاثاً، والعجلة مع الزر الأيمن تغيّرها
+export const FLY_MIN = 1, FLY_MAX = 10;
+const FLY_KEY = 'kharita-fly-speed';
+let flyLv = 4; try { const v = +localStorage.getItem(FLY_KEY); if (v >= FLY_MIN && v <= FLY_MAX) flyLv = Math.round(v); } catch (er) { /* */ }
+export const flyLevel = () => flyLv;
+export const flySpeed = (lv = flyLv) => 4 * Math.pow(1.7, lv - 1);
+export function setFlyLevel(lv) {
+  const v = Math.max(FLY_MIN, Math.min(FLY_MAX, Math.round(lv))); if (v === flyLv) return false;
+  flyLv = v; try { localStorage.setItem(FLY_KEY, String(v)); } catch (er) { /* */ } ed.emit('fly'); return true;
+}
+const _o = { x: 0, y: 0, z: 0 };
+/** اتجاه الكاميرا من هدفها (الكاميرا = الهدف + هذا × البُعد) */
+function camOff(yaw, pitch, out = _o) { const cp = Math.cos(pitch); out.x = Math.sin(yaw) * cp; out.y = Math.sin(pitch); out.z = Math.cos(yaw) * cp; return out; }
+/** توجيه النظر: تبقى الكاميرا في مكانها ويدور ما تنظر إليه (كالألعاب وبرامج المونتاج ثلاثية الأبعاد) */
+function look(dx, dy) {
+  const G = rig.g, o = camOff(rig.yaw, rig.pitch), d = rig.dist;
+  const px = rig.target.x + o.x * d, py = rig.target.y + o.y * d, pz = rig.target.z + o.z * d;
+  const yaw = rig.yaw - dx * 0.0035, pitch = Math.max(-1.45, Math.min(1.53, rig.pitch + dy * 0.0035)), n = camOff(yaw, pitch);
+  G.target.set(px - n.x * d, py - n.y * d, pz - n.z * d); G.yaw = yaw; G.pitch = pitch; G.dist = d;
+  rig.set({}, true);
+}
 
 /** حدث موحّد يُعطى للأدوات */
 export function mkEvent(e, st) {
@@ -50,9 +73,15 @@ export function initInput() {
     }
     if (P.size !== 1) return;
     const st = { sx: e.clientX, sy: e.clientY, moved: false };
-    // الضغط على زر العجلة (لا لفّها) أو Alt مع الأيسر: إمالة وتدوير · الزر الأيمن أو المسافة مع الأيسر: تنقّل
+    // الضغط على زر العجلة (لا لفّها) أو Alt مع الأيسر: إمالة وتدوير حول ما تنظر إليه · الزر الأيمن: توجيه النظر (ومعه W/S/A/D سيرٌ حرّ)
+    // · Shift مع الأيمن، أو المسافة مع الأيسر: سحب الأرض
     if (e.pointerType === 'mouse' && (e.button === 1 || (e.button === 0 && e.altKey))) { e.preventDefault(); g = { kind: 'orbit', st, lx: e.clientX, ly: e.clientY }; cv.style.cursor = 'grabbing'; return; }
-    if (e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && ed.keys.Space))) { e.preventDefault(); g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY) }; cv.style.cursor = 'grabbing'; return; }
+    if (e.pointerType === 'mouse' && ((e.button === 2 && e.shiftKey) || (e.button === 0 && ed.keys.Space))) { e.preventDefault(); g = { kind: 'pan', st, g0: grabStart(e.clientX, e.clientY) }; cv.style.cursor = 'grabbing'; return; }
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      e.preventDefault(); g = { kind: 'look', st, lx: e.clientX, ly: e.clientY }; cv.style.cursor = 'none';
+      try { const r = cv.requestPointerLock && cv.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (er) { /* بلا قفل المؤشّر: يدور ما دام في الشاشة */ }
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     // Ctrl مضغوطاً، من أي أداة كانت: الماوس أداة «تحريك» مؤقتاً — النقرة العادية تختار ما تحتها، والضغط مع السحب يحرّكه. وبإفلات Ctrl تعود الأداة كما كانت
     let t = tool(); const via = ctrlOn(e);
@@ -76,6 +105,10 @@ export function initInput() {
     if (g.kind === 'tool') { const t = g.tool || tool(); if (t && t.move) t.move(evOf(e, g.st, g.via)); }
     else if (g.kind === 'pan') { mkEvent(e, g.st); if (g.st.moved) { grabMove(g.g0, e.clientX, e.clientY); cv.style.cursor = 'grabbing'; } }
     else if (g.kind === 'orbit') { rig.set({ yaw: rig.g.yaw - (e.clientX - g.lx) * 0.006, pitch: rig.g.pitch + (e.clientY - g.ly) * 0.005 }, true); g.lx = e.clientX; g.ly = e.clientY; }
+    else if (g.kind === 'look') {
+      const locked = document.pointerLockElement === cv, dx = locked ? e.movementX || 0 : e.clientX - g.lx, dy = locked ? e.movementY || 0 : e.clientY - g.ly;
+      g.lx = e.clientX; g.ly = e.clientY; if (dx || dy) look(dx, dy);
+    }
     else if (g.kind === 'pinch' && P.size >= 2) {
       const pi = pinchInfo(); let da = pi.ang - g.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
       rig.set({ dist: g.dist0 * g.d0 / pi.d, yaw: g.yaw0 + da }, true);   // الأرض تدور مع الإصبعين
@@ -90,6 +123,7 @@ export function initInput() {
     const cur = g;
     if (cur.kind === 'pinch') { if (P.size === 0) g = null; return; }
     g = null; cv.style.cursor = '';
+    if (cur.kind === 'look') { try { if (document.pointerLockElement === cv) document.exitPointerLock(); } catch (er) { /* */ } return; }
     if (ed.playing) return;
     const t = cur.tool || tool();
     if (cur.kind === 'tool' || cur.viaTool) {
@@ -104,6 +138,8 @@ export function initInput() {
     // (المفتاح مضغوطٌ بالفعل: حركة القرص على لوحة اللمس تصل عجلةً معها ctrlKey دون المفتاح، وتلك تقريبٌ للكاميرا كما كانت.
     //  ودرجة العجلة العادية خطوة واحدة، والتمرير الناعم يُجمع حتى يبلغ خطوة)
     const K = ed.keys;
+    // العجلة والزر الأيمن مضغوط (توجيه النظر): سرعة السير لا التقريب
+    if (g && g.kind === 'look') { const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; if (Math.abs(d) > 0.5) setFlyLevel(flyLv + (d < 0 ? 1 : -1)); return; }
     if (ed.tool === 'erase' && (e.ctrlKey || e.metaKey) && (K.ControlLeft || K.ControlRight || K.MetaLeft || K.MetaRight)) {
       const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; let n = 0;
       if (Math.abs(d) >= 50) { n = Math.sign(d); wheelAcc = 0; } else { wheelAcc += d; n = Math.trunc(wheelAcc / 50); wheelAcc -= n * 50; }
@@ -125,16 +161,21 @@ export function initInput() {
   addEventListener('keyup', (e) => { ed.keys[e.code] = false; });
   addEventListener('blur', () => { ed.keys = {}; });
 
-  // تحريك الكاميرا بالأسهم أو WASD، والتدوير بـ Q و E
+  // السير الحر بـ W/S (أماماً وخلفاً) وA/D (جانباً) والأسهم، وQ/E نزولاً وصعوداً، بسرعة شريط السرعة (وShift ثلاثة أضعافها).
+  // بلا زرٍّ مضغوط يسير أفقياً في اتجاه النظر؛ ومع الزر الأيمن (توجيه النظر) يطير حيث ينظر تماماً، صعوداً أو نزولاً
   ed.on('frame', (dt) => {
     if (ed.playing || typing()) return;
     const k = ed.keys; if (k.ControlLeft || k.ControlRight || k.MetaLeft || k.MetaRight) return;
     const f = (k.ArrowUp || k.KeyW ? 1 : 0) - (k.ArrowDown || k.KeyS ? 1 : 0), s = (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0);
-    const r = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0), z = (k.Minus || k.NumpadSubtract ? 1 : 0) - (k.Equal || k.NumpadAdd ? 1 : 0);
-    if (!f && !s && !r && !z) return;
-    const sp = rig.g.dist * 0.9 * dt, sy = Math.sin(rig.g.yaw), cy = Math.cos(rig.g.yaw);
-    rig.g.target.x += (-sy * f + cy * s) * sp; rig.g.target.z += (-cy * f - sy * s) * sp;
-    rig.set({ yaw: rig.g.yaw + r * 1.6 * dt, dist: rig.g.dist * Math.exp(z * 1.4 * dt) });
+    const u = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0), z = (k.Minus || k.NumpadSubtract ? 1 : 0) - (k.Equal || k.NumpadAdd ? 1 : 0);
+    if (!f && !s && !u && !z) return;
+    const sp = flySpeed() * (k.ShiftLeft || k.ShiftRight ? 3 : 1) * Math.min(dt, 0.1), o = camOff(rig.yaw, rig.pitch), sy = Math.sin(rig.yaw), cy = Math.cos(rig.yaw);
+    const fly = g && g.kind === 'look', hl = Math.hypot(o.x, o.z) || 1;
+    // الأمام: اتجاه النظر (معاكس موضع الكاميرا من هدفها) — أفقياً فقط بلا الزر الأيمن
+    const fx = fly ? -o.x : -o.x / hl, fy = fly ? -o.y : 0, fz = fly ? -o.z : -o.z / hl;
+    const dx = (fx * f + cy * s) * sp, dy = (fy * f + u) * sp, dz = (fz * f - sy * s) * sp;
+    if (dx || dy || dz) { rig.g.target.x += dx; rig.g.target.y += dy; rig.g.target.z += dz; rig.target.x += dx; rig.target.y += dy; rig.target.z += dz; rig.limit(); rig.apply(); ed.invalidate(); }
+    if (z) rig.set({ dist: rig.g.dist * Math.exp(z * 1.4 * dt) });
   });
 }
 /** هل توجد حركة سحب جارية على اللوحة؟ */

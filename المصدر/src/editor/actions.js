@@ -107,7 +107,7 @@ export function remove(e, kind = kindOf(e)) {
 /** طبقة مخفيّة (بزرّ العين، أو لأن طبقاتٍ أخرى «وحدها ظاهرة») — في المحرّر فقط، ولا تتغيّر بها اللعبة */
 export function layerHidden(e) { return !!(e && (e._hide || (soloOn() && !e._solo))); }
 /** هل في الخريطة طبقةٌ «وحدها ظاهرة»؟ */
-export function soloOn() { const m = ed.map; return !!m && (m.roads.some((r) => r._solo) || m.areas.some((a) => a._solo)); }
+export function soloOn() { const m = ed.map; return !!m && KINDS.some((k) => (m[k] || []).some((e) => e._solo)); }
 export function deleteSelection() {
   { const L = ed.group.length ? ed.group.map((g) => g.e) : ed.sel ? [ed.sel] : []; if (L.some((o) => o._lock)) { toast('في المحدَّد طبقةٌ مقفلة: افتح قفلها من نافذة الطبقات أولاً'); return; } }
   if (ed.group.length) {

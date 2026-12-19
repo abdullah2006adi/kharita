@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { KINDS, GROUNDS, TUNNEL, tunnelFloor } from './format.js';
 import { RoadShape, buildRoad, DECK_H, DECK_T, pavedRoad } from './road.js';
+import { bakeRoadErase } from './roadcut.js';
 import { buildTunnel, tunnelPath, tunnelDims, tunnelPoints, ringPoint, pathY, CUT_TOL } from './tunnel.js';
 import { buildBuilding, buildWall, buildArea, wallFrame } from './solids.js';
 import { registerPrefabs, buildPrefab, getPrefab } from './prefabs.js';
@@ -18,6 +19,14 @@ import { ROAD_PRESETS } from './format.js';
 
 registerPrefabs(LIBRARY, true);
 
+/** هل (x,z) في ركنٍ مستدير من أركان فم الفرع: داخل المثلث (رأس الزاوية X، ونقطتا التماسّ) وخارج دائرة القوس */
+function inCorner(f, x, z) {
+  const [ax, az] = f.X, [bx, bz] = f.T1, [cx, cz] = f.T2;
+  if (x < Math.min(ax, bx, cx) - 0.01 || x > Math.max(ax, bx, cx) + 0.01 || z < Math.min(az, bz, cz) - 0.01 || z > Math.max(az, bz, cz) + 0.01) return false;
+  const d1 = (x - bx) * (az - bz) - (ax - bx) * (z - bz), d2 = (x - cx) * (bz - cz) - (bx - cx) * (z - cz), d3 = (x - ax) * (cz - az) - (cx - ax) * (z - az);
+  if ((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)) return false;
+  return Math.hypot(x - f.O[0], z - f.O[1]) >= f.R;
+}
 export class World {
   /** opts.markers: أظهِر علامات اللعب (في المحرّر فقط) */
   constructor(scene, opts = {}) {
@@ -27,15 +36,16 @@ export class World {
     this._terr = (x, z) => this._up8(this.terrainY(x, z));
     this._rel = []; this._loc = { i0: 0, i1: 0, i2: 0, w0: 0, w1: 0, w2: 0 };
     this._er = new Map();                                       // ما مُسح بالممحاة من كل عنصر: رقمه → قناعه
+    this._jm = new Map();                                       // الفرع: قناعٌ يُخفي سطحه حيث يقع على الطريق الذي تفرّع منه (رقمه → قناعه)
     this.root = new THREE.Group(); this.root.name = 'map'; scene.add(this.root);
     this.layers = {};
     for (const k of KINDS) { const g = new THREE.Group(); g.name = k; this.root.add(g); this.layers[k] = g; }
     this.env = new Env(scene);
     this.views = new Map(); // _id → { kind, e, obj, shape }
     this.map = null; this.R = []; this.A = []; this.tuns = []; this.tunList = []; this._host = new Map();
-    this._other = (x, z, y, self) => {
+    this._other = (x, z, y, self, skip) => {
       for (const r of this.R) {
-        const v = this.views.get(r._id); if (!v || v.shape === self) continue;
+        const v = this.views.get(r._id); if (!v || v.shape === self || (skip && skip.has(v.shape))) continue;
         const h = v.shape.heightAt(x, z, y + 1.2); if (h !== null && h > y - 1.0) return true;
       }
       return false;
@@ -137,7 +147,8 @@ export class World {
     return out && GROUNDS[w.outside] ? w.outside : w.ground;
   }
 
-  setMap(map) { this.clear(); this.map = null; this.sync(map); }
+  // كل خريطة تدخل العالم (فتحها في المحرّر، أو لعبها) تمرّ من هنا: ما مُسح من الطرق قديماً بقناع (لونٌ يختفي ويبقى اصطدامه وحواجزه) يصير قصّاً حقيقياً
+  setMap(map) { this.clear(); this.map = null; bakeRoadErase(map); this.sync(map); }
 
   /** يطابق المشهد مع خريطة جديدة ويعيد بناء ما تغيّر فقط (للتراجع والإعادة والاستيراد) */
   sync(map) {
@@ -154,7 +165,7 @@ export class World {
       if (kind === 'areas' && (e.height || (v && v.hill))) hills = true;
       if (kind === 'roads') roads = true; else todo.push([kind, e]);
     }
-    for (const [id, v] of [...this.views]) if (!seen.has(id)) { if (v.kind === 'roads') roads = true; if (v.hill) hills = true; disposeObject(v.obj); this.views.delete(id); const m = this._er.get(id); if (m) { m.dispose(); this._er.delete(id); } }
+    for (const [id, v] of [...this.views]) if (!seen.has(id)) { if (v.kind === 'roads') roads = true; if (v.hill) hills = true; disposeObject(v.obj); this.views.delete(id); const m = this._er.get(id); if (m) { m.dispose(); this._er.delete(id); } const jm = this._jm.get(id); if (jm) { jm.dispose(); this._jm.delete(id); } }
     if (areas || envChanged) roads = true;                    // أطراف الطرق التلقائية تتبع ما حولها من رمل
     // المساحات أولاً، من أدنى طبقة إلى أعلاها (كلٌّ تجلس على ما تحتها)؛ وإن تغيّر تلّ أو وادٍ أُعيدت كلها. ثم الطرق (تُفرش على التضاريس)، ثم ما يقف على الأرض
     const byRank = (p, q) => this.rankOf(p) - this.rankOf(q);
@@ -261,6 +272,24 @@ export class World {
           // استمرار تقطيع الخطوط: الطريق ينتهي عند بداية النفق فيكمل عدّه فيه
           const ph = !atStart && !end ? Math.round((len % 9) * 100) / 100 : 0;
           return { id: r._id, end, w: r.width, lanes: r.lanes || 1, center: r.center || 'dash', type: r.type || 'asphalt', ground: r.ground || '', color: r.color || '', off: Math.round((end ? ac : -ac) * 100) / 100, ph };
+        }
+      }
+      // طريقٌ يدخل الفوهة ماراً بها (لا ينتهي عندها): ما وقع منه في الجوف لا يُرسم ولا يُصطدم به (جوف النفق فراغ)، فيكمله شارع النفق
+      // بخطوطه وسطحه كأنه التصق بالفوهة. على أرضيّة الفوهة (±1 م)، وداخل عرض الجوف، ومتّجهٌ إليه ±50°
+      const fy = T.y0 + p.yLin(end ? p.total : 0);
+      for (const r of this.map.roads) {
+        if (r.merge || !pavedRoad(r)) continue;
+        const v = this.views.get(r._id), sh = v && v.shape; if (!sh || sh.merged || sh.river) continue;
+        const { x, z, y, s: S, N, closed } = sh, segs = closed ? N : N - 1;
+        for (let i = 0; i < segs; i++) {
+          const j = (i + 1) % N, a1 = (x[i] - p.X[vi]) * ux + (z[i] - p.Z[vi]) * uz, a2 = (x[j] - p.X[vi]) * ux + (z[j] - p.Z[vi]) * uz;
+          if ((a1 > 0) === (a2 > 0)) continue;
+          const t = a1 / (a1 - a2), cx = x[i] + (x[j] - x[i]) * t, cz = z[i] + (z[j] - z[i]) * t, cy = y[i] + (y[j] - y[i]) * t;
+          const ac = (cz - p.Z[vi]) * ux - (cx - p.X[vi]) * uz; if (Math.abs(ac) > T.D.hi || Math.abs(cy - fy) > 1) continue;
+          const dx = x[j] - x[i], dz = z[j] - z[i], dl = Math.hypot(dx, dz) || 1; if (Math.abs(dx * ux + dz * uz) / dl < 0.64) continue;
+          const sc = S[i] + ((j > i ? S[j] : sh.total) - S[i]) * t, fwd = a2 > a1;              // fwd: الطريق بترتيب نقاطه يدخل النفق
+          const ph = fwd && !end ? Math.round((sc % 9) * 100) / 100 : 0;
+          return { id: r._id, end, w: r.width, lanes: r.lanes || 1, center: r.center || 'dash', type: r.type || 'asphalt', ground: r.ground || '', color: r.color || '', off: Math.round((end ? ac : -ac) * 100) / 100, ph, pass: 1 };
         }
       }
     }
@@ -471,7 +500,7 @@ export class World {
     let best = -Infinity;
     for (let i = 0; i < roads.length; i++) {
       const v = this.views.get(roads[i]._id); if (!v || !v.shape || v.shape.merged || v.shape.river) continue;       // المدمج بالمساحة: أرضه أرضها نفسها (والنهر: مجراه من الأرض)
-      const h = v.shape.heightAt(x, z, yM); if (h !== null && h > best && !(roads[i].erase && this.erasedAt(roads[i], x, z))) best = h;
+      const h = v.shape.heightAt(x, z, yM); if (h !== null && h > best && !(roads[i].erase && this.erasedAt(roads[i], x, z)) && !(this.tuns.length && this.tunnelAt(x, z, h - 0.05))) best = h;   // (ما مرّ في جوف نفق من طريق لا وجود له)
     }
     // النفق: من كان فيه (تحت سطحه الأعلى) أرضُه أرضيةُ النفق — والأرضُ التي يخترقها النفق أو تغطّيه (التلّ فوقه، الرمل حوله) ليست أرضاً له.
     // ومن كان فوقه فسطحُ النفق أرضٌ له إن برز عن الأرض
@@ -497,7 +526,7 @@ export class World {
     let best = Infinity;
     for (const r of this.R) {
       const v = this.views.get(r._id); if (!v || !v.shape || v.shape.merged) continue;
-      const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift - this._terr(x, z) >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best) best = h - DECK_T;
+      const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift - this._terr(x, z) >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best && !(this.tuns.length && this.tunnelAt(x, z, h - 0.05))) best = h - DECK_T;
     }
     if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) { const u = t.y0 + t.f.Hi; if (y > t.F - 1 && u >= y - 0.05 && u < best) best = u; }   // سقف النفق لمن بداخله
     return best;
@@ -520,7 +549,7 @@ export class World {
     for (const r of this.R) {
       const v = this.views.get(r._id); if (!v || !v.shape || v.shape.river) continue;
       const h = v.shape.heightAt(x, z), ry = h === null ? 0 : h - v.shape.lift - this._terr(x, z);
-      if (h !== null && ry > 0.08 && ry < DECK_H && y < h) return h;
+      if (h !== null && ry > 0.08 && ry < DECK_H && y < h && !(this.tuns.length && this.tunnelAt(x, z, h - 0.05))) return h;
     }
     return null;
   }
@@ -528,7 +557,7 @@ export class World {
   slabAt(x, z, y) {
     for (const r of this.R) {
       const v = this.views.get(r._id); if (!v || !v.shape || v.shape.river) continue;
-      const h = v.shape.heightAt(x, z, y + DECK_T); if (h !== null && h > y && h - DECK_T < y && h > 0.5) return { top: h, bot: h - DECK_T };
+      const h = v.shape.heightAt(x, z, y + DECK_T); if (h !== null && h > y && h - DECK_T < y && h > 0.5 && !(this.tuns.length && this.tunnelAt(x, z, h - 0.05))) return { top: h, bot: h - DECK_T };
     }
     return null;
   }
@@ -541,6 +570,11 @@ export class World {
     const m = this.map; if (!m) return null;
     const tn = this.tunnelAt(x, z, y); if (tn) return { kind: 'tunnel', e: tn.e };     // في النفق: أرضيته هي السطح، لا ما حوله ولا ما فوقه
     let road = null, rr = -1, rh = 0, rs = null;
+    // ركنا فم الفرع المستديران: أسفلت الفرع (ما يُرسم هو ما يُقاد عليه — لا رملٌ يُبطئ السيارة ويثير الغبار على زاويةٍ مرصوفة)
+    for (const r of this.R) {
+      const v = this.views.get(r._id), F = v && v.jun && v.jun.fillets; if (!F || !F.length) continue;
+      for (const f of F) if (inCorner(f, x, z) && Math.abs(y - this.terrainY(x, z)) < 1.2) return { kind: 'roads', e: r, shape: v.shape };
+    }
     for (const r of this.R) {
       const v = this.views.get(r._id); if (!v || !v.shape) continue;
       const h = v.shape.heightAt(x, z, y + 0.6); if (h === null || h <= y - 0.6) continue;
@@ -601,6 +635,80 @@ export class World {
     }
     return false;
   }
+  /**
+   * تقاطع التفرّع (كما تُبنى الطرق): طريقٌ ينتهي طرفه على طريقٍ آخر وعلى مستواه فرعٌ منه (ما لم ينتهِ ذاك عليه أيضاً: فهما ملتقى أو تقاطع).
+   * الأصل يحتفظ بخطوط وسطه ومساراته كاملةً عبر التقاطع (لا يقطعها فرعه)، ولا ينفتح خطّ حافّته إلا عند فم الفرع (بين ركنيه المستديرين)؛
+   * والفرع يبدأ سطحه وخطوطه من حافّة الأصل (قناعٌ يُخفي ما وقع منه على الأصل)، وعند ركنَي فمه قوسان (حافّة مستديرة بخطّها)
+   * يعيد { kids: فروعه، mouths: أفواهها على حافّتيه [{ side, s0, s1 }]، fillets: أركان فمه إن كان فرعاً، skips: ما يُترك من خطّي حافّتيه عند الركن، parents }
+   */
+  _junctions(self) {
+    const out = { kids: new Set(), mouths: [], fillets: [], skips: [], parents: [] };
+    if (!self || self.merged || self.river) return out;
+    const onIt = (P, C, k) => { const h = P.heightAt(C.x[k], C.z[k], C.y[k] + 1.2); return h !== null && Math.abs(h - P.lift - C.y[k]) < 0.6; };
+    const endsOn = (C, P) => { if (C.closed) return []; const L = []; for (const k of [0, C.N - 1]) if (onIt(P, C, k)) L.push(k); return L; };
+    for (const r of this.R) {
+      const v = this.views.get(r._id), Q = v && v.shape; if (!Q || Q === self || Q.merged || Q.river || !pavedRoad(r)) continue;
+      const qOnS = endsOn(Q, self), sOnQ = endsOn(self, Q);
+      if (qOnS.length && !sOnQ.length) {                              // Q فرعٌ من هذا الطريق
+        out.kids.add(Q);
+        for (const k of qOnS) { const G = this._junGeo(Q, k, self); if (G) out.mouths.push(G.mouth); }
+      } else if (sOnQ.length && !qOnS.length) {                       // هذا الطريق فرعٌ من Q
+        for (const k of sOnQ) { const G = this._junGeo(self, k, Q); out.parents.push({ P: Q, k }); if (G) { out.fillets.push(...G.fillets); out.skips.push(...G.skips); } }
+      }
+    }
+    return out;
+  }
+  /** هندسة فم الفرع C عند طرفه k على الأصل P: الركنان المستديران (قوسٌ مماسٌّ لحافّتيهما)، ومدى الفم على حافّة الأصل، وما يُترك من حافّتي الفرع */
+  _junGeo(C, k, P) {
+    if (!pavedRoad(C.road) || !pavedRoad(P.road) || C.road.edge === 'soft' || P.road.edge === 'soft') return null;
+    if (C.y[k] - (C.tg ? C.tg[k] : 0) >= 0.08) return null;                // على الأرض فقط (لا جسر)
+    const ex = C.x[k], ez = C.z[k], L = Math.max(2, Math.min(8, C.total / 3)), q = C.pointAt(k === 0 ? L : C.total - L);
+    let ux = q.x - ex, uz = q.z - ez; const ul = Math.hypot(ux, uz); if (ul < 1e-6) return null; ux /= ul; uz /= ul;
+    const lo = P.locate(ex, ez, P.hw + 1); if (!lo) return null;
+    const pp = P.pointAt(lo.s), tx = pp.tx, tz = pp.tz, pnx = tz, pnz = -tx, cn = ux * pnx + uz * pnz;
+    if (Math.abs(cn) < 0.25) return null;                                  // يكاد يوازيه: اندماج لا فم
+    const side = cn > 0 ? 1 : -1, ax = pp.x + pnx * side * P.hw, az = pp.z + pnz * side * P.hw, wx = -uz, wz = ux;
+    const fillets = [], skips = [], sT = [];
+    for (const sg of [1, -1]) {
+      const cx = ex + wx * sg * C.hw, cz = ez + wz * sg * C.hw;
+      // X: حيث تلتقي حافّة الفرع (cx,cz)+u·t بحافّة الأصل (ax,az)+tp·r
+      const den = ux * (-tz) - uz * (-tx); if (Math.abs(den) < 1e-6) return null;
+      const bx = ax - cx, bz = az - cz, t = (bx * (-tz) - bz * (-tx)) / den;
+      const X = [cx + ux * t, cz + uz * t];
+      const dps = (tx * wx + tz * wz) * sg >= 0 ? 1 : -1, dpx = tx * dps, dpz = tz * dps;      // على حافّة الأصل بعيداً عن الفرع من جهة sg
+      const cosF = Math.max(-1, Math.min(1, ux * dpx + uz * dpz)), F = Math.acos(cosF);
+      if (F > (170 * Math.PI) / 180 || F < (12 * Math.PI) / 180) return null;
+      let R = Math.max(2.5, Math.min(15, Math.min(C.hw, P.hw) * 0.8)), d = R / Math.tan(F / 2);
+      const dmax = Math.min(Math.max(C.hw, 4) * 2.5, 30); if (d > dmax) { d = dmax; R = d * Math.tan(F / 2); }
+      const T1 = [X[0] + ux * d, X[1] + uz * d], T2 = [X[0] + dpx * d, X[1] + dpz * d];
+      let bxs = ux + dpx, bzs = uz + dpz; const bl = Math.hypot(bxs, bzs) || 1; bxs /= bl; bzs /= bl;
+      const oc = R / Math.sin(F / 2), O = [X[0] + bxs * oc, X[1] + bzs * oc];
+      let a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]), a2 = Math.atan2(T2[1] - O[1], T2[0] - O[0]), da = a2 - a1; da = Math.atan2(Math.sin(da), Math.cos(da));
+      fillets.push({ X, T1, T2, O, R, a1, da, side, tile: 0 });
+      // حافّة الفرع من طرفه إلى T1 ليست حافّةً (الركن صار قوساً): جهتها في الفرع — يسار الطريق (+) يمين السائر من طرفه k
+      skips.push({ k, side: k === 0 ? -sg : sg, len: Math.max(0, t + d) });
+      const l2 = P.locate(T2[0], T2[1], P.hw + 2); if (l2) sT.push(l2.s);
+    }
+    const mouth = sT.length === 2 ? { side, s0: Math.min(sT[0], sT[1]) - 0.3, s1: Math.max(sT[0], sT[1]) + 0.3 } : { side, s0: lo.s - C.hw, s1: lo.s + C.hw };
+    return { mouth, fillets, skips };
+  }
+  /** قناع الفرع: سطحه (وخطوطه) لا يُرسم حيث يقع على الأصل — فيبقى سطح الأصل وخطوط وسطه ومساراته ظاهرةً عبر التقاطع */
+  _junMask(e, J) {
+    let m = this._jm.get(e._id);
+    const S = [];
+    for (const { P, k } of J.parents) {
+      const v = this.views.get(e._id), C = v && v.shape; if (!C) continue;
+      const pts = [], lim = P.hw + C.hw + 2;
+      for (let i = 0; i < P.N; i++) {
+        const near = !!C.locate(P.x[i], P.z[i], lim);                  // عيّنات الأصل التي يمرّ الفرع على عرضها (ولو مال عليه بزاوية ضيّقة)
+        if (near) pts.push(P.x[i], P.z[i]);
+        if ((!near || i === P.N - 1) && pts.length) { if (pts.length >= 4) S.push({ r: Math.max(0.2, P.hw - 0.02), pts: pts.splice(0), butt: true }); else pts.length = 0; }
+      }
+    }
+    if (!S.length) { if (m) { m.dispose(); this._jm.delete(e._id); } return null; }
+    if (!m) this._jm.set(e._id, m = new EraseMask(e._id + '#j'));
+    m.update(S, 0, 1024); return m;
+  }
   shapeOf(road) { const v = this.views.get(road._id); return v ? v.shape : null; }
   viewOf(e) { return this.views.get(e._id); }
 
@@ -621,8 +729,8 @@ export class World {
     let o = null;
     if (kind === 'roads') {
       if (!v.shape) this._shape(e);
-      const er = this._mask(e, 'roads');
-      v.layer = this.rankOf(e); o = buildRoad(v.shape, { erase: er ? e._id : '', index: this.R.indexOf(e), rank: v.layer, onOtherRoad: this._other, between: this._between, groundAt: this._groundAt, pavedAt: this._paved, terrainAt: (px, pz) => this.terrainY(px, pz) });
+      const er = this._mask(e, 'roads'), J = this._junctions(v.shape), jm = er ? null : this._junMask(e, J);
+      v.jun = J; v.layer = this.rankOf(e); o = buildRoad(v.shape, { erase: er ? e._id : jm ? jm.id : '', index: this.R.indexOf(e), rank: v.layer, onOtherRoad: this._other, between: this._between, groundAt: this._groundAt, pavedAt: this._paved, terrainAt: (px, pz) => this.terrainY(px, pz), junction: J });
     } else if (kind === 'buildings') {
       o = buildBuilding(e);
       o.position.set(e.pos[0], e.pos.length === 3 ? e.pos[1] : this.footY('buildings', e), e.pos[e.pos.length - 1]); o.rotation.y = (e.rot || 0) * DEG;
@@ -746,7 +854,7 @@ export class World {
   remove(e) {
     this._flat();
     const v = this.views.get(e._id); if (!v) return;
-    disposeObject(v.obj); this.views.delete(e._id); { const m = this._er.get(e._id); if (m) { m.dispose(); this._er.delete(e._id); } }
+    disposeObject(v.obj); this.views.delete(e._id); { const m = this._er.get(e._id); if (m) { m.dispose(); this._er.delete(e._id); } const jm = this._jm.get(e._id); if (jm) { jm.dispose(); this._jm.delete(e._id); } }
     if (e.parts) for (const q of [...(e.parts.areas || []), ...(e.parts.roads || [])]) { const w = this.views.get(q._id); if (w && !this._host.has(q._id) && !this.map.roads.includes(q) && !this.map.areas.includes(q)) { disposeObject(w.obj); this.views.delete(q._id); } }
     this._ranks(); this._relief();
     if (v.hill || v.relParts) { this.rank.set(e._id, -1); this._areasOver(e, v.box2); this.rank.delete(e._id); this.restick(); }
@@ -779,7 +887,7 @@ export class World {
   /** الطريق الذي يقف عليه جسم عند (x,z) وقدماه على ارتفاع y، أو null */
   roadUnder(x, z, y) {
     if (!this.map) return null;
-    for (const r of this.R) { const v = this.views.get(r._id); if (!v || !v.shape || v.shape.merged) continue; const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && Math.abs(h - y) < 0.4) return v.shape; }
+    for (const r of this.R) { const v = this.views.get(r._id); if (!v || !v.shape || v.shape.merged) continue; const h = v.shape.heightAt(x, z, y + 0.6); if (h !== null && Math.abs(h - y) < 0.4 && !(this.tuns.length && this.tunnelAt(x, z, h - 0.05))) return v.shape; }
     return null;
   }
 

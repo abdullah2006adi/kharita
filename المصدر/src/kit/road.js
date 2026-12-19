@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MeshBuilder, Grid, clamp, color } from './util.js';
 import { ROAD_TYPES, GROUNDS } from './format.js';
-import { surfaceMat, structMat, lineMat, groundOpts, layerY, layerOrder, layerUnits } from './materials.js';
+import { surfaceMat, structMat, lineMat, groundOpts, layerY, layerOrder, layerUnits, tunCut } from './materials.js';
 import { waterMaterial } from './water.js';
 import { WATER_DEPTH, waterBank, RIVER_DROP, RIVER_LIP, riverBank, riverRamp } from './terrain.js';
 
@@ -334,9 +334,10 @@ export class RoadShape {
     let lo = 0, hi = N - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (s[mid] <= sv) lo = mid; else hi = mid - 1; }
     const i = lo, j = (i + 1) % N;
-    if (!this.closed && i >= N - 1) return { x: x[N - 1], y: y[N - 1], z: z[N - 1], tx: -this.nz[N - 1], tz: this.nx[N - 1] };
+    const td = this.td;                                        // d: ارتفاع ما فُرش عليه الطريق تحت المحور (y مطلق يشمله)
+    if (!this.closed && i >= N - 1) return { x: x[N - 1], y: y[N - 1], z: z[N - 1], d: td[N - 1], tx: -this.nz[N - 1], tz: this.nx[N - 1] };
     const L = Math.hypot(x[j] - x[i], z[j] - z[i]) || 1e-6, t = clamp((sv - s[i]) / L, 0, 1);
-    return { x: x[i] + (x[j] - x[i]) * t, y: y[i] + (y[j] - y[i]) * t, z: z[i] + (z[j] - z[i]) * t, tx: (x[j] - x[i]) / L, tz: (z[j] - z[i]) / L };
+    return { x: x[i] + (x[j] - x[i]) * t, y: y[i] + (y[j] - y[i]) * t, z: z[i] + (z[j] - z[i]) * t, d: td[i] + (td[j] - td[i]) * t, tx: (x[j] - x[i]) / L, tz: (z[j] - z[i]) / L };
   }
   /** رقم الفاصل (بين نقطتي تحكّم) الذي تقع فيه المسافة s */
   spanAt(sv) { const S = this.nodeS; let k = 0; while (k < S.length - 2 && sv >= S[k + 1]) k++; return k; }
@@ -493,11 +494,32 @@ export function buildRoad(shape, ctx = {}) {
   }
   for (let k = 0; k < nrm.length; k += 3) { const L = Math.hypot(nrm[k], nrm[k + 1], nrm[k + 2]); if (L > 1e-12) { nrm[k] /= L; nrm[k + 1] /= L; nrm[k + 2] /= L; } else nrm[k + 1] = 1; }
   sg.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  const sx = { pw: true, ...(soft && !wet ? { soft: true, ruts: !paved } : null), ...(ctx.erase ? { erase: ctx.erase } : null) };
+  // cut: 'tun' — ما وقع من الطريق في جوف نفق لا يُرسم (جوف النفق فراغ، كما تنفتح له الأرض؛ والفيزياء تتجاهله هناك كذلك)
+  const sx = { pw: true, cut: 'tun', ...(soft && !wet ? { soft: true, ruts: !paved } : null), ...(ctx.erase ? { erase: ctx.erase } : null) };
   // طريق بستايل الماء (نهر أو قناة): الأطراف الناعمة ضفّة ضحلة متعرّجة، والحادّة قناة يبلغ ماؤها حافتها
   const surf = new THREE.Mesh(sg, wet ? waterMaterial({ hw: hw - RB, hd: 1, depth: WATER_DEPTH, beach: waterBank(hw - RB, em !== 'sharp'), shape: 2, tile, color: shape.road.color, layer: rank, wob: em !== 'sharp' ? Fe * 0.9 : 0, flow: 1.4, erase: ctx.erase })
     : G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...sx, layer: rank }) : surfaceMat(T.tex, shape.road.color || T.color, 2, { ...(sx || {}), layer: rank }));
   surf.receiveShadow = true; surf.userData.part = 'surface'; grp.add(surf);
+  // ركنا فم الفرع (World._junGeo): سطحٌ بين حافّته وحافّة الطريق الذي تفرّع منه، حدّه قوسٌ مماسٌّ لهما — مروحةٌ من رأس الزاوية X إلى القوس
+  const JF = ctx.junction && ctx.junction.fillets;
+  if (JF && JF.length && !wet) {
+    const P3 = [], yAt = (px, pz) => (ctx.terrainAt ? ctx.terrainAt(px, pz) : 0) + yo;
+    for (const f of JF) {
+      const n = Math.max(4, Math.ceil(Math.abs(f.da) / (Math.PI / 32))), X = [f.X[0], yAt(f.X[0], f.X[1]), f.X[1]];
+      const A = (a) => { const px = f.O[0] + Math.cos(a) * f.R, pz = f.O[1] + Math.sin(a) * f.R; return [px, yAt(px, pz), pz]; };
+      for (let m2 = 0; m2 < n; m2++) {
+        const p1 = A(f.a1 + f.da * m2 / n), p2 = A(f.a1 + f.da * (m2 + 1) / n);
+        const up = (p1[0] - X[0]) * (p2[2] - X[2]) - (p1[2] - X[2]) * (p2[0] - X[0]);
+        if (up < 0) P3.push(...X, ...p1, ...p2); else P3.push(...X, ...p2, ...p1);
+      }
+    }
+    const fg = new THREE.BufferGeometry(), nv = P3.length / 3, fn = new Float32Array(nv * 3), fu = new Float32Array(nv * 2), fp = new Float32Array(nv * 3);
+    for (let q = 0; q < nv; q++) { fn[q * 3 + 1] = 1; fu[q * 2] = P3[q * 3] / tile; fu[q * 2 + 1] = P3[q * 3 + 2] / tile; fp[q * 3] = P3[q * 3] / tile; fp[q * 3 + 1] = P3[q * 3 + 2] / tile; fp[q * 3 + 2] = 1; }
+    fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P3), 3)); fg.setAttribute('normal', new THREE.BufferAttribute(fn, 3)); fg.setAttribute('uv', new THREE.BufferAttribute(fu, 2)); fg.setAttribute('aPw', new THREE.BufferAttribute(fp, 3));
+    const fo = { pw: true, cut: 'tun', layer: rank };
+    const fm = new THREE.Mesh(fg, G ? surfaceMat(G.tex, shape.road.color || G.color, 2, { ...(groundOpts(G, !!shape.road.color) || {}), ...fo }) : surfaceMat(T.tex, shape.road.color || T.color, 2, fo));
+    fm.receiveShadow = true; fm.userData.part = 'corner'; grp.add(fm);
+  }
   if (soft || wet) surf.renderOrder = layerOrder(rank);              // الشفاف يُرسم بترتيب طبقته: لا يحجب طرفُ طريقٍ الطريقَ الذي تحته عند التقاطع
   // ----- ضفّتا النهر: شريطان من الأرض يميلان إلى الداخل من حافته حتى تحت سطح الماء (والأرض تحتهما مفتوحة للمجرى) -----
   if (river) {
@@ -522,11 +544,21 @@ export function buildRoad(shape, ctx = {}) {
   }
 
   // ----- خطوط الطريق: الحافتان والوسط وفواصل المسارات -----
+  // تقاطع التفرّع (World._junctions): فروع هذا الطريق لا تقطع خطوط وسطه ومساراته، وخطّ حافّته ينفتح عند فم كل فرعٍ وحده (mouths)؛
+  // وإن كان هو الفرع: حافّتاه من طرفه إلى ركنَي فمه المستديرين ليستا حافّة (skips)، والركنان يُرسمان أدناه (fillets)
+  const J = ctx.junction || null, kids = J && J.kids.size ? J.kids : null;
+  const edgeOff = (i, j, sd) => {
+    if (!J) return false; const sm = (s[i] + (j > i ? s[j] : shape.total)) / 2;
+    for (const m of J.mouths) if (m.side === sd && sm > m.s0 && sm < m.s1) return true;
+    for (const q of J.skips) if (q.side === sd && (q.k === 0 ? sm < q.len : shape.total - sm < q.len)) return true;
+    return false;
+  };
   if (T.marks && width >= 5 && (!G || /^asphalt/.test(shape.road.ground))) {   // الخطوط على الأسفلت فقط
     const mb = new MeshBuilder(), ym = yo + 0.0015;
-    const strip = (i, j, a, b, B = mb) => {
+    const strip = (i, j, a, b, B = mb, sd = 0) => {
       const mx = (x[i] + x[j]) / 2, mz = (z[i] + z[j]) / 2, mid = (a + b) / 2;
-      if (other(mx + nx[i] * mid, mz + nz[i] * mid, (y[i] + y[j]) / 2, shape)) return;
+      if (sd && edgeOff(i, j, sd)) return;
+      if (other(mx + nx[i] * mid, mz + nz[i] * mid, (y[i] + y[j]) / 2, shape, sd ? null : kids)) return;
       const G = (k, o) => { const p = ptAt(k, o, y[k] + ym); p[1] += gcor(k, p[0], p[2]); return p; };
       B.quad(G(i, b), G(i, a), G(j, a), G(j, b));
     };
@@ -537,14 +569,24 @@ export function buildRoad(shape, ctx = {}) {
     for (let i = 0; i < segs; i++) {
       const j = (i + 1) % N;
       // خطّا الحافتين: لا خطّ حيث تذوب الحافة في الرمل، ولا حيث يلاصق الطريقَ طريقٌ مرصوف (امتدادٌ يسدّ الفجوة: ليست حافةً بل وصلة)
-      if (!allSoft && !sideL[i] && !sideL[j] && !extL[i] && !extL[j]) strip(i, j, hw - 0.62, hw - 0.44);
-      if (!allSoft && !sideR[i] && !sideR[j] && !extR[i] && !extR[j]) strip(i, j, -(hw - 0.44), -(hw - 0.62));
+      if (!allSoft && !sideL[i] && !sideL[j] && !extL[i] && !extL[j]) strip(i, j, hw - 0.62, hw - 0.44, mb, 1);
+      if (!allSoft && !sideR[i] && !sideR[j] && !extR[i] && !extR[j]) strip(i, j, -(hw - 0.44), -(hw - 0.62), mb, -1);
       if (center === 'dash') { if (width >= 7 && dash(i)) strip(i, j, -0.1, 0.1); }
       else if (dbl) { strip(i, j, 0.12, 0.27, cb); strip(i, j, -0.27, -0.12, cb); }  // الخط المزدوج
       if (lanes > 1 && dash(i)) for (let k = 1; k < lanes; k++) { const o = ch + k * laneW; strip(i, j, o - 0.08, o + 0.08); strip(i, j, -o - 0.08, -o + 0.08); }  // فواصل المسارات
     }
-    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat(false, rank, ctx.erase || '')); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
-    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, rank, ctx.erase || '')); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    // خطّ الحافّة على قوس كل ركنٍ مستدير (يصل خطّ حافّة الفرع بخطّ حافّة الأصل)
+    if (J && J.fillets.length && !allSoft) for (const f of J.fillets) {
+      const n = Math.max(4, Math.ceil(Math.abs(f.da) / (Math.PI / 32))), yAt = (px, pz) => (ctx.terrainAt ? ctx.terrainAt(px, pz) : 0) + ym;
+      const P = (r, a) => { const px = f.O[0] + Math.cos(a) * r, pz = f.O[1] + Math.sin(a) * r; return [px, yAt(px, pz), pz]; };
+      for (let m2 = 0; m2 < n; m2++) {
+        const a0 = f.a1 + f.da * m2 / n, a1 = f.a1 + f.da * (m2 + 1) / n, ri = f.R + 0.44, ro = f.R + 0.62;
+        const q = [P(ro, a0), P(ri, a0), P(ri, a1), P(ro, a1)], up = (q[1][0] - q[0][0]) * (q[2][2] - q[0][2]) - (q[1][2] - q[0][2]) * (q[2][0] - q[0][0]);
+        if (up < 0) mb.quad(q[0], q[1], q[2], q[3]); else mb.quad(q[3], q[2], q[1], q[0]);
+      }
+    }
+    if (!mb.empty) { const m = new THREE.Mesh(mb.geometry(), lineMat(false, rank, ctx.erase || '', true)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
+    if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, rank, ctx.erase || '', true)); m.receiveShadow = true; m.userData.part = 'marks'; grp.add(m); }
   }
 
   // ----- الجوانب والدعامات -----
@@ -666,12 +708,12 @@ export function buildRoad(shape, ctx = {}) {
     }
   }
   if (!mb.empty) {
-    const m = new THREE.Mesh(mb.geometry(), structMat());
+    const m = new THREE.Mesh(mb.geometry(), structMat(THREE.FrontSide, true));
     m.castShadow = true; m.receiveShadow = true; m.userData.part = 'structure'; grp.add(m);
   }
   if (!glow.empty) { const m = new THREE.Mesh(glow.geometry(), new THREE.MeshBasicMaterial({ color: 0xfff2d2, side: THREE.DoubleSide })); m.userData.part = 'lamps'; m.raycast = () => {}; grp.add(m); }
   if (!jt.empty) {
-    const jm = new THREE.MeshLambertMaterial({ color: 0x2b2b2d }); jm.polygonOffset = true; jm.polygonOffsetFactor = -1; jm.polygonOffsetUnits = layerUnits(rank) - 3;
+    const jm = new THREE.MeshLambertMaterial({ color: 0x2b2b2d }); jm.polygonOffset = true; jm.polygonOffsetFactor = -1; jm.polygonOffsetUnits = layerUnits(rank) - 3; tunCut(jm);
     const m = new THREE.Mesh(jt.geometry(), jm); m.receiveShadow = true; m.userData.part = 'joints'; m.raycast = () => {}; grp.add(m);
   }
   return grp;

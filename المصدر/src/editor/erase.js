@@ -1,6 +1,7 @@
-// الممحاة: فرشاة دائرية تمسح فقط ما تلمسه مما بدأ عليه الضغط — من المساحة (والتلّ والماء) والطريق الجزءَ الذي تمرّ عليه بحجمها
-// (زاوية أو حافّة أو بقعة صغيرة: يُحفظ ضرباتٍ في العنصر erase)، ومن الجدار ما تمرّ عليه من طوله، ومن الطريق كله بعرضه إن كانت الفرشاة بعرضه
-// أو كان جسراً (فينقسم طريقين). والمبنى والجسم والعلامة والنفق يُمسح كله بالنقر عليه. المسح يظهر أثناء السحب، ويُثبَّت عند الإفلات (Ctrl+Z يعيده)
+// الممحاة: فرشاة دائرية تمسح فقط ما تلمسه مما بدأ عليه الضغط — من المساحة (والتلّ والماء) الجزءَ الذي تمرّ عليه بحجمها
+// (زاوية أو حافّة أو بقعة صغيرة: يُحفظ ضرباتٍ في العنصر erase)، ومن الجدار ما تمرّ عليه من طوله، ومن الطريق: يُمحى من أصله حيث تلمسه الفرشاة
+// — بعرضه كله، بسطحه وخطوطه وحواجزه وأعمدته واصطدامه ونقاطه — فينقسم طريقين أو يقصر (kit/roadcut.js). والمبنى والجسم والعلامة والنفق يُمسح كله
+// بالنقر عليه. المسح يظهر أثناء السحب، ويُثبَّت عند الإفلات (Ctrl+Z يعيده)
 // حجم الفرشاة يختاره المستخدم (شريط الممحاة، أو Ctrl مع عجلة الماوس). والممحاة تُفتح أيضاً من خصائص العنصر المحدَّد (طريق، مساحة، جدار) فتكون
 // مقيَّدةً به: لا يُمسح إلا منه ما دام هو المحدَّد، أيّاً كان ما فوقه أو تحته
 import * as THREE from 'three';
@@ -8,7 +9,7 @@ import { ed } from './core.js';
 import { pick, surfaceHit, placeBox } from './view.js';
 import { remove, commit, deselect, select } from './actions.js';
 import { revert } from './history.js';
-import { newId, r2, DEG, toLocal } from '../kit/index.js';
+import { newId, r2, DEG, toLocal, cutRoad, brushSpan, keepOf, mergeIv } from '../kit/index.js';
 import { toast } from './dom.js';
 
 /** حجم الفرشاة بالدرجات (ed.defaults.erase.size): كل درجة 6 بكسل من نصف قطرها على الشاشة — والتقريب يدقّق المسح والتبعيد يوسّعه */
@@ -22,74 +23,10 @@ export const erasable = (e, kind) => !!e && (kind === 'roads' || kind === 'areas
 /** اسم ما قُيّدت به الممحاة */
 export const ONLY_NAME = { roads: 'الطريق المحدَّد وحده', areas: 'المساحة المحدَّدة وحدها', walls: 'الجدار المحدَّد وحده' };
 
-/** يدمج المدى المتداخلة [[a,b]…] */
-function merge(L) {
-  const s = L.filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]), out = [];
-  for (const [a, b] of s) { const l = out[out.length - 1]; if (l && a <= l[1] + 1e-6) l[1] = Math.max(l[1], b); else out.push([a, b]); }
-  return out;
-}
-
-/** ما يبقى من [0,T] (أو من الدائرة إن كان مغلقاً) بعد مسح المدى er */
-function keepOf(er, T, closed) {
-  if (!closed) {
-    const keep = []; let c = 0;
-    for (const [a, b] of er) { if (a > c) keep.push([c, Math.min(a, T)]); c = Math.max(c, b); }
-    if (c < T) keep.push([c, T]);
-    return keep;
-  }
-  // الحلقة المغلقة: نردّ المدى إلى [0,T) ثم نأخذ المكمّل على الدائرة (القطعة التي تعبر الصفر تُضمّ قطعةً واحدة)
-  const norm = [], L = [];
-  for (const [a0, b0] of er) {
-    const len = b0 - a0; if (len >= T) return [];
-    const a = ((a0 % T) + T) % T, b = a + len;
-    if (b <= T) norm.push([a, b]); else { norm.push([a, T]); norm.push([0, b - T]); }
-  }
-  const m = merge(norm); if (!m.length) return [[0, T]];
-  for (let k = 0; k < m.length; k++) {
-    const a = m[k][1], b = k + 1 < m.length ? m[k + 1][0] : m[0][0] + T;
-    if (b > a) L.push([a, b]);
-  }
-  return L;
-}
-
-/** نقطة تحكّم من محور الطريق عند المسافة sv: [x, ارتفاع الطريق هناك, z] */
-const ptAt = (sh, sv) => { const p = sh.pointAt(sv); return [r2(p.x), r2(Math.max(0, p.y)), r2(p.z)]; };
-
-/** قطعة من الطريق بين a وb على محوره: نقاطها مأخوذة من منحناه نفسه، متقاربة حيث ينعطف أو يصعد ومتباعدة حيث يستقيم،
- * فيمرّ المنحنى الجديد على الأصلي نفسه (انحراف أقلّ من 15 سم تقريباً) */
-function piece(road, sh, a, b) {
-  const P = (sv) => sh.pointAt(sv), out = [a];
-  const dev = (s0, s1) => {                                   // أبعد ما يبتعد المنحنى بين s0 وs1 عن الوتر الواصل بينهما (بالارتفاع أيضاً)
-    const A = P(s0), B = P(s1), dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z, L2 = dx * dx + dy * dy + dz * dz || 1e-9; let m = 0;
-    for (let u = s0 + 1; u < s1; u += 1) {
-      const Q = P(u), t = Math.max(0, Math.min(1, ((Q.x - A.x) * dx + (Q.y - A.y) * dy + (Q.z - A.z) * dz) / L2));
-      m = Math.max(m, Math.hypot(Q.x - A.x - dx * t, Q.y - A.y - dy * t, Q.z - A.z - dz * t)); if (m > 0.15) return m;
-    }
-    return m;
-  };
-  let s0 = a;
-  while (b - s0 > 2) {
-    let best = Math.min(b, s0 + 3);
-    for (let t = s0 + 4; t <= Math.min(b, s0 + 45) + 1e-6; t += 2) { if (dev(s0, Math.min(t, b)) > 0.15) break; best = Math.min(t, b); }
-    if (b - best < 2) best = b;
-    out.push(best); s0 = best;
-  }
-  if (out[out.length - 1] < b - 1e-6) out.push(b);
-  const { _id, points, closed, ...rest } = road;
-  return { ...rest, closed: false, points: out.map((v) => ptAt(sh, v)) };
-}
-
-/** أجزاء الطريق الباقية بعد مسح المدى iv (مسافات على محوره) */
-export function cutRoad(road, sh, iv) {
-  const keep = keepOf(merge(iv.map(([a, b]) => [a, b])), sh.total, !!(road.closed && sh.closed));
-  const min = Math.max(2, (road.width || 10) * 0.25);
-  return keep.filter(([a, b]) => b - a > min).map(([a, b]) => piece(road, sh, a, b));
-}
-
 /** أجزاء الجدار الباقية بعد مسح المدى iv (نسب من 0 إلى 1 على طوله) */
 export function cutWall(w, iv) {
   const [ax, az] = w.from, [bx, bz] = w.to, L = Math.hypot(bx - ax, bz - az) || 1e-6;
-  const keep = keepOf(merge(iv.map(([a, b]) => [Math.max(0, a), Math.min(1, b)])), 1, false).filter(([a, b]) => (b - a) * L > 0.3);
+  const keep = keepOf(mergeIv(iv.map(([a, b]) => [Math.max(0, a), Math.min(1, b)])), 1, false).filter(([a, b]) => (b - a) * L > 0.3);
   const { _id, from, to, ...rest } = w, P = (t) => [r2(ax + (bx - ax) * t), r2(az + (bz - az) * t)];
   return keep.map(([a, b]) => ({ ...rest, from: P(a), to: P(b) }));
 }
@@ -123,7 +60,7 @@ export const eraseTool = {
   hint() {
     const L = this.only, size = 'الحجم من الشريط أسفل الشاشة، أو Ctrl مع عجلة الماوس';
     if (L) return 'الممحاة مقيَّدة: تمحو من ' + ONLY_NAME[L.kind] + '، ولا تمسّ ما فوق' + (L.kind === 'areas' ? 'ها ولا ما تحتها' : 'ه ولا ما تحته') + ' · ' + size + ' · «تم» أو Esc للرجوع · Ctrl+Z يعيد ما مُسح';
-    return 'اضغط على ما تريد المسح منه واسحب: يُمسح منه ما تلمسه الفرشاة فقط (زاوية مساحة، حافّة طريق، جزء من تلّ أو ماء…) · ' + size + ' · المبنى والجسم والنفق يُمسح كله بنقرة · Ctrl+Z يعيد ما مُسح';
+    return 'اضغط على ما تريد المسح منه واسحب: من المساحة والتلّ والماء يُمسح ما تلمسه الفرشاة فقط، والطريق يُمحى من أصله حيث تلمسه (بعرضه ونقاطه) · ' + size + ' · المبنى والجسم والنفق يُمسح كله بنقرة · Ctrl+Z يعيد ما مُسح';
   },
   /** تُفتح الممحاة مقيَّدةً بعنصر (من زرّ «ممحاة» في خصائصه): يبقى محدَّداً، ولا يُمسح إلا منه */
   lockTo(e, kind) {
@@ -153,12 +90,8 @@ export const eraseTool = {
     this.stamp(ev); this.ring(ev);
     return 'tool';
   },
-  /** الطريق: الفرشاة بعرضه تقريباً، أو طريقٌ مرتفع (جسر)، أو نهر (مجرى محفور): يُقصّ بعرضه كله — وإلا يُمسح منه ما تلمسه فقط. list: الطرق التي يجوز قصّها في هذه السحبة */
-  roadMode(st, road, ev, list) {
-    const p = surfaceHit(ev.ray), sh = ed.world.shapeOf(road), R = p ? brushPx() * mPerPxAt(p) : 1, loc = p && sh ? sh.locate(p.x, p.z, sh.hw + R) : null;
-    const raised = !!(loc && sh && loc.y - ed.world.terrainY(p.x, p.z) > 0.6);
-    if (!sh || raised || sh.river || R >= sh.hw * 0.85) { st.mode = 'cut'; st.cutList = list || [road]; } else { st.mode = 'mask'; st.targets = [{ e: road, kind: 'roads' }]; }
-  },
+  /** الطريق يُمحى من أصله: حيث تلمسه الفرشاة يُقصّ بعرضه كله (لا «مسح لون» يُبقي اصطدامه وحواجزه ونقاطه). list: الطرق التي يجوز قصّها في هذه السحبة */
+  roadMode(st, road, ev, list) { st.mode = 'cut'; st.cutList = list || [road]; },
   /** المساحة (والمدمجة كيانٌ واحد: يُمسح منها ومن كل ما دُمج فيها) */
   areaMode(st, a) {
     st.mode = 'mask'; st.host = a; st.targets = [{ e: a, kind: 'areas' }];
@@ -259,12 +192,11 @@ export const eraseTool = {
       if (st.mode === 'cut') for (const r of st.cutList) { const en = st.roads.get(r); if (en) cand.push([en.orig, en.sh]); else if (ed.map.roads.includes(r)) cand.push([r, ed.world.shapeOf(r)]); }
       for (const [r, sh] of cand) {
         if (!sh) continue;
-        const loc = sh.locate(q.x, q.z, sh.hw + R); if (!loc) continue;
-        if (Math.abs(loc.d) > sh.hw + R || (!st.locked && Math.abs(loc.y + (sh.lift || 0) - q.y) > 2.5)) continue;   // بعيد عنه، أو طريق فوقه أو تحته (جسر) — والمقيَّدة تمسح من طريقها ولو كان فوقه غيره
+        const sp = brushSpan(sh, q.x, q.z, R); if (!sp) continue;
+        if (!st.locked && Math.abs(sp.loc.y + (sh.lift || 0) - q.y) > 2.5) continue;   // طريق فوقه أو تحته (جسر) — والمقيَّدة تمسح من طريقها ولو كان فوقه غيره
         let en = st.roads.get(r);
         if (!en) { en = { orig: r, sh, index: ed.map.roads.indexOf(r), iv: [], cur: [r] }; st.roads.set(r, en); }
-        const half = Math.sqrt(Math.max(0, R * R - Math.max(0, Math.abs(loc.d) - sh.hw) ** 2));
-        en.iv.push([loc.s - half, loc.s + half]); en.dirty = true;
+        en.iv.push([sp.a, sp.b]); en.dirty = true;
       }
       // الجدران: الجزء من طولها الذي تغطّيه الفرشاة
       const wc = [];

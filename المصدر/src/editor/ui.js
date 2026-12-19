@@ -1,6 +1,7 @@
 // الواجهة: شريط الأدوات، الشريط العلوي، شريط الخصائص، التلميح، أزرار الكاميرا، الاختصارات
 import { ed, PALETTE } from './core.js';
 import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
+import { FLY_MIN, FLY_MAX, flyLevel, setFlyLevel } from './input.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
 import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts } from './actions.js';
@@ -357,12 +358,22 @@ export function initUI() {
   // ----- أزرار الكاميرا -----
   const cam = $('cam'), cb = (ic, title, fn) => el('button', { class: 'rb', title, html: icon(ic), onclick: fn });
   cam.append(
-    cb('arrow-counter-clockwise', 'تدوير المنظر يساراً (Q)', () => rig.set({ yaw: rig.g.yaw - Math.PI / 4 })),
-    cb('arrow-clockwise', 'تدوير المنظر يميناً (E)', () => rig.set({ yaw: rig.g.yaw + Math.PI / 4 })),
+    cb('arrow-counter-clockwise', 'تدوير المنظر يساراً', () => rig.set({ yaw: rig.g.yaw - Math.PI / 4 })),
+    cb('arrow-clockwise', 'تدوير المنظر يميناً', () => rig.set({ yaw: rig.g.yaw + Math.PI / 4 })),
     cb('magnifying-glass-plus', 'تقريب', () => rig.set({ dist: rig.g.dist * 0.7 })),
     cb('magnifying-glass-minus', 'تبعيد', () => rig.set({ dist: rig.g.dist / 0.7 })),
     cb('cube-focus', 'تغيير زاوية النظر: من الأعلى / مائل / قريب من الأرض', () => { const p = rig.g.pitch; rig.set({ pitch: p > 1.2 ? 0.8 : p > 0.55 ? 0.3 : 1.5 }); }),
     cb('house', 'أظهر الخريطة كلها', () => rig.frame(null)));
+  // شريط سرعة السير الحر (W/S/A/D، وQ/E نزولاً وصعوداً، والزر الأيمن مع تحريك الماوس يوجّه النظر)
+  {
+    const tip = 'سرعة السير في المنظر: اضغط الزر الأيمن للماوس وحرّكه لتوجّه نظرك، وسِر بأزرار W (أماماً) وS (خلفاً) وA وD (جانباً)، وQ نزولاً وE صعوداً · Shift يضاعف السرعة · العجلة والزر الأيمن مضغوط تغيّر السرعة';
+    const spd = el('input', { type: 'range', min: String(FLY_MIN), max: String(FLY_MAX), step: '1', title: tip }), lab = el('b', { title: tip });
+    const sync = () => { spd.value = String(flyLevel()); lab.textContent = 'السرعة ' + flyLevel(); };
+    spd.addEventListener('input', () => { setFlyLevel(+spd.value); spd.blur(); });
+    spd.addEventListener('keydown', (e) => e.stopPropagation());
+    ed.on('fly', sync); sync();
+    cam.append(el('div', { class: 'fly', title: tip }, lab, spd));
+  }
 
   ed.on('tool', () => { for (const t of TOOLS) $('tool-' + t.id).classList.toggle('on', ed.tool === t.id); if (ed.tool !== 'object' && panelOpen() === 'library') closePanel(); refreshCtx(); });
   ed.on('select', () => { refreshCtx(); refreshHint(); });

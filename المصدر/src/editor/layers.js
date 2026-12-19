@@ -1,16 +1,30 @@
-// نافذة الطبقات (مثل الفوتوشوب): الطرق والمساحات من الأعلى إلى الأسفل فوق أزرار الكاميرا.
-// النقر يحدّد الطبقة (ومع Ctrl يضيف أو يزيل، ومع Shift يحدّد ما بينهما)، والسحب يضعها فوق طبقة أو تحتها، والنقر المزدوج يقرّب الكاميرا إليها
+// نافذة الطبقات (مثل برامج المونتاج): كل ما في الخريطة — الأنفاق والمباني والجدران والأجسام (كل نوعٍ منها صفٌّ واحد بعدده) والعلامات،
+// ثم الطرق والمساحات من الأعلى إلى الأسفل بترتيب رسمها. لكلٍّ: «وحدها ظاهرة» والإخفاء والقفل (للتحرير فقط).
+// النقر يحدّد (ومع Ctrl يضيف أو يزيل، ومع Shift يحدّد ما بينهما)، والسحب يضع الطريق أو المساحة فوق طبقة أو تحتها، والنقر المزدوج يقرّب الكاميرا.
+// و«وحدها ظاهرة» تُخفي الأرض أيضاً: فيُرى النفق كله، ما فوق الأرض منه وما تحتها
 import { ed } from './core.js';
 import { el, icon, clear, toast } from './dom.js';
 import { select, setGroup, toggleSelect, picked, commit, countAr, boundsOf, layerList, kindOf, layerHidden, soloOn } from './actions.js';
 import { rig, placeBox } from './view.js';
 import { setTool } from './tools.js';
-import { GROUNDS, ROAD_PRESETS, ROAD_TYPES, roadPreset } from '../kit/index.js';
+import { GROUNDS, ROAD_PRESETS, ROAD_TYPES, roadPreset, MARKERS, getPrefab, STYLES } from '../kit/index.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
 
 let host = null, collapsed = false, raf = 0, anchor = null, drag = null;
 const KEY = 'kharita-layers-open';
 
+/** صفوف ما ليس طبقةً مسطّحة: [{ items, kind, name, icon, kd }] — الأجسام: صفٌّ لكل نوع (نخلة ×24) */
+function solids() {
+  const m = ed.map, out = [];
+  m.walls.filter((w) => w.tunnel).forEach((w, i) => out.push({ items: [w], kind: 'walls', name: 'نفق ' + (i + 1), icon: 'subway', kd: 'نفق' }));
+  m.buildings.forEach((b, i) => out.push({ items: [b], kind: 'buildings', name: ((STYLES[b.style] || {}).name || 'مبنى') + ' ' + (i + 1), icon: 'buildings', kd: 'مبنى' }));
+  m.walls.filter((w) => !w.tunnel).forEach((w, i) => out.push({ items: [w], kind: 'walls', name: 'جدار ' + (i + 1), icon: 'wall', kd: 'جدار' }));
+  const byType = new Map();
+  for (const o of m.objects) { let g = byType.get(o.type); if (!g) byType.set(o.type, g = []); g.push(o); }
+  for (const [t, L] of byType) { const d = t.startsWith('model:') ? { name: t.slice(6) } : getPrefab(t); out.push({ items: L, kind: 'objects', name: (d ? d.name : t) + (L.length > 1 ? ' ×' + L.length : ''), icon: 'tree-palm', kd: L.length > 1 ? 'أجسام' : 'جسم' }); }
+  m.markers.forEach((k) => { const T = MARKERS[k.type] || {}; out.push({ items: [k], kind: 'markers', name: T.name || 'علامة', icon: 'flag', kd: 'علامة' }); });
+  return out;
+}
 /** اسم الطبقة وصورتها ونوعها */
 function info(e, kind) {
   if (kind === 'areas') {
@@ -29,16 +43,24 @@ export function initLayers() {
   const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!drag) render(); }); };
   for (const ev of ['select', 'map', 'change', 'history']) ed.on(ev, later);
   // إخفاء الطبقات في المحرّر فقط (اللعبة وعرض «جرّب الخريطة» يُظهران كل شيء)
-  ed.world.hideFn = (e, kind) => !ed.playing && (kind === 'roads' || kind === 'areas') && layerHidden(e);
-  ed.on('play', () => { ed.world.applyHide(); ed.invalidate(); });
-  ed.on('map', () => { ed.world.applyHide(); });
+  ed.world.hideFn = (e) => !ed.playing && layerHidden(e);
+  ed.on('play', () => { applyHide(); ed.invalidate(); });
+  ed.on('map', () => { applyHide(); });
   render();
 }
-/** أزرار الطبقة الثلاثة (كبرامج المونتاج): «وحدها ظاهرة»، والإخفاء، والقفل */
-function flagBtns(e, solo) {
+/** يُظهر العناصر أو يخفيها، والأرض (أرض العالم وما خلف حدوده) تختفي ما دام شيءٌ ظاهراً وحده: فيُرى النفق كله فوق الأرض وتحتها */
+function applyHide() {
+  ed.world.applyHide();
+  const E = ed.world.env, off = !ed.playing && soloOn();
+  for (const g of [E && E.ground, E && E.outside]) if (g) g.visible = !off;
+  ed.groundHidden = off;                                              // (والكاميرا تنزل تحت الأرض حينئذ: view.js)
+}
+/** أزرار الطبقة الثلاثة (كبرامج المونتاج): «وحدها ظاهرة»، والإخفاء، والقفل. items: عنصرٌ واحد، أو كل أجسام النوع الواحد */
+function flagBtns(items, solo) {
+  const e = items[0], all = (k) => items.every((o) => o[k]);
   const set = (k, v, msg) => {
-    if (v) e[k] = true; else delete e[k];
-    ed.world.applyHide(); ed.invalidate(); ed.emit('select'); render();
+    for (const o of items) { if (v) o[k] = true; else delete o[k]; }
+    applyHide(); ed.invalidate(); ed.emit('select'); render();
     if (msg) toast(msg);
   };
   const B = (cls, on, ic, title, fn) => {
@@ -47,32 +69,50 @@ function flagBtns(e, solo) {
     b.addEventListener('click', (ev) => { ev.stopPropagation(); fn(); });
     return b;
   };
+  const S = all('_solo'), H = all('_hide'), K = all('_lock');
   return el('span', { class: 'lbtns' },
-    B('lsolo', !!e._solo, 'target', e._solo ? 'إلغاء «هذه وحدها»' : 'أظهر هذه الطبقة وحدها (ومع غيرها مما ضغطت عليه هذا الزر): تختفي بقية الطرق والمساحات أثناء التحرير',
-      () => set('_solo', !e._solo, !e._solo ? (solo ? 'أُضيفت إلى الطبقات الظاهرة وحدها' : 'هذه الطبقة وحدها ظاهرة الآن — اضغط الزر نفسه لتعود البقية') : (soloOn() ? '' : 'عادت كل الطبقات ظاهرة'))),
-    B('lhide', !!e._hide, e._hide ? 'eye-slash' : 'eye', e._hide ? 'أظهر الطبقة' : 'أخفِ الطبقة (أثناء التحرير فقط، ولا تختفي في اللعبة)', () => set('_hide', !e._hide)),
-    B('llock', !!e._lock, e._lock ? 'lock-simple' : 'lock-simple-open', e._lock ? 'افتح قفل الطبقة' : 'اقفل الطبقة: لا تُحدَّد بالنقر عليها ولا تُحرَّك ولا تُمحى ولا تُحذف', () => set('_lock', !e._lock)));
+    B('lsolo', S, 'target', S ? 'إلغاء «هذه وحدها»' : 'أظهر هذه الطبقة وحدها (ومع غيرها مما ضغطت عليه هذا الزر): يختفي كل ما سواها أثناء التحرير، والأرضُ أيضاً — فيُرى النفق كله فوق الأرض وتحتها',
+      () => set('_solo', !S, !S ? (solo ? 'أُضيفت إلى الطبقات الظاهرة وحدها' : 'هذه الطبقة وحدها ظاهرة الآن (والأرض مخفيّة) — اضغط الزر نفسه لتعود البقية') : (soloOn() ? '' : 'عادت كل الطبقات ظاهرة'))),
+    B('lhide', H, H ? 'eye-slash' : 'eye', H ? 'أظهر الطبقة' : 'أخفِ الطبقة (أثناء التحرير فقط، ولا تختفي في اللعبة)', () => set('_hide', !H)),
+    B('llock', K, K ? 'lock-simple' : 'lock-simple-open', K ? 'افتح قفل الطبقة' : 'اقفل الطبقة: لا تُحدَّد بالنقر عليها ولا تُحرَّك ولا تُمحى ولا تُحذف', () => set('_lock', !K)));
 }
 
 function render() {
   if (!host || !ed.map) return;
   document.body.classList.toggle('has-layers', !collapsed);
-  const L = layerList().reverse(), sel = new Set(picked().map((g) => g.e));      // الأعلى أولاً كما في الفوتوشوب
+  const L = layerList().reverse(), sel = new Set(picked().map((g) => g.e)), SO = solids();      // الأعلى أولاً كما في الفوتوشوب
   clear(host);
   host.append(el('button', { class: 'lhead', title: collapsed ? 'افتح نافذة الطبقات' : 'صغّر نافذة الطبقات', onclick: () => { collapsed = !collapsed; try { localStorage.setItem(KEY, collapsed ? '0' : '1'); } catch (er) { /* */ } render(); } },
-    el('span', { html: icon('stack') }), el('b', { text: 'الطبقات' }), el('small', { text: String(L.length) }), el('span', { class: 'lcar', html: icon(collapsed ? 'caret-up' : 'caret-down') })));
+    el('span', { html: icon('stack') }), el('b', { text: 'الطبقات' }), el('small', { text: String(L.length + SO.length) }), el('span', { class: 'lcar', html: icon(collapsed ? 'caret-up' : 'caret-down') })));
   if (collapsed) return;
-  if (!L.length) { host.append(el('div', { class: 'lempty', text: 'ارسم طريقاً أو مساحة فتظهر هنا' })); return; }
+  if (!L.length && !SO.length) { host.append(el('div', { class: 'lempty', text: 'ارسم طريقاً أو مساحة أو نفقاً… فيظهر هنا' })); return; }
   // ترقيم الأسماء المتكرّرة من الأسفل إلى الأعلى (رمل 1، رمل 2…)
   const infos = L.map((e) => info(e, kindOf(e))), cnt = {}, seen = {};
   for (const f of infos) cnt[f.name] = (cnt[f.name] || 0) + 1;
   for (let i = infos.length - 1; i >= 0; i--) { const f = infos[i]; if (cnt[f.name] > 1) { seen[f.name] = (seen[f.name] || 0) + 1; f.label = f.name + ' ' + seen[f.name]; } else f.label = f.name; }
   const list = el('div', { class: 'llist' }), solo = soloOn();
+  // ما ليس طبقةً مسطّحة: لا يُسحب (لا ترتيب رسمٍ له)، والنقر يحدّده (والأجسام: كل النوع)
+  for (const g of SO) {
+    const on = g.items.every((o) => sel.has(o)), hid = g.items.every((o) => layerHidden(o)), lk = g.items.every((o) => o._lock);
+    const row = el('div', { class: 'lrow solid' + (on ? ' on' : '') + (hid ? ' hid' : '') + (lk ? ' locked' : ''), title: g.kd + ': ' + g.name + ' — انقر لتحديده' },
+      el('span', { class: 'lgrip', html: '' }), el('span', { class: 'lthumb lic', html: icon(g.icon) }),
+      el('span', { class: 'lname', text: g.name }), el('small', { class: 'lkind', text: g.kd }), flagBtns(g.items, solo));
+    row.addEventListener('click', (u) => {
+      if (ed.tool !== 'select') setTool('select');
+      const live = g.items.filter((o) => ed.map[g.kind].includes(o)); if (!live.length) return;
+      if (u.ctrlKey || u.metaKey) { for (const o of live) toggleSelect(o, g.kind); return; }
+      if (live.length > 1) setGroup(live.map((o) => ({ e: o, kind: g.kind }))); else select(live[0], g.kind);
+    });
+    row.addEventListener('pointerenter', () => { if (drag || g.items.length > 1) return; placeBox(ed.hoverBox, ed.world.boxOf(g.items[0])); ed.invalidate(); });
+    row.addEventListener('pointerleave', () => { placeBox(ed.hoverBox, null); ed.invalidate(); });
+    row.addEventListener('dblclick', () => { const b = g.items.map((o) => boundsOf(o, g.kind)).filter(Boolean).reduce((a, q) => a ? [Math.min(a[0], q[0]), Math.min(a[1], q[1]), Math.max(a[2], q[2]), Math.max(a[3], q[3])] : q.slice(), null); if (b) rig.frame({ x0: b[0], z0: b[1], x1: b[2], z1: b[3] }); });
+    list.append(row);
+  }
   L.forEach((e, i) => {
     const f = infos[i], row = el('div', { class: 'lrow' + (sel.has(e) ? ' on' : '') + (layerHidden(e) ? ' hid' : '') + (e._lock ? ' locked' : ''), title: f.kind + ': ' + f.label + ' — انقر لتحديدها، واسحبها لتضعها فوق طبقة أو تحتها' },
       el('span', { class: 'lgrip', html: icon('dots-six-vertical') }),
       f.img ? el('img', { class: 'lthumb', src: f.img, alt: '' }) : el('span', { class: 'lthumb', style: 'background:' + (f.color || '#888') }),
-      el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }), flagBtns(e, solo));
+      el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }), flagBtns([e], solo));
     row.addEventListener('pointerdown', (ev) => down(ev, row, list, L, i));
     row.addEventListener('pointerenter', () => { if (drag) return; const k = kindOf(e); placeBox(ed.hoverBox, k === 'areas' ? ed.world.boxOf(e) : null); ed.invalidate(); });
     row.addEventListener('pointerleave', () => { placeBox(ed.hoverBox, null); ed.invalidate(); });
@@ -94,10 +134,10 @@ function down(ev, row, list, L, i) {
       const moving = P.includes(e) && P.length > 1 ? L.filter((o) => P.includes(o)) : [e];
       drag = { moving, line: el('div', { class: 'ldrop' }), at: i };
       list.append(drag.line);
-      for (const [k, r] of [...list.children].filter((c) => c.classList.contains('lrow')).entries()) if (moving.includes(L[k])) r.classList.add('drag');
+      for (const [k, r] of [...list.children].filter((c) => c.classList.contains('lrow') && !c.classList.contains('solid')).entries()) if (moving.includes(L[k])) r.classList.add('drag');
       placeBox(ed.hoverBox, null);
     }
-    const rows = [...list.querySelectorAll('.lrow')]; let at = rows.length;
+    const rows = [...list.querySelectorAll('.lrow:not(.solid)')]; let at = rows.length;
     for (let k = 0; k < rows.length; k++) { const b = rows[k].getBoundingClientRect(); if (m.clientY < b.top + b.height / 2) { at = k; break; } }
     drag.at = at;
     const ref = rows[Math.min(at, rows.length - 1)], lb = list.getBoundingClientRect(), rb = ref.getBoundingClientRect();

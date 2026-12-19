@@ -20,14 +20,15 @@ export const rig = {
   },
   limit() {                                     // الفراغ مفتوح: تصل الكاميرا إلى أي مكان
     const g = this.g;
-    g.pitch = clamp(g.pitch, 0.12, 1.53); g.dist = clamp(g.dist, 4, 2600);
+    g.pitch = clamp(g.pitch, -1.45, 1.53); g.dist = clamp(g.dist, 4, 2600);     // (تحت الأفق: توجيه النظر بالزر الأيمن ينظر إلى الأعلى أيضاً)
     g.target.x = clamp(g.target.x, -60000, 60000); g.target.z = clamp(g.target.z, -60000, 60000);
     g.target.y = clamp(g.target.y, -100000, 100000);     // قمم التلال وقيعان الأودية بلا حدّ
   },
   apply() {
     const c = ed.camera, cp = Math.cos(this.pitch);
     c.position.set(this.target.x + this.dist * Math.sin(this.yaw) * cp, this.target.y + this.dist * Math.sin(this.pitch), this.target.z + this.dist * Math.cos(this.yaw) * cp);
-    if (ed.world && ed.world.map) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }   // لا تدخل الكاميرا في جوف التلّ
+    // لا تدخل الكاميرا في جوف التلّ — إلا والأرض مخفيّة («هذه وحدها» في الطبقات) أو هي في جوف نفق: فتُرى الأنفاق من تحت الأرض ومن داخلها
+    if (ed.world && ed.world.map && !ed.groundHidden && !ed.world.tunnelAt(c.position.x, c.position.z, c.position.y - 1.5)) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }
     c.lookAt(this.target);
     const near = clamp(Math.max(this.dist * 0.02, this.dist * 0.06 - 20), 0.3, 250), far = Math.max(16000, this.dist * 3.5 + 1500);   // في التصغير البعيد: نرى أبعد، ودقّة العمق تبقى كافية
     if (Math.abs(c.near - near) > 0.01 || Math.abs(c.far - far) > 1) { c.near = near; c.far = far; c.updateProjectionMatrix(); }
@@ -216,17 +217,16 @@ export function pick(ray, opts = {}) {
   const gt = ray.direction.y < -1e-6 ? -ray.origin.y / ray.direction.y : null, gx = gt === null ? 0 : ray.origin.x + ray.direction.x * gt, gz = gt === null ? 0 : ray.origin.z + ray.direction.z * gt;
   const areaHits = [];
   // الطبقة المقفلة أو المخفيّة (نافذة الطبقات) لا تُلتقط: النقر يمرّ إلى ما تحتها
-  const solo = m.roads.some((r) => r._solo) || m.areas.some((a) => a._solo), off = (e) => e._lock || e._hide || (solo && !e._solo);
+  const solo = ['roads', 'areas', 'walls', 'buildings', 'objects', 'markers'].some((k) => (m[k] || []).some((e) => e._solo)), off = (e) => e._lock || e._hide || (solo && !e._solo);
   for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {
-      if (opts.skip === e) continue;
+      if (opts.skip === e || off(e)) continue;
       if (kind === 'markers' && e.points) {
         e.points.forEach((p, i) => { const tt = _v.set(p[0], p[1], p[2]).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(_v.set(p[0], p[1], p[2])) < 2.6) take(kind, e, tt, i); });
         if (!best || best.e !== e) { const cv = pathCurve(e.points, e.loop); for (let q = 0; q <= 40; q++) { const p = cv.getPoint(q / 40); const tt = _v.copy(p).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(p) < 0.9) { take(kind, e, tt); break; } } }
         continue;
       }
-      if (kind === 'areas' && off(e)) continue;
       if (kind === 'areas') {                                            // سطح المساحة نفسها (تلّاً أو وادياً أو مفروشةً على ما تحتها)، أو أحد أجزائها المدمجة
         let t = areaHit(w, e, ray, gt, gx, gz); const P = e.parts;
         if (P) {
