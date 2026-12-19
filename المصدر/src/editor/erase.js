@@ -91,7 +91,34 @@ export const eraseTool = {
     return 'tool';
   },
   /** الطريق يُمحى من أصله: حيث تلمسه الفرشاة يُقصّ بعرضه كله (لا «مسح لون» يُبقي اصطدامه وحواجزه ونقاطه). list: الطرق التي يجوز قصّها في هذه السحبة */
-  roadMode(st, road, ev, list) { st.mode = 'cut'; st.cutList = list || [road]; },
+  roadMode(st, road, ev, list) {
+    st.mode = 'cut'; st.cutList = list || [road];
+    // الفرشاة تبقى على مستوى الطريق الذي بدأ عليه الضغط: على الجسر المرتفع تتحرّك على ارتفاعه (لا على الأرض تحته)، فتمحو منه حيث تمرّ
+    // ولو خرجت قليلاً عن حافّته — كما تمحو الطريق الذي على الأرض
+    const sh = !list && ed.world.shapeOf(road), hp = st.hit && st.hit.point;
+    if (sh && hp) { const loc = sh.locate(hp.x, hp.z, 1e7); if (loc) st.cutY = loc.y + (sh.lift || 0); }
+  },
+  /** موضع الفرشاة أثناء محو طريقٍ واحد: على سطحه تحت المؤشّر، أو على جانبه وأعمدته وحواجزه (على ارتفاع سطحه فوق ذلك الموضع)،
+   *  وإلا على مستواه (ارتفاعه حيث مرّت الفرشاة آخر مرّة) — فلا تسقط الفرشاة إلى الأرض تحت الجسر */
+  cutPoint(st, ray) {
+    const road = st.cutList[0], en = st.roads.get(road), cur = en ? en.cur : [road], rc = this.rc || (this.rc = new THREE.Raycaster());
+    rc.ray.copy(ray); rc.near = 0; rc.far = Infinity;
+    const onRoad = (r, p) => { const sh = ed.world.shapeOf(r), loc = sh && sh.locate(p.x, p.z, 1e7); if (loc && Math.abs(loc.d) < sh.hw + 6) { st.cutY = loc.y + (sh.lift || 0); p.y = st.cutY; } return p; };
+    let best = null, br = null;
+    for (const r of cur) {
+      const v = ed.world.viewOf(r); if (!v || !v.obj || !v.obj.children[0]) continue;
+      const x = rc.intersectObject(v.obj.children[0], false)[0]; if (x && (!best || x.distance < best.distance)) { best = x; br = null; }
+    }
+    if (best) { st.cutY = best.point.y; return best.point.clone(); }
+    for (const r of cur) {
+      const v = ed.world.viewOf(r); if (!v || !v.obj) continue;
+      const x = rc.intersectObject(v.obj, true).find((h) => h.object.isMesh && h.object.visible !== false); if (x && (!best || x.distance < best.distance)) { best = x; br = r; }
+    }
+    if (best) return onRoad(br, best.point.clone());
+    if (Math.abs(ray.direction.y) < 1e-6) return null;
+    const t = (st.cutY - ray.origin.y) / ray.direction.y; if (t <= 0) return null;
+    return onRoad(road, ray.at(t, new THREE.Vector3()));
+  },
   /** المساحة (والمدمجة كيانٌ واحد: يُمسح منها ومن كل ما دُمج فيها) */
   areaMode(st, a) {
     st.mode = 'mask'; st.host = a; st.targets = [{ e: a, kind: 'areas' }];
@@ -148,7 +175,7 @@ export const eraseTool = {
   /** دائرة الفرشاة على السطح تحت المؤشّر */
   ring(ev) {
     if (ev.ray !== this.lastRay) (this.lastRay || (this.lastRay = new THREE.Ray())).copy(ev.ray);
-    const p = surfaceHit(ev.ray);
+    const st = this.st, p = st && st.mode === 'cut' && st.cutY !== undefined ? this.cutPoint(st, ev.ray) : surfaceHit(ev.ray);
     if (!this.ringObj) {
       const g = new THREE.Group();
       const edge = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }));
@@ -164,7 +191,7 @@ export const eraseTool = {
 
   /** يمسح تحت الفرشاة من موضعها السابق إلى الحالي (بلا ثغرات مهما أسرع السحب) */
   stamp(ev) {
-    const st = this.st, p = surfaceHit(ev.ray); if (!p) return;
+    const st = this.st, p = st.mode === 'cut' && st.cutY !== undefined ? this.cutPoint(st, ev.ray) : surfaceHit(ev.ray); if (!p) return;
     const R = brushPx() * mPerPxAt(p), pts = [];
     if (st.last) { const d = st.last.distanceTo(p), n = Math.max(1, Math.ceil(d / (R * 0.4))); for (let k = 1; k <= n; k++) pts.push(st.last.clone().lerp(p, k / n)); }
     else pts.push(p.clone());

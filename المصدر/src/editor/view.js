@@ -252,7 +252,9 @@ export function pick(ray, opts = {}) {
     for (const r of m.roads) {
       if (opts.skip === r || off(r)) continue;
       const v = w.viewOf(r); if (!v || !v.obj) continue;
-      const mesh = v.obj.children[0]; if (!mesh) continue; const hit = _rc.intersectObject(mesh, false)[0];
+      const mesh = v.obj.children[0]; if (!mesh) continue; let hit = _rc.intersectObject(mesh, false)[0];
+      // الجسر يُلتقط بجسمه كله أيضاً (جانب بلاطته وحواجزه وأعمدته)، لا بسطحه وحده: من يضغط على جانبه يريده هو، لا الأرض التي تحته
+      if (!hit && r.points.some((p) => p[1] > 0.45)) { const hs = _rc.intersectObject(v.obj, true).filter((h) => h.object.visible !== false && h.object.isMesh); if (hs.length) hit = hs[0]; }
       if (!hit || (r.erase && w.erasedAt(r, hit.point.x, hit.point.z))) continue;
       if (hit.point.y < w.terrainY(hit.point.x, hit.point.z) + 0.45) layer('roads', r, hit.distance); else take('roads', r, hit.distance + 0.02);   // الجسر المرتفع يُلتقط بقربه
     }

@@ -7,16 +7,30 @@ import { toast } from './dom.js';
 
 export function kindOf(e) { for (const k of KINDS) if (ed.map[k].includes(e)) return k; return null; }
 export function select(e, kind, point = -1) {
-  if (ed.sel === e && ed.selPoint === point && !ed.group.length) return;
-  ed.group = []; ed.sel = e; ed.selKind = kind || kindOf(e); ed.selPoint = point; ed.emit('select'); ed.invalidate();
+  if (ed.sel === e && ed.selPoint === point && !ed.group.length && ed.selPts.length <= 1) return;
+  ed.group = []; ed.sel = e; ed.selKind = kind || kindOf(e); ed.selPoint = point; ed.selPts = point >= 0 ? [point] : []; ed.emit('select'); ed.invalidate();
 }
-export function deselect() { if (!ed.sel && !ed.group.length) return; ed.group = []; ed.sel = null; ed.selKind = null; ed.selPoint = -1; ed.emit('select'); ed.invalidate(); }
+export function deselect() { if (!ed.sel && !ed.group.length) return; ed.group = []; ed.sel = null; ed.selKind = null; ed.selPoint = -1; ed.selPts = []; ed.emit('select'); ed.invalidate(); }
+/** نقاط المحدَّد (طريق أو نفق) المحدَّدة الآن: أرقامها مرتّبة — بالضغط مع Ctrl، أو من قائمة النقاط — وفيها دائماً النقطة المحدَّدة (selPoint) */
+export function selPts() {
+  const e = ed.sel, n = e && e.points ? e.points.length : 0;
+  const L = ed.selPts.filter((i) => Number.isInteger(i) && i >= 0 && i < n);
+  if (ed.selPoint >= 0 && ed.selPoint < n && !L.includes(ed.selPoint)) L.push(ed.selPoint);
+  return [...new Set(L)].sort((a, b) => a - b);
+}
+/** يحدّد نقاطاً من المحدَّد (primary: التي تُرفع بالسهم ويُرى ارتفاعها في الشريط؛ وإلا آخرها) */
+export function setPts(list, primary) {
+  const n = ed.sel && ed.sel.points ? ed.sel.points.length : 0;
+  ed.selPts = [...new Set(list)].filter((i) => i >= 0 && i < n).sort((a, b) => a - b);
+  ed.selPoint = ed.selPts.includes(primary) ? primary : ed.selPts.length ? ed.selPts[ed.selPts.length - 1] : -1;
+  ed.emit('select'); ed.invalidate();
+}
 /** العدد بالعربية: عنصر واحد، عنصران، 3 عناصر، 11 عنصراً */
 export function countAr(n) { const k = n % 100; return n === 1 ? 'عنصر واحد' : n === 2 ? 'عنصران' : k >= 3 && k <= 10 ? n + ' عناصر' : k >= 11 ? n + ' عنصراً' : n + ' عنصر'; }
 /** التحديد المتعدّد: عنصران فأكثر يحدَّدان معاً، والعنصر الواحد يصير تحديداً عادياً */
 export function setGroup(items) {
   const seen = new Set(), L = items.filter((g) => g && g.e && !seen.has(g.e) && seen.add(g.e));
-  ed.selPoint = -1;
+  ed.selPoint = -1; ed.selPts = [];
   if (L.length >= 2) { ed.group = L; ed.sel = null; ed.selKind = null; } else { ed.group = []; ed.sel = L.length ? L[0].e : null; ed.selKind = L.length ? L[0].kind : null; }
   ed.emit('select'); ed.invalidate();
 }
@@ -118,10 +132,15 @@ export function deleteSelection() {
     toast('حُذف ' + countAr(L.length) + ' — Ctrl+Z يعيدها'); return;
   }
   const e = ed.sel, kind = ed.selKind; if (!e) return;
-  // نقطة محدّدة في طريق أو مسار: احذف النقطة فقط ما دام يبقى نقطتان
-  if (ed.selPoint >= 0 && e.points && e.points.length > 2) {
-    e.points.splice(ed.selPoint, 1); if (e.closed && e.points.length < 3) e.closed = false;
-    ed.selPoint = -1; touch(e, kind); commit(); ed.emit('select'); return;
+  // نقطة محدّدة (أو عدّة نقاط) في طريق أو نفق أو مسار: تُحذف النقاط وحدها ما دام يبقى نقطتان
+  const P = selPts();
+  if (P.length && e.points && e.points.length > 2) {
+    if (e.points.length - P.length < 2) { toast('لا بدّ أن تبقى نقطتان على الأقل — حدِّد نقاطاً أقلّ، أو احذفه كله بعد إلغاء تحديد النقاط'); return; }
+    for (const i of P.slice().reverse()) e.points.splice(i, 1);
+    if (e.closed && e.points.length < 3) e.closed = false;
+    ed.selPoint = -1; ed.selPts = []; touch(e, kind); commit(); ed.emit('select');
+    if (P.length > 1) toast('حُذفت ' + P.length + ' نقاط — Ctrl+Z يعيدها');
+    return;
   }
   remove(e, kind); commit();
 }
@@ -186,6 +205,7 @@ ed.setMapState = (m) => {
   ed.map = m; ed.world.sync(m); if (ed.applyShadows) ed.applyShadows();
   const again = id && kind ? m[kind].find((x) => x._id === id) : null;
   ed.sel = again || null; ed.selKind = again ? kind : null; ed.selPoint = again && again.points && pt < again.points.length ? pt : -1;
+  ed.selPts = ed.selPoint >= 0 ? ed.selPts.filter((i) => i < again.points.length) : [];
   let G = gids.map(([gid, k]) => { const e = m[k].find((x) => x._id === gid); return e ? { e, kind: k } : null; }).filter(Boolean);
   if (G.length < 2) { if (G.length === 1 && !ed.sel) { ed.sel = G[0].e; ed.selKind = G[0].kind; } G = []; }
   ed.group = G;
@@ -193,7 +213,7 @@ ed.setMapState = (m) => {
 };
 /** يفتح خريطة جديدة في المحرّر */
 export function loadMap(map, id) {
-  ed.sel = null; ed.selKind = null; ed.selPoint = -1; ed.group = [];
+  ed.sel = null; ed.selKind = null; ed.selPoint = -1; ed.selPts = []; ed.group = [];
   ed.map = map; ed.mapId = id || ('m' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
   ed.world.setMap(map); if (ed.applyShadows) ed.applyShadows(); resetHistory(); rig.frame(null, true);
   ed.emit('select'); ed.emit('map'); ed.invalidate();

@@ -4,6 +4,7 @@ export const ed = {
   map: null, mapId: null, world: null,
   tool: null, tools: {},
   sel: null, selKind: null, selPoint: -1,
+  selPts: [],             // نقاط الطريق أو النفق المحدَّدة معاً (بالضغط عليها مع Ctrl، أو من قائمة النقاط): أرقامها، وselPoint آخرها
   group: [],              // التحديد المتعدّد: [{ e, kind }] (عنصران فأكثر)، وحينها لا يكون ed.sel
   opts: { snap: true, grid: 1 },
   defaults: {

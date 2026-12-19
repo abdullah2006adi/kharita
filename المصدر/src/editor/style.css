@@ -251,3 +251,25 @@ body.has-layers #bottom{left:calc(50% + 68px);max-width:calc(100% - 340px)}
 body.has-layers .chips.many{max-width:min(1000px,calc(100vw - 380px))}
 body.playing #layers{display:none!important}
 @media(max-width:720px){#layers{bottom:auto;top:416px;inset-inline-end:8px;width:226px;max-height:calc(100% - 544px);z-index:12}body.has-layers #bottom{left:auto;max-width:calc(100% - 84px)}}
+
+/* قائمة نقاط الطريق أو النفق المحدَّد */
+#pts{position:fixed;inset-inline-start:100px;top:78px;width:258px;background:var(--card);border-radius:var(--r);box-shadow:var(--sh);z-index:10;display:flex;flex-direction:column;overflow:hidden;font-size:13.5px}
+#pts .pts-head{display:flex;align-items:center;gap:7px;padding:9px 12px;cursor:pointer;font-size:14.5px;border-bottom:1px solid var(--line)}
+#pts .pts-head b{flex:1}#pts .pts-ic,#pts .pts-car{display:grid;place-items:center;color:var(--acc);font-size:18px}#pts .pts-car{color:var(--mut)}
+#pts .cnt{background:#eef1f6;color:var(--mut);border-radius:9px;padding:0 7px;font-size:12px;font-weight:700}
+#pts .pts-note{font-size:11.5px;color:var(--mut);padding:5px 12px 3px;line-height:1.45}
+#pts .pts-list{overflow-y:auto;padding:4px 8px;flex:1 1 auto;min-height:60px;scrollbar-width:thin}
+#pts .pts-row{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:10px}
+#pts .pts-row.on{background:#fff1e8}#pts .pts-row.main{outline:2px solid var(--acc);outline-offset:-2px}
+#pts .pts-n{min-width:34px;height:30px;border-radius:15px;border:2px solid var(--acc);background:#fff;color:var(--acc);font-weight:800;cursor:pointer;padding:0 6px}
+#pts .pts-row.on .pts-n{background:var(--acc);color:#fff}
+#pts .pts-l{color:var(--mut);font-size:12px}#pts .pts-u{color:var(--mut);font-size:12px}
+#pts input{width:76px;height:30px;border:1px solid var(--line);border-radius:9px;padding:0 6px;text-align:center;background:#fff;-webkit-user-select:text;user-select:text}
+#pts .pts-grad{border-top:1px solid var(--line);padding:8px 10px 10px;display:flex;flex-direction:column;gap:6px;background:#fbfcfe}
+#pts .pts-gt{display:flex;align-items:center;gap:6px;font-weight:800;color:var(--ink)}#pts .pts-gt span{display:grid;color:var(--go);font-size:17px}
+#pts .pts-gl{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}
+#pts .pts-gl input{width:64px}#pts select{height:30px;border:1px solid var(--line);border-radius:9px;background:#fff;font:inherit;padding:0 4px;min-width:52px}
+#pts .pts-go{align-self:stretch;justify-content:center}
+body.playing #pts{display:none!important}
+.hd-pt[data-n]::after{content:attr(data-n);position:absolute;bottom:100%;left:50%;transform:translate(-50%,-3px);background:rgba(20,26,36,.85);color:#fff;font:800 11px/1 Cairo,"Segoe UI",sans-serif;padding:3px 6px;border-radius:8px;pointer-events:none;white-space:nowrap}
+@media(max-width:720px){#pts{inset-inline-start:74px;top:76px;width:214px}}

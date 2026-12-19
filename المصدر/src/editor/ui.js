@@ -4,7 +4,7 @@ import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { FLY_MIN, FLY_MAX, flyLevel, setFlyLevel } from './input.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts } from './actions.js';
+import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts } from './actions.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
@@ -174,10 +174,11 @@ function selSpecs() {
     if (e.merge) S.push({ t: 'btn', icon: 'stack', label: 'فكّ الدمج', title: 'أرجع الطريق طبقة عادية فوق الأرض', fn: () => { delete e.merge; touch(e, 'roads'); commit(); refreshCtx(); } });
     else S.push({ t: 'btn', icon: 'stack-plus', label: 'دمج بالمساحة التي تحته', title: 'يصير الطريق لوناً على المساحة التي تحته: طبقة واحدة (مساحة) على مستواها تماماً، فلا تصطدم به السيارة ولا تصعد عليه', fn: () => mergeLayers([e]) });
     if (!e.merge) S.push({ t: 'toggle', icon: 'bridge', label: 'حواجز الجسر', get: () => e.rails !== false, set: (v) => { if (v) delete e.rails; else e.rails = false; } });
-    const p = e.points[ed.selPoint];
-    if (p) {
+    const p = e.points[ed.selPoint], SP = selPts();
+    if (p && SP.length > 1) S.push(...multiPts(e, SP, 0, 80));
+    else if (p) {
       S.push({ t: 'sep' });
-      if (!e.merge) S.push({ t: 'step', label: 'ارتفاع النقطة', unit: ' م', step: 0.5, min: 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
+      if (!e.merge) S.push({ t: 'step', label: 'ارتفاع النقطة ' + (ed.selPoint + 1), unit: ' م', step: 0.5, min: 0, max: 80, get: () => p[1], set: (v) => { p[1] = v; } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
     S.push(...layerBtns([e]));
@@ -206,10 +207,11 @@ function selSpecs() {
     S.push({ t: 'toggle', icon: 'lightbulb', label: 'إنارة', get: () => e.lights !== false, set: (v) => { if (v) delete e.lights; else e.lights = false; } });
     S.push({ t: 'toggle', icon: 'eye-slash', label: 'إخفاء الجدار', title: 'يُخفي جدار النفق وسقفه أثناء التحرير فقط، فترى شارعه وأنت ترفع نقاطه وتخفضها — ويظهر كاملاً في «جرّب الخريطة» وفي اللعبة', get: () => !!e._noShell, set: (v) => { if (v) e._noShell = true; else delete e._noShell; } });
     // النقطة المحدَّدة من مسار النفق: ارتفاعها بالأرقام (كنقطة الجسر) — يميل النفق صعوداً أو نزولاً
-    const tp = e.points && e.points[ed.selPoint];
-    if (tp) {
+    const tp = e.points && e.points[ed.selPoint], TS = selPts();
+    if (tp && TS.length > 1) S.push(...multiPts(e, TS, -2000, 2000));
+    else if (tp) {
       S.push({ t: 'sep' });
-      S.push({ t: 'step', label: 'ارتفاع النقطة', title: 'ارتفاع أرضية النفق عند هذه النقطة فوق قاعدته (بالسالب: تحتها) — اضغط الرقم لتكتبه', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => tp[1], set: (v) => { tp[1] = r2(v); } });
+      S.push({ t: 'step', label: 'ارتفاع النقطة ' + (ed.selPoint + 1), title: 'ارتفاع أرضية النفق عند هذه النقطة فوق قاعدته (بالسالب: تحتها) — اضغط الرقم لتكتبه', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => tp[1], set: (v) => { tp[1] = r2(v); } });
       if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection });
     }
     tail();
@@ -274,6 +276,21 @@ function selSpecs() {
     S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection });
   }
   return S;
+}
+/**
+ * عدّة نقاط محدَّدة معاً (بالضغط عليها مع Ctrl، أو من قائمة النقاط): ارتفاعها يتغيّر معاً بالقدر نفسه (يُرى ارتفاع آخرها المحدَّدة)،
+ * أو تُجعل كلها بارتفاع واحد، وتُحذف معاً
+ */
+function multiPts(e, SP, lo, hi) {
+  const P = e.points, p = P[ed.selPoint], names = SP.map((i) => i + 1), txt = names.length > 12 ? names.slice(0, 12).join('، ') + '…' : names.join('، ');
+  const out = [{ t: 'sep' }, { t: 'label', icon: 'list-numbers', text: SP.length + ' نقاط محدَّدة: ' + txt }];
+  if (!e.merge) {
+    out.push({ t: 'step', label: 'ارفعها أو أنزلها معاً', title: 'يُضاف الفرق نفسه إلى ارتفاع كل نقطة محدَّدة (فتبقى الفروق بينها كما هي) — الرقم ارتفاع النقطة ' + (ed.selPoint + 1), unit: ' م', step: 0.5, min: lo, max: hi,
+      get: () => p[1], set: (v) => { const d = v - p[1]; for (const i of SP) P[i][1] = clamp(r2(P[i][1] + d), lo, hi); } });
+    out.push({ t: 'num', label: 'ارتفاع واحد لها كلها', unit: 'م', min: lo, max: hi, title: 'اكتب رقماً لتصير النقاط المحدَّدة كلها بهذا الارتفاع', get: () => (SP.every((i) => P[i][1] === p[1]) ? p[1] : ''), set: (v) => { for (const i of SP) P[i][1] = clamp(r2(v), lo, hi); } });
+  }
+  if (P.length - SP.length >= 2) out.push({ t: 'btn', icon: 'minus', label: 'حذف النقاط المحدَّدة', fn: deleteSelection });
+  return out;
 }
 /** خيارات الأداة قبل الرسم */
 function toolSpecs() {
