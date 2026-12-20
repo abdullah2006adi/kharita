@@ -4,7 +4,8 @@ import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { FLY_MIN, FLY_MAX, flyLevel, setFlyLevel } from './input.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts } from './actions.js';
+import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts, TOOL_KIND, toolItems } from './actions.js';
+import { refreshView } from './layers.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
@@ -302,8 +303,20 @@ function multiPts(e, SP, lo, hi) {
   if (P.length - SP.length >= 2) out.push({ t: 'btn', icon: 'minus', label: 'حذف النقاط المحدَّدة', fn: deleteSelection });
   return out;
 }
+/** زرّا «وحدها» و«إخفاء» في خيارات الأداة (قبل الرسم): لكل ما رسمته هذه الأداة، وما سترسمه بها يظهر وحده كذلك */
+function viewSpecs(t) {
+  if (!TOOL_KIND[t]) return [];
+  const tv = (ed.toolView = ed.toolView || {})[t] = ed.toolView[t] || { solo: false };
+  const what = { tunnel: 'الأنفاق', road: 'الطرق', area: 'المساحات', relief: 'التضاريس (التلال والأودية)', object: 'الأجسام', building: 'المباني' }[t];
+  return [{ t: 'sep' },
+    { t: 'toggle', icon: 'target', label: 'وحدها', title: 'أظهر ' + what + ' وحدها، وما سترسمه بهذه الأداة معها: يختفي كل ما سواها أثناء التحرير، والأرضُ أيضاً (فيُرى النفق تحت الأرض)',
+      get: () => tv.solo, set: (v) => { tv.solo = !!v; for (const e of toolItems(t)) { if (v) e._solo = true; else delete e._solo; } refreshView(); } },
+    { t: 'toggle', icon: 'eye-slash', label: 'إخفاء', title: 'أخفِ ' + what + ' كلها أثناء التحرير (ولا تختفي في اللعبة)',
+      get: () => { const L = toolItems(t); return L.length > 0 && L.every((e) => e._hide); }, set: (v) => { for (const e of toolItems(t)) { if (v) e._hide = true; else delete e._hide; } refreshView(); } }];
+}
 /** خيارات الأداة قبل الرسم */
-function toolSpecs() {
+function toolSpecs() { const t = ed.tool, S = toolSpecs0(); return S.length || TOOL_KIND[t] ? S.concat(viewSpecs(t)) : S; }
+function toolSpecs0() {
   const D = ed.defaults, t = ed.tool;
   if (t === 'road') {
     const S = [{ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(D.road), set: (v) => styToRoad(v, D.road, true) }];

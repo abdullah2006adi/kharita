@@ -101,6 +101,7 @@ export function touch(e = ed.sel, kind = ed.selKind, fast = false) { if (!e) ret
 export function touchGroup(final = false, L = ed.group) { ed.world.refreshMany(L, final); ed.emit('touch'); ed.invalidate(); }
 export function add(kind, e, batch = false) {
   e._id = e._id || newId(); if ((kind === 'areas' || kind === 'roads') && !Number.isFinite(e.z)) placeLayer(kind, e);
+  { const tv = ed.toolView && ed.toolView[ed.tool], T = TOOL_KIND[ed.tool]; if (tv && tv.solo && T && T[0] === kind) e._solo = true; }   // «وحدها» في خيارات الأداة: ما ترسمه يظهر وحده كذلك
   ed.map[kind].push(e); ed.world.refresh(kind, e, batch); ed.invalidate(); return e;   // batch: عدّة عناصر معاً، تُعاد الطرق بعدها مرّة واحدة
 }
 /** إن رُتّبت الطبقات يدوياً: الطريق الجديد فوق الكل، والمساحة الجديدة فوق المساحات وتحت ما فوقها من طرق (كالترتيب الافتراضي) */
@@ -121,7 +122,13 @@ export function remove(e, kind = kindOf(e)) {
 /** طبقة مخفيّة (بزرّ العين، أو لأن طبقاتٍ أخرى «وحدها ظاهرة») — في المحرّر فقط، ولا تتغيّر بها اللعبة */
 export function layerHidden(e) { return !!(e && (e._hide || (soloOn() && !e._solo))); }
 /** هل في الخريطة طبقةٌ «وحدها ظاهرة»؟ */
-export function soloOn() { const m = ed.map; return !!m && KINDS.some((k) => (m[k] || []).some((e) => e._solo)); }
+export function soloOn() { const m = ed.map, tv = ed.toolView && ed.toolView[ed.tool]; return !!m && (!!(tv && tv.solo) || KINDS.some((k) => (m[k] || []).some((e) => e._solo))); }
+/** ما ترسمه كل أداة: نوعه في الخريطة وأيّ عناصره (للزرّين «وحدها» و«إخفاء» في خيارات الأداة قبل الرسم) */
+export const TOOL_KIND = {
+  tunnel: ['walls', (e) => !!e.tunnel], road: ['roads', () => true], area: ['areas', (e) => !e.height], relief: ['areas', (e) => !!e.height],
+  object: ['objects', () => true], building: ['buildings', () => true],
+};
+export function toolItems(tool) { const T = TOOL_KIND[tool]; return T && ed.map ? ed.map[T[0]].filter(T[1]) : []; }
 export function deleteSelection() {
   { const L = ed.group.length ? ed.group.map((g) => g.e) : ed.sel ? [ed.sel] : []; if (L.some((o) => o._lock)) { toast('في المحدَّد طبقةٌ مقفلة: افتح قفلها من نافذة الطبقات أولاً'); return; } }
   if (ed.group.length) {

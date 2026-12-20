@@ -51,15 +51,16 @@ export function initLayers() {
   // إخفاء الطبقات في المحرّر فقط (اللعبة وعرض «جرّب الخريطة» يُظهران كل شيء)
   ed.world.hideFn = (e) => !ed.playing && layerHidden(e);
   // «إخفاء الجدار» في خصائص النفق: جداره وسقفه وإنارته تختفي أثناء التحرير ويبقى شارعه وخطوطه (وفي «جرّب الخريطة» وفي اللعبة يظهر كاملاً)
-  ed.world.partFn = (e, kind, part) => !ed.playing && kind === 'walls' && !!e.tunnel && !!e._noShell && (part === 'structure' || part === 'lamps');
+  ed.world.partFn = (e, kind, part) => !ed.playing && kind === 'walls' && !!e.tunnel && ((!!e._noShell && (part === 'structure' || part === 'lamps')) || (part === 'apron' && !!ed.groundHidden));   // (طرف الأرضيّة الناعم يذوب في أرضٍ مخفيّة: يُخفى معها)
   ed.on('play', () => { applyHide(); ed.invalidate(); });
   ed.on('map', () => { applyHide(); });
+  ed.on('tool', () => { applyHide(); ed.invalidate(); later(); });          // «وحدها» في خيارات الأداة تتبع الأداة المختارة
   render();
 }
 /** يُظهر العناصر أو يخفيها، والأرض (أرض العالم وما خلف حدوده) تختفي ما دام شيءٌ ظاهراً وحده: فيُرى النفق كله فوق الأرض وتحتها */
 function applyHide() {
-  ed.world.applyHide();
   const E = ed.world.env, off = !ed.playing && soloOn();
+  ed.groundHidden = off; ed.world.applyHide();
   for (const g of [E && E.ground, E && E.outside]) if (g) g.visible = !off;
   ed.groundHidden = off;                                              // (والكاميرا تنزل تحت الأرض حينئذ: view.js)
 }
@@ -85,6 +86,8 @@ function flagBtns(items, solo) {
     B('llock', K, K ? 'lock-simple' : 'lock-simple-open', K ? 'افتح قفل الطبقة' : 'اقفل الطبقة: لا تُحدَّد بالنقر عليها ولا تُحرَّك ولا تُمحى ولا تُحذف', () => set('_lock', !K)));
 }
 
+/** بعد تغيير حالات العرض من خارج النافذة (خيارات الأداة) */
+export function refreshView() { applyHide(); ed.invalidate(); ed.emit('select'); render(); }
 function render() {
   if (!host || !ed.map) return;
   document.body.classList.toggle('has-layers', !collapsed);
