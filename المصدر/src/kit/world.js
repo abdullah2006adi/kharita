@@ -377,9 +377,13 @@ export class World {
     for (let i = from; i < L.length; i++) {
       const q = L[i], rx = x - q.ax, rz = z - q.az, al = rx * q.ux + rz * q.uz; if (al < -q.ho * Math.abs(q.th0) || al > q.len + q.ho * Math.abs(q.th1)) continue;
       const ac = rz * q.ux - rx * q.uz; if (ac < -q.ho || ac > q.ho) continue;
-      const y0 = pathY(q, al, ac), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
       const am = al + (q.th0 || 0) * ac, dm = q.len + ((q.th0 || 0) + (q.th1 || 0)) * ac;   // موضعها بين طرفَي القطعة المشطوفين
-      this._tAc = Math.abs(ac); this._tI = i; this._tOv = Math.max(0, -am, am - dm); o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
+      // عند المنعطف تقع النقطة في قطعةٍ واحدة: التي هي بين طرفيها المشطوفين (حدّهما المشترك منصّف الزاوية). ما وراء الطرف المشطوف
+      // ليس من هذه القطعة (هو من جارتها، أو خارج الجدار عند الركن الخارجي) — كانت تُقبل بارتفاع طرفها المثبَّت، فيصير ظهر النفق عند
+      // المنعطف أعلى أو أوطأ بمتر، وتُعدّ السيارة الواقفة على ظهره «في جوفه» فيدفعها سقفه إلى داخله
+      const ov = Math.max(0, -am, am - dm); if (ov > 0.05) continue;
+      const y0 = pathY(q, al, ac), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
+      this._tAc = Math.abs(ac); this._tI = i; this._tOv = ov; o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
       return o;
     }
     return null;
