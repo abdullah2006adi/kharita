@@ -4,7 +4,7 @@ import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { FLY_MIN, FLY_MAX, flyLevel, setFlyLevel } from './input.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts, TOOL_KIND, toolItems } from './actions.js';
+import { select, deselect, touch, touchGroup, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts, TOOL_KIND, toolItems } from './actions.js';
 import { refreshView } from './layers.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
@@ -142,11 +142,30 @@ const mergeBtns = (es) => [{ t: 'btn', icon: 'stack-plus', label: 'دمج الط
 function groupSpecs() {
   const G = ed.group, lay = G.filter((g) => g.kind === 'areas' || g.kind === 'roads').map((g) => g.e);
   const S = [{ t: 'label', icon: 'selection-all', text: 'المحدَّد: ' + countAr(G.length) }];
+  // كلها من نوع واحد (مجسّمات، أو طرق، أو أنفاق، أو مساحات…): تظهر خصائصها كما تظهر للواحد، وما يُغيَّر يُطبَّق على الجميع دفعة واحدة
+  S.push(...sharedSpecs(G));
   if (lay.length) S.push({ t: 'sep' }, ...layerBtns(lay));
   if (lay.length > 1) S.push({ t: 'sep' }, ...mergeBtns(lay));
   S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', title: 'نسخة من المحدَّد كله بجانبه (Ctrl+D)', fn: duplicateSelection },
     { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', title: 'احذف المحدَّد كله (Delete)', fn: deleteSelection });
   return S;
+}
+/** خصائص المحدَّد المتعدّد إن كان من نوع واحد: خصائص أحدها (المختار آخراً)، وكل تغيير يُعاد على كل واحد منها بخصائصه هو */
+function sharedSpecs(G) {
+  const k = G[0].kind; if (!G.every((g) => g.kind === k)) return [];
+  const T = (e) => (k === 'walls' ? (e.tunnel ? 't' : 'w') : k === 'areas' ? (e.height ? 'h' : 'a') : '');   // الأنفاق مع الأنفاق، والتضاريس مع التضاريس
+  if (!G.every((g) => T(g.e) === T(G[0].e))) return [];
+  const lead = G.some((g) => g.e === ed.sel) ? ed.sel : G[G.length - 1].e;
+  const build = (e) => { const sp = ed.selPoint; ed.selPoint = -1; try { return selSpecs(e, k); } finally { ed.selPoint = sp; } };
+  const keep = (x) => x.t !== 'btn' && x.t !== 'nums' && !(x.t === 'toggle' && x.label === 'أرقام') && !(x.t === 'label' && /نقطة|نقاط/.test(x.text || ''));
+  const key = (x) => x.t + '|' + (x.label || '');
+  const base = build(lead).filter(keep);
+  for (const x of base) if (typeof x.set === 'function') {
+    const kx = key(x);
+    x.set = (v) => { for (const g of G) { const m = build(g.e).find((y) => key(y) === kx && typeof y.set === 'function'); if (m) { try { m.set(v); } catch (er) { /* خاصية لا تنطبق على هذا العنصر */ } } } };
+  }
+  while (base.length && base[base.length - 1].t === 'sep') base.pop();
+  return base.length ? [{ t: 'sep' }, ...base] : [];
 }
 const DEP = (v) => r2(v) + ' م';
 const marked = (r) => r.type === 'asphalt' && (!r.ground || /^asphalt/.test(r.ground));   // طريق تُرسم عليه خطوط المسارات
@@ -158,8 +177,8 @@ function areaExtra(a, hill) {
 }
 
 /** خصائص العنصر المحدّد */
-function selSpecs() {
-  const e = ed.sel, k = ed.selKind, D = ed.defaults, S = [];
+function selSpecs(e = ed.sel, k = ed.selKind) {
+  const D = ed.defaults, S = [];
   const tail = () => {
     S.push({ t: 'sep' });
     // الممحاة من خصائص المحدَّد: تُفتح مقيَّدةً به، فلا يُمسح إلا منه ما دام هو المحدَّد (لا ما فوقه ولا ما تحته)
@@ -371,7 +390,8 @@ export function refreshCtx() {
   host.style.display = specs.length ? '' : 'none';
   renderControls(host, specs, (final, soft) => {
     if (ctxMode === 'sel' && ed.sel) touch();
-    if (final) { if (ctxMode === 'sel') commit(); if (!soft) refreshCtx(); ed.emit('hint'); }
+    if (ctxMode === 'group') touchGroup(!!final);
+    if (final) { if (ctxMode === 'sel' || ctxMode === 'group') commit(); if (!soft) refreshCtx(); ed.emit('hint'); }
   });
 }
 function refreshHint() { const t = ed.tools[ed.tool]; $('hint').textContent = t && t.hint ? t.hint() : ''; }
