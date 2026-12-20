@@ -61,6 +61,14 @@ export async function mapsDialog() {
     const c = el('div', { class: 'card' + (m.id === ed.mapId ? ' cur' : '') },
       el('button', { class: 'copen', title: 'افتح', onclick: async () => { close(); if (m.id !== ed.mapId) { await leaveCurrent(); loadMap(upgradeMap(restore(m.snap)), m.id); await store.set('kv', 'last', m.id); setTool('select'); } } },
         m.thumb ? el('img', { src: m.thumb, alt: '' }) : el('span', { class: 'cthumb', html: icon('image-square') }), el('b', { text: m.name }), el('small', { text: (m.id === ed.mapId ? 'المفتوحة الآن · ' : '') + when })),
+      el('button', { class: 'xbtn cdup', title: 'كرّر الخريطة: نسخةٌ منها باسمٍ جديد بين خرائطك (الأصل كما هو)', html: icon('copy'), onclick: async () => {
+        if (m.id === ed.mapId) await saveNow(true);
+        const src = m.id === ed.mapId ? await store.get('maps', m.id) : m, id = freshId(), names = new Set(all.map((x) => x.name));
+        let name = src.name + ' (نسخة)', n = 2; while (names.has(name)) name = src.name + ' (نسخة ' + n++ + ')';
+        const snap = (() => { try { const o = JSON.parse(src.snap); o.name = name; return JSON.stringify(o); } catch (er) { return src.snap; } })();
+        await store.set('maps', id, { id, name, updated: Date.now(), snap, thumb: src.thumb || '' });
+        close(); toast('كُرّرت الخريطة: «' + name + '» بين خرائطك'); mapsDialog();
+      } }),
       m.id === ed.mapId ? null : el('button', { class: 'xbtn cdel', title: 'حذف', html: icon('trash'), onclick: () => confirmBox('حذف الخريطة', `هل تحذف «${m.name}» نهائياً من هذا المتصفح؟`, 'احذف', async () => { await store.del('maps', m.id); c.remove(); }) }));
     cards.append(c);
   }
