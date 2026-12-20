@@ -697,7 +697,8 @@ export class World {
   _junctions(self) {
     const out = { kids: new Set(), mouths: [], fillets: [], skips: [], parents: [] };
     if (!self || self.merged || self.river) return out;
-    const onIt = (P, C, k) => { const h = P.heightAt(C.x[k], C.z[k], C.y[k] + 1.2); return h !== null && Math.abs(h - P.lift - C.y[k]) < 0.6; };
+    // على سطحه: حتى متر ونصف فوقه أو تحته (الطريق الصاعد إلى تلٍّ يرتفع سطحه قبل التلّ بقليل، فيبقى الفرع المرسوم على الأرض تحته بمتر)
+    const onIt = (P, C, k) => { const h = P.heightAt(C.x[k], C.z[k], C.y[k] + 2); return h !== null && Math.abs(h - P.lift - C.y[k]) < 1.5; };
     const endsOn = (C, P) => { if (C.closed) return []; const L = []; for (const k of [0, C.N - 1]) if (onIt(P, C, k)) L.push(k); return L; };
     for (const r of this.R) {
       const v = this.views.get(r._id), Q = v && v.shape; if (!Q || Q === self || Q.merged || Q.river || !pavedRoad(r)) continue;
