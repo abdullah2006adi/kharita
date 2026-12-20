@@ -43,7 +43,12 @@ async function openMapObject(map, id) { await leaveCurrent(); loadMap(map, id ||
 // ---------------- خرائطي ----------------
 export async function mapsDialog() {
   await saveNow(true);
-  const all = ((await store.all('maps')) || []).filter(Boolean).sort((a, b) => b.updated - a.updated);
+  const every = ((await store.all('maps')) || []).filter(Boolean);
+  // سلة المحذوفات: الخريطة المحذوفة تبقى محفوظةً بعلامة deleted (وقت حذفها) فتُسترجع، وتُمحى نهائياً بعد 30 يوماً من حذفها
+  const TRASH_DAYS = 30, now = Date.now();
+  for (const m of every) if (m.deleted && now - m.deleted > TRASH_DAYS * 864e5) await store.del('maps', m.id);
+  const all = every.filter((m) => !m.deleted).sort((a, b) => b.updated - a.updated);
+  const trash = every.filter((m) => m.deleted && now - m.deleted <= TRASH_DAYS * 864e5).sort((a, b) => b.deleted - a.deleted);
   const body = el('div', { class: 'maps' });
   let close = () => {};
   const row = el('div', { class: 'bigrow' },
@@ -69,10 +74,24 @@ export async function mapsDialog() {
         await store.set('maps', id, { id, name, updated: Date.now(), snap, thumb: src.thumb || '' });
         close(); toast('كُرّرت الخريطة: «' + name + '» بين خرائطك'); mapsDialog();
       } }),
-      m.id === ed.mapId ? null : el('button', { class: 'xbtn cdel', title: 'حذف', html: icon('trash'), onclick: () => confirmBox('حذف الخريطة', `هل تحذف «${m.name}» نهائياً من هذا المتصفح؟`, 'احذف', async () => { await store.del('maps', m.id); c.remove(); }) }));
+      m.id === ed.mapId ? null : el('button', { class: 'xbtn cdel', title: 'حذف', html: icon('trash'), onclick: () => confirmBox('حذف الخريطة', `هل تنقل «${m.name}» إلى سلة المحذوفات؟ تستطيع استرجاعها منها خلال ${TRASH_DAYS} يوماً.`, 'احذف', async () => { await store.set('maps', m.id, { ...m, deleted: Date.now() }); close(); toast('نُقلت «' + m.name + '» إلى سلة المحذوفات'); mapsDialog(); }) }));
     cards.append(c);
   }
-  body.append(cards, el('p', { class: 'note', text: 'الخرائط تُحفظ تلقائياً داخل هذا المتصفح. لنقل خريطة إلى جهاز آخر أو إلى اللعبة استعمل زر «تصدير».' }));
+  body.append(cards);
+  if (trash.length) {
+    const tc = el('div', { class: 'cards trash' });
+    for (const m of trash) {
+      const left = Math.max(1, Math.ceil((m.deleted + TRASH_DAYS * 864e5 - now) / 864e5));
+      tc.append(el('div', { class: 'card del' },
+        el('div', { class: 'copen' }, m.thumb ? el('img', { src: m.thumb, alt: '' }) : el('span', { class: 'cthumb', html: icon('image-square') }), el('b', { text: m.name }), el('small', { text: 'تُمحى نهائياً بعد ' + left + ' يوماً' })),
+        el('div', { class: 'trow' },
+          el('button', { class: 'btn go', onclick: async () => { const { deleted, ...r } = m; await store.set('maps', m.id, r); close(); toast('استُرجعت «' + m.name + '» إلى خرائطك'); mapsDialog(); } }, el('span', { html: icon('arrow-counter-clockwise') }), 'استرجاع'),
+          el('button', { class: 'btn ghost', onclick: () => confirmBox('حذف نهائي', `هل تمحو «${m.name}» نهائياً؟ لن تستطيع استرجاعها بعد ذلك.`, 'امحُ نهائياً', async () => { await store.del('maps', m.id); close(); mapsDialog(); }) }, 'حذف نهائي'))));
+    }
+    const head = el('button', { class: 'trashhead', onclick: () => { tc.hidden = !tc.hidden; head.classList.toggle('open', !tc.hidden); } }, el('span', { html: icon('trash') }), 'سلة المحذوفات (' + trash.length + ')', el('small', { text: ' — اضغط لعرضها' }));
+    tc.hidden = true; body.append(head, tc);
+  }
+  body.append(el('p', { class: 'note', text: 'الخرائط تُحفظ تلقائياً داخل هذا المتصفح. لنقل خريطة إلى جهاز آخر أو إلى اللعبة استعمل زر «تصدير».' }));
   close = modal('خرائطي', body, [], { cls: 'wide' });
 }
 

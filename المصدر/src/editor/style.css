@@ -301,3 +301,11 @@ body.playing #cps{display:none!important}
 .lcaret{width:18px;height:26px;border:none;background:transparent;color:var(--mut);display:grid;place-items:center;cursor:pointer;padding:0;flex:none}.lcaret .ic{width:15px;height:15px}
 .lrow.lsub{padding-inline-start:22px;font-weight:600;font-size:13px}.lrow.lsub .lthumb{width:22px;height:22px}
 .lrow.lgroup .lkind{color:var(--acc)}
+
+.trashhead{display:flex;align-items:center;gap:8px;margin:18px 0 8px;padding:10px 14px;border:1px dashed #c9cdd6;border-radius:12px;background:#f7f8fa;font:inherit;font-weight:700;color:#5b6472;cursor:pointer;width:100%}
+.trashhead span{display:inline-flex;width:20px;height:20px;color:#b42318}
+.trashhead small{font-weight:400;color:#8a93a1}
+.cards.trash .card.del{opacity:.92}
+.cards.trash .card.del img{filter:grayscale(.7)}
+.card .trow{display:flex;gap:6px;padding:0 8px 8px}
+.card .trow .btn{flex:1;justify-content:center;padding:6px 8px;font-size:13px}
