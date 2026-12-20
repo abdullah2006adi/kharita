@@ -13,7 +13,7 @@ import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
 import { guessMass } from './bodies.js';
-import { ERASE_MIN, ERASE_MAX, ONLY_NAME, erasable } from './erase.js';
+import { ERASE_MIN, ERASE_MAX, onlyName, erasable } from './erase.js';
 
 /** أقل عرض مريح لعدد المسارات (3.5 م للمسار + كتفان) */
 const laneWidth = (n) => (n <= 1 ? 8 : n * 7 + 2);
@@ -325,7 +325,7 @@ function toolSpecs() {
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
   if (t === 'erase') {
     const L = ed.tools.erase.only, S = [];
-    if (L) S.push({ t: 'label', icon: 'eraser', text: 'تمحو من ' + ONLY_NAME[L.kind] });
+    if (L) S.push({ t: 'label', icon: 'eraser', text: 'تمحو من ' + onlyName(L) });
     S.push({ t: 'step', label: 'حجم الممحاة', step: 1, min: ERASE_MIN, max: ERASE_MAX, get: () => D.erase.size, set: (v) => { D.erase.size = Math.round(v); ed.invalidate(); } });
     if (L) S.push({ t: 'btn', icon: 'check', label: 'تم', cls: 'go', title: 'ارجع إلى خصائص المحدَّد (Esc)', fn: () => setTool('select') });
     return S;

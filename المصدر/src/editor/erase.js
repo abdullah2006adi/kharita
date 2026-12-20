@@ -1,7 +1,7 @@
 // الممحاة: فرشاة دائرية تمسح فقط ما تلمسه مما بدأ عليه الضغط — من المساحة (والتلّ والماء) الجزءَ الذي تمرّ عليه بحجمها
 // (زاوية أو حافّة أو بقعة صغيرة: يُحفظ ضرباتٍ في العنصر erase)، ومن الجدار ما تمرّ عليه من طوله، ومن الطريق: يُمحى من أصله حيث تلمسه الفرشاة
-// — بعرضه كله، بسطحه وخطوطه وحواجزه وأعمدته واصطدامه ونقاطه — فينقسم طريقين أو يقصر (kit/roadcut.js). والمبنى والجسم والعلامة والنفق يُمسح كله
-// بالنقر عليه. المسح يظهر أثناء السحب، ويُثبَّت عند الإفلات (Ctrl+Z يعيده)
+// — بعرضه كله، بسطحه وخطوطه وحواجزه وأعمدته واصطدامه ونقاطه — فينقسم طريقين أو يقصر (kit/roadcut.js). والنفق كذلك: حيث تلمسه الفرشاة يُقصّ
+// بعرضه كله (جدرانه وسقفه وأرضيّته وفتحة الأرض فوقه)، فينقسم نفقين بفوهتين جديدتين أو يقصر. والمبنى والجسم والعلامة تُمسح كلها بالنقر عليها. المسح يظهر أثناء السحب، ويُثبَّت عند الإفلات (Ctrl+Z يعيده)
 // حجم الفرشاة يختاره المستخدم (شريط الممحاة، أو Ctrl مع عجلة الماوس). والممحاة تُفتح أيضاً من خصائص العنصر المحدَّد (طريق، مساحة، جدار) فتكون
 // مقيَّدةً به: لا يُمسح إلا منه ما دام هو المحدَّد، أيّاً كان ما فوقه أو تحته
 import * as THREE from 'three';
@@ -9,7 +9,8 @@ import { ed } from './core.js';
 import { pick, surfaceHit, placeBox } from './view.js';
 import { remove, commit, deselect, select } from './actions.js';
 import { revert } from './history.js';
-import { newId, r2, DEG, toLocal, cutRoad, brushSpan, keepOf, mergeIv } from '../kit/index.js';
+import { newId, r2, DEG, toLocal, cutRoad, brushSpan, keepOf, mergeIv, RoadShape, tunnelPoints, tunnelDims } from '../kit/index.js';
+import { tunnelBase, syncMouths } from './tunnels.js';
 import { toast } from './dom.js';
 
 /** حجم الفرشاة بالدرجات (ed.defaults.erase.size): كل درجة 6 بكسل من نصف قطرها على الشاشة — والتقريب يدقّق المسح والتبعيد يوسّعه */
@@ -18,10 +19,25 @@ const BRUSH_STEP = 6;
 const brushPx = () => BRUSH_STEP * Math.max(ERASE_MIN, Math.min(ERASE_MAX, ed.defaults.erase.size || 4));
 /** يكبّر الفرشاة أو يصغّرها درجات (d موجب أو سالب). يعيد true إن تغيّرت */
 export function eraseSize(d) { const D = ed.defaults.erase, v = Math.max(ERASE_MIN, Math.min(ERASE_MAX, Math.round((D.size || 4) + d))); if (v === D.size) return false; D.size = v; return true; }
-/** ما يُمسح منه جزءٌ بالفرشاة (فتُعرض الممحاة في خصائصه): الطريق والمساحة والجدار. والنفق والمبنى والجسم والعلامة تُمسح كلها */
-export const erasable = (e, kind) => !!e && (kind === 'roads' || kind === 'areas' || (kind === 'walls' && !e.tunnel));
+/** ما يُمسح منه جزءٌ بالفرشاة (فتُعرض الممحاة في خصائصه): الطريق والمساحة والجدار والنفق. والمبنى والجسم والعلامة تُمسح كلها */
+export const erasable = (e, kind) => !!e && (kind === 'roads' || kind === 'areas' || kind === 'walls');
 /** اسم ما قُيّدت به الممحاة */
-export const ONLY_NAME = { roads: 'الطريق المحدَّد وحده', areas: 'المساحة المحدَّدة وحدها', walls: 'الجدار المحدَّد وحده' };
+export const ONLY_NAME = { roads: 'الطريق المحدَّد وحده', areas: 'المساحة المحدَّدة وحدها', walls: 'الجدار المحدَّد وحده', tun: 'النفق المحدَّد وحده' };
+export const onlyName = (L) => ONLY_NAME[L.tun ? 'tun' : L.kind];
+
+/** منحنى محور النفق كما يُبنى (tunnelPath يبنيه بالإعداد نفسه): عليه تُقاس الفرشاة ويُقصّ. ارتفاعاته فوق قاعدة النفق */
+function tunShape(t) { return new RoadShape({ type: 'asphalt', width: Math.max(2, Math.min(60, t.thick || 12)), points: tunnelPoints(t).map((p) => [p[0], p[1] || 0, p[2]]), level: true }); }
+/** أجزاء النفق الباقية بعد مسح المدى iv (مسافات على محوره): نقاط المستخدم فيها كما هي، وفوهتان جديدتان على محوره حيث قُصّ،
+ *  وكل نقطة في موضعها المطلق نفسه (قاعدة النفق تتبع أرض فوهتيه، فتتغيّر بالقصّ: تُعاد الارتفاعات فوقها) */
+export function cutTunnel(t, sh, iv, b0) {
+  const pseudo = { points: tunnelPoints(t).map((p) => [p[0], p[1] || 0, p[2]]), width: t.thick || 12, level: true };
+  const { _id, points, from, to, ...rest } = t;
+  return cutRoad(pseudo, sh, iv).map((q) => {
+    const n = { ...rest, points: q.points }; syncMouths(n);
+    const b = tunnelBase(n); for (const p of n.points) p[1] = r2(p[1] + b0 - b);
+    return n;
+  });
+}
 
 /** أجزاء الجدار الباقية بعد مسح المدى iv (نسب من 0 إلى 1 على طوله) */
 export function cutWall(w, iv) {
@@ -59,12 +75,12 @@ export const eraseTool = {
   pend: null, keep: false,
   hint() {
     const L = this.only, size = 'الحجم من الشريط أسفل الشاشة، أو Ctrl مع عجلة الماوس';
-    if (L) return 'الممحاة مقيَّدة: تمحو من ' + ONLY_NAME[L.kind] + '، ولا تمسّ ما فوق' + (L.kind === 'areas' ? 'ها ولا ما تحتها' : 'ه ولا ما تحته') + ' · ' + size + ' · «تم» أو Esc للرجوع · Ctrl+Z يعيد ما مُسح';
-    return 'اضغط على ما تريد المسح منه واسحب: من المساحة والتلّ والماء يُمسح ما تلمسه الفرشاة فقط، والطريق يُمحى من أصله حيث تلمسه (بعرضه ونقاطه) · ' + size + ' · المبنى والجسم والنفق يُمسح كله بنقرة · Ctrl+Z يعيد ما مُسح';
+    if (L) return 'الممحاة مقيَّدة: تمحو من ' + onlyName(L) + '، ولا تمسّ ما فوق' + (L.kind === 'areas' ? 'ها ولا ما تحتها' : 'ه ولا ما تحته') + ' · ' + size + ' · «تم» أو Esc للرجوع · Ctrl+Z يعيد ما مُسح';
+    return 'اضغط على ما تريد المسح منه واسحب: من المساحة والتلّ والماء يُمسح ما تلمسه الفرشاة فقط، والطريق والنفق يُمحيان من أصلهما حيث تلمسهما (بعرضهما كله) · ' + size + ' · المبنى والجسم يُمسح كله بنقرة · Ctrl+Z يعيد ما مُسح';
   },
   /** تُفتح الممحاة مقيَّدةً بعنصر (من زرّ «ممحاة» في خصائصه): يبقى محدَّداً، ولا يُمسح إلا منه */
   lockTo(e, kind) {
-    const L = { kind, set: new Set([e]), ids: [e._id] };
+    const L = { kind, set: new Set([e]), ids: [e._id], tun: !!e.tunnel };
     if (ed.tool === 'erase') { this.only = L; ed.emit('tool'); ed.emit('hint'); return; }
     this.pend = L; ed.setTool('erase', true);
   },
@@ -81,10 +97,11 @@ export const eraseTool = {
   down(ev) {
     const L = this.only;
     if (ed.sel && !L) deselect();
-    const hit = L ? null : pick(ev.ray), st = this.st = { hit, mode: null, targets: [], roads: new Map(), walls: new Map(), gen: new Set(), last: null, changed: false, t: 0, r0: 0, locked: !!L };
+    const hit = L ? null : pick(ev.ray), st = this.st = { hit, mode: null, targets: [], roads: new Map(), walls: new Map(), tuns: new Map(), gen: new Set(), last: null, changed: false, t: 0, r0: 0, locked: !!L };
     // ما بدأ عليه الضغط هو ما يُمسح منه طوال هذه السحبة (كممحاة الطبقة الواحدة): لا يتعدّاه إلى ما تحته. والمقيَّدة: المحدَّد نفسه أيّاً كان ما تحت المؤشّر
     if (L) this.aim(st, ev);
     else if (hit && hit.kind === 'walls' && !hit.e.tunnel) st.mode = 'walls';
+    else if (hit && hit.kind === 'walls') this.tunMode(st, hit.e, ev);
     else if (hit && hit.kind === 'roads') this.roadMode(st, hit.e, ev);
     else if (hit && hit.kind === 'areas') this.areaMode(st, hit.e);
     this.stamp(ev); this.ring(ev);
@@ -97,6 +114,32 @@ export const eraseTool = {
     // ولو خرجت قليلاً عن حافّته — كما تمحو الطريق الذي على الأرض
     const sh = !list && ed.world.shapeOf(road), hp = st.hit && st.hit.point;
     if (sh && hp) { const loc = sh.locate(hp.x, hp.z, 1e7); if (loc) st.cutY = loc.y + (sh.lift || 0); }
+  },
+  /** النفق يُقصّ من أصله حيث تلمسه الفرشاة. list: الأنفاق التي يجوز قصّها في هذه السحبة (الممحاة المقيَّدة) */
+  tunMode(st, t, ev, list) {
+    st.mode = 'tun'; st.tunList = list || [t];
+    const p = this.tunHit(st, ev.ray), hp = st.hit && st.hit.point;
+    st.cutY = p ? p.y : hp ? hp.y : tunnelBase(t) + (tunnelPoints(t)[0][1] || 0);
+  },
+  /** أقرب ما تحت الشعاع من جسم الأنفاق التي تُقصّ (جدرانها وسقفها وأرضيّتها الظاهرة) */
+  tunHit(st, ray) {
+    const rc = this.rc || (this.rc = new THREE.Raycaster()); rc.ray.copy(ray); rc.near = 0; rc.far = Infinity;
+    let best = null;
+    for (const t of st.tunList) {
+      const en = st.tuns.get(t);
+      for (const p of en ? en.cur : [t]) {
+        const v = ed.world.viewOf(p); if (!v || !v.obj) continue;
+        const x = rc.intersectObject(v.obj, true).find((h) => h.object.isMesh && h.object.visible !== false && (!h.object.parent || h.object.parent.visible !== false));
+        if (x && (!best || x.distance < best.distance)) best = x;
+      }
+    }
+    return best ? best.point.clone() : null;
+  },
+  /** موضع الفرشاة أثناء قصّ نفق: على جسمه تحت المؤشّر، وإلا على مستوى آخر موضعٍ لها عليه */
+  tunPoint(st, ray) {
+    const p = this.tunHit(st, ray); if (p) { st.cutY = p.y; return p; }
+    if (Math.abs(ray.direction.y) < 1e-6) return null;
+    const t = (st.cutY - ray.origin.y) / ray.direction.y; return t > 0 ? ray.at(t, new THREE.Vector3()) : null;
   },
   /** موضع الفرشاة أثناء محو طريقٍ واحد: على سطحه تحت المؤشّر، أو على جانبه وأعمدته وحواجزه (على ارتفاع سطحه فوق ذلك الموضع)،
    *  وإلا على مستواه (ارتفاعه حيث مرّت الفرشاة آخر مرّة) — فلا تسقط الفرشاة إلى الأرض تحت الجسر */
@@ -127,6 +170,7 @@ export const eraseTool = {
   /** الممحاة المقيَّدة: ما يُمسح منه هو المحدَّد (أو أقرب ما بقي من قطعه إلى المؤشّر) */
   aim(st, ev) {
     const L = this.only, items = [...L.set].filter((e) => ed.map[L.kind].includes(e)); if (!items.length) return;
+    if (L.kind === 'walls' && items.some((w) => w.tunnel)) { this.tunMode(st, items.find((w) => w.tunnel), ev, items.filter((w) => w.tunnel)); return; }
     if (L.kind === 'walls') { st.mode = 'walls'; st.onlyWalls = new Set(items); return; }
     if (L.kind === 'areas') { this.areaMode(st, items[0]); return; }
     const p = surfaceHit(ev.ray); let best = items[0], bd = Infinity;
@@ -138,7 +182,7 @@ export const eraseTool = {
     if (!st.locked) return;
     const L = this.only;
     if (L) {
-      for (const M of [st.roads, st.walls]) for (const en of M.values()) if (L.set.has(en.orig)) { L.set.delete(en.orig); for (const p of en.cur) { L.set.add(p); L.ids.push(p._id); } }
+      for (const M of [st.roads, st.walls, st.tuns]) for (const en of M.values()) if (L.set.has(en.orig)) { L.set.delete(en.orig); for (const p of en.cur) { L.set.add(p); L.ids.push(p._id); } }
       for (const e of [...L.set]) if (!ed.map[L.kind].includes(e)) L.set.delete(e);
     }
     // مُسح المحدَّد كله: لا يبقى التحديد معلَّقاً على عنصرٍ خرج من الخريطة، وتعود أداة التحريك
@@ -158,7 +202,7 @@ export const eraseTool = {
       if (allErased(host, hk) && !(host.parts && st.targets.slice(1).some((t) => !allErased(t.e, t.kind)))) { remove(host, hk); toast('مُسح كله فحُذف'); }
       commit(); ed.invalidate(); this.settle(st); return;
     }
-    if (st.roads.size || st.walls.size) { this.apply(st, true); if (st.changed) commit(); this.settle(st); return; }
+    if (st.roads.size || st.walls.size || st.tuns.size) { this.apply(st, true); if (st.changed) commit(); this.settle(st); return; }
     if (ev.moved || st.mode || st.locked) return;                   // (المقيَّدة لا تمسح شيئاً آخر بالنقر عليه)
     const hit = st.hit; if (!hit) return;                           // مبنى أو جسم أو علامة أو نفق: يُمسح كله بالنقر عليه
     remove(hit.e, hit.kind); commit(); placeBox(ed.hoverBox, null);
@@ -175,7 +219,7 @@ export const eraseTool = {
   /** دائرة الفرشاة على السطح تحت المؤشّر */
   ring(ev) {
     if (ev.ray !== this.lastRay) (this.lastRay || (this.lastRay = new THREE.Ray())).copy(ev.ray);
-    const st = this.st, p = st && st.mode === 'cut' && st.cutY !== undefined ? this.cutPoint(st, ev.ray) : surfaceHit(ev.ray);
+    const st = this.st, p = st && st.mode === 'tun' ? this.tunPoint(st, ev.ray) : st && st.mode === 'cut' && st.cutY !== undefined ? this.cutPoint(st, ev.ray) : surfaceHit(ev.ray);
     if (!this.ringObj) {
       const g = new THREE.Group();
       const edge = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }));
@@ -191,7 +235,7 @@ export const eraseTool = {
 
   /** يمسح تحت الفرشاة من موضعها السابق إلى الحالي (بلا ثغرات مهما أسرع السحب) */
   stamp(ev) {
-    const st = this.st, p = st.mode === 'cut' && st.cutY !== undefined ? this.cutPoint(st, ev.ray) : surfaceHit(ev.ray); if (!p) return;
+    const st = this.st, p = st.mode === 'tun' ? this.tunPoint(st, ev.ray) : st.mode === 'cut' && st.cutY !== undefined ? this.cutPoint(st, ev.ray) : surfaceHit(ev.ray); if (!p) return;
     const R = brushPx() * mPerPxAt(p), pts = [];
     if (st.last) { const d = st.last.distanceTo(p), n = Math.max(1, Math.ceil(d / (R * 0.4))); for (let k = 1; k <= n; k++) pts.push(st.last.clone().lerp(p, k / n)); }
     else pts.push(p.clone());
@@ -212,8 +256,17 @@ export const eraseTool = {
       else for (const t of st.targets) ed.world.updateErase(t.e, t.kind);
       ed.invalidate(); return;
     }
-    if (st.mode !== 'cut' && st.mode !== 'walls') return;
+    if (st.mode !== 'cut' && st.mode !== 'walls' && st.mode !== 'tun') return;
     for (const q of pts) {
+      // الأنفاق: المقطع العرضيّ الذي تلمسه الفرشاة يُقصّ بعرض النفق كله (ومن فوقه أو تحته على ارتفاعٍ آخر لا يُمسّ)
+      if (st.mode === 'tun') for (const t of st.tunList) {
+        let en = st.tuns.get(t);
+        if (!en) { if (!ed.map.walls.includes(t)) continue; en = { orig: t, sh: tunShape(t), D: tunnelDims(t), b0: tunnelBase(t), index: ed.map.walls.indexOf(t), iv: [], cur: [t] }; st.tuns.set(t, en); }
+        const ho = en.D.ho, loc = en.sh.locate(q.x, q.z, ho + R); if (!loc || Math.abs(loc.d) > ho + R) continue;
+        const fy = en.b0 + loc.y; if (!st.locked && (q.y < fy - 3 || q.y > fy + en.D.H + 3)) continue;
+        const half = Math.sqrt(Math.max(0, R * R - Math.max(0, Math.abs(loc.d) - ho) ** 2));
+        en.iv.push([loc.s - half, loc.s + half]); en.dirty = true;
+      }
       // الطرق: القطعة التي تمرّ عليها الفرشاة من عرض الطريق كله
       const cand = [];
       if (st.mode === 'cut') for (const r of st.cutList) { const en = st.roads.get(r); if (en) cand.push([en.orig, en.sh]); else if (ed.map.roads.includes(r)) cand.push([r, ed.world.shapeOf(r)]); }
@@ -265,6 +318,15 @@ export const eraseTool = {
       for (const p of parts) ed.world.refresh('walls', p);
       en.cur = parts; st.changed = true;
     }
+    for (const en of st.tuns.values()) {
+      if (!en.dirty) continue; en.dirty = false;
+      for (const p of en.cur) { const i = ed.map.walls.indexOf(p); if (i >= 0) ed.map.walls.splice(i, 1); ed.world.remove(p); st.gen.delete(p); }
+      const parts = cutTunnel(en.orig, en.sh, en.iv, en.b0);
+      for (const p of parts) { p._id = newId(); st.gen.add(p); }
+      ed.map.walls.splice(Math.max(0, Math.min(en.index, ed.map.walls.length)), 0, ...parts);
+      for (const p of parts) ed.world.refresh('walls', p, !final);
+      en.cur = parts; st.changed = true;
+    }
     if (final && (roads || st.roads.size)) ed.world.refreshAllRoads();
     ed.invalidate();
   },
@@ -276,7 +338,7 @@ ed.on('select', () => {
   const T = eraseTool, L = T.only; if (ed.tool !== 'erase' || !L || T.keep) return;
   const e = ed.sel, k = ed.selKind;
   if (e && L.set.has(e)) return;
-  if (e && erasable(e, k)) { T.only = { kind: k, set: new Set([e]), ids: L.kind === k && L.ids.includes(e._id) ? L.ids : [e._id] }; ed.emit('hint'); return; }
+  if (e && erasable(e, k)) { T.only = { kind: k, set: new Set([e]), ids: L.kind === k && L.ids.includes(e._id) ? L.ids : [e._id], tun: !!e.tunnel }; ed.emit('hint'); return; }
   const back = e || ed.group.length ? [] : ed.map[L.kind].filter((x) => L.ids.includes(x._id));
   if (back.length) { L.set = new Set(back); T.keep = true; select(back[0], L.kind); T.keep = false; ed.emit('hint'); return; }
   T.only = null; ed.emit('hint');

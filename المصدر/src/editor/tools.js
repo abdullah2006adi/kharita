@@ -542,7 +542,7 @@ export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool
 export function setTool(id, keepSel = false) {
   if (ed.tool === id) return;
   // الممحاة والمحدَّد طريقٌ أو مساحة أو جدار: يبقى محدَّداً، وتمحو منه وحده (كزرّ «ممحاة» في خصائصه)
-  if (id === 'erase' && !keepSel && ed.sel && ed.selKind && !ed.sel._lock && erasable(ed.sel, ed.selKind)) { eraseTool.pend = { kind: ed.selKind, set: new Set([ed.sel]), ids: [ed.sel._id] }; keepSel = true; }
+  if (id === 'erase' && !keepSel && ed.sel && ed.selKind && !ed.sel._lock && erasable(ed.sel, ed.selKind)) { eraseTool.pend = { kind: ed.selKind, set: new Set([ed.sel]), ids: [ed.sel._id], tun: !!ed.sel.tunnel }; keepSel = true; }
   const old = ed.tools[ed.tool]; if (old && old.exit) old.exit();
   if (id !== 'select' && !keepSel) deselect();
   ed.tool = id; const t = ed.tools[id]; if (t && t.enter) t.enter();
