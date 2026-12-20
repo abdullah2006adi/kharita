@@ -375,7 +375,7 @@ const tunnelTool = {
       if (sn && sn.type === 'end') {                                  // من فوهة نفق سابق: يُكمَل النفق نفسه
         st.e = sn.e; st.atStart = sn.atStart; st.base = tunnelPoints(sn.e).map((p) => p.slice()); st.abs = absHeights(sn.e); st.ext = true;
         if (!sn.e.points) sn.e.points = st.base.map((p) => p.slice());
-      } else st.e = add('walls', { tunnel: true, from: st.g0.slice(), to: cur.map(r2), points: [[st.g0[0], 0, st.g0[1]], [r2(cur[0]), 0, r2(cur[1])]], height: D.height, thick: D.thick, y: 0, floor: D.floor });
+      } else st.e = add('walls', { tunnel: true, from: st.g0.slice(), to: cur.map(r2), points: [[st.g0[0], 0, st.g0[1]], [r2(cur[0]), 0, r2(cur[1])]], height: D.height, thick: D.thick, y: D.y || 0, floor: D.floor });
     }
     // مع Shift: خط مستقيم من البداية إلى المؤشّر (وبالالتصاق: زوايا مضبوطة كل 15°) — وبلا Shift يتبع المؤشّر حرّاً
     const straight = ev.shift;

@@ -205,7 +205,7 @@ function selSpecs() {
     S.push({ t: 'step', label: 'الارتفاع من الداخل', unit: ' م', step: 0.5, min: 2.5, max: 40, get: () => r2(e.height - TRF), set: (v) => { e.height = v + TRF; D.tunnel.height = e.height; } });
     if (!e.points || e.points.length === 2) S.push({ t: 'step', label: 'الطول', unit: ' م', step: 5, min: 5, max: 5000, get: () => r2(wallFrame(e).len),
       set: (v) => { const f = wallFrame(e), ux = (e.to[0] - e.from[0]) / f.len, uz = (e.to[1] - e.from[1]) / f.len; e.from = [r2(f.cx - ux * v / 2), r2(f.cz - uz * v / 2)]; e.to = [r2(f.cx + ux * v / 2), r2(f.cz + uz * v / 2)]; if (e.points) { e.points[0][0] = e.from[0]; e.points[0][2] = e.from[1]; e.points[1][0] = e.to[0]; e.points[1][2] = e.to[1]; } } });
-    S.push({ t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; } });
+    S.push({ t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; D.tunnel.y = v || 0; } });
     S.push({ t: 'chips', label: 'الأطراف', title: 'طرف أرضيّة النفق عند الفوهة حيث تلاقي الأرض خارجه: ناعمة تذوب في الأرض بحافة متعرّجة كأطراف الطريق، أو حادّة تنتهي بخطٍّ مستقيم عند الفوهة، أو تلقائية (ناعمة حيث خارج الفوهة رمل أو تراب)', options: TEDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; } });
     S.push({ t: 'toggle', icon: 'lightbulb', label: 'إنارة', get: () => e.lights !== false, set: (v) => { if (v) delete e.lights; else e.lights = false; } });
     S.push({ t: 'toggle', icon: 'eye-slash', label: 'إخفاء الجدار', title: 'يُخفي جدار النفق وسقفه أثناء التحرير فقط، فترى شارعه وأنت ترفع نقاطه وتخفضها — ويظهر كاملاً في «جرّب الخريطة» وفي اللعبة', get: () => !!e._noShell, set: (v) => { if (v) e._noShell = true; else delete e._noShell; } });
@@ -320,7 +320,8 @@ function toolSpecs() {
     { t: 'colors', label: 'اللون', get: () => D.building.color, set: (v) => { D.building.color = v; } }];
   if (t === 'tunnel') return [{ t: 'chips', label: 'الأرضية', title: 'سطح أرضية النفق من الداخل، ولا يتأثر بما حوله', options: FLO, get: () => D.tunnel.floor, set: (v) => { D.tunnel.floor = v; } },
     { t: 'step', label: 'العرض من الداخل', unit: ' م', step: 1, min: 4, max: 100, get: () => r2(D.tunnel.thick - TW2), set: (v) => { D.tunnel.thick = v + TW2; } },
-    { t: 'step', label: 'الارتفاع من الداخل', unit: ' م', step: 0.5, min: 2.5, max: 40, get: () => r2(D.tunnel.height - TRF), set: (v) => { D.tunnel.height = v + TRF; } }];
+    { t: 'step', label: 'الارتفاع من الداخل', unit: ' م', step: 0.5, min: 2.5, max: 40, get: () => r2(D.tunnel.height - TRF), set: (v) => { D.tunnel.height = v + TRF; } },
+    { t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, title: 'النفق الذي سترسمه يُرفع عن الأرض بهذا القدر، وبالسالب يُنزل فيها', get: () => D.tunnel.y || 0, set: (v) => { D.tunnel.y = v || 0; } }];
   if (t === 'wall') return [{ t: 'chips', label: 'الخامة', options: C.st.filter((o) => o.id !== 'windows' && o.id !== 'glass'), get: () => D.wall.style, set: (v) => { D.wall.style = v; } },
     { t: 'colors', label: 'اللون', get: () => D.wall.color, set: (v) => { D.wall.color = v; } },
     { t: 'step', label: 'الارتفاع', unit: ' م', step: 0.5, min: 0.5, max: 200, get: () => D.wall.height, set: (v) => { D.wall.height = v; } },
