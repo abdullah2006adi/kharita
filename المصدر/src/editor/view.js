@@ -28,7 +28,7 @@ export const rig = {
     const c = ed.camera, cp = Math.cos(this.pitch);
     c.position.set(this.target.x + this.dist * Math.sin(this.yaw) * cp, this.target.y + this.dist * Math.sin(this.pitch), this.target.z + this.dist * Math.cos(this.yaw) * cp);
     // لا تدخل الكاميرا في جوف التلّ — إلا والأرض مخفيّة («هذه وحدها» في الطبقات) أو هي في جوف نفق: فتُرى الأنفاق من تحت الأرض ومن داخلها
-    if (ed.world && ed.world.map && !ed.groundHidden && !ed.world.tunnelAt(c.position.x, c.position.z, c.position.y - 1.5)) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }
+    if (ed.world && ed.world.map && !ed.groundHidden && !ed.freeCam && !ed.world.tunnelAt(c.position.x, c.position.z, c.position.y - 1.5)) { const gy = ed.world.terrainY(c.position.x, c.position.z) + 1.2; if (c.position.y < gy) c.position.y = gy; }
     c.lookAt(this.target);
     const near = clamp(Math.max(this.dist * 0.02, this.dist * 0.06 - 20), 0.3, 250), far = Math.max(16000, this.dist * 3.5 + 1500);   // في التصغير البعيد: نرى أبعد، ودقّة العمق تبقى كافية
     if (Math.abs(c.near - near) > 0.01 || Math.abs(c.far - far) > 1) { c.near = near; c.far = far; c.updateProjectionMatrix(); }
@@ -47,6 +47,7 @@ export const rig = {
   nudge(dx, dz) { this.g.target.x += dx; this.g.target.z += dz; this.limit(); this.target.copy(this.g.target); this.apply(); ed.invalidate(); },
   /** إطار يُظهر الخريطة كلها أو صندوقاً معيّناً */
   frame(box, instant) {
+    ed.freeCam = false;                          // (بعد الطيران الحرّ: «أظهر الخريطة» تعيد الكاميرا فوق الأرض)
     const s = ed.map.world.size;
     let cx = 0, cz = 0, w = s[0], d = s[1];
     if (!box) box = contentBounds(ed.map);       // «أظهر الخريطة كلها»: كل ما رُسم فيها

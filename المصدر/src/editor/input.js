@@ -39,6 +39,7 @@ function reanchor() {
   const w = ed.world; if (!w || !w.map || ed.groundHidden) return;
   const o = camOff(rig.yaw, rig.pitch), d = rig.dist, px = rig.target.x + o.x * d, py = rig.target.y + o.y * d, pz = rig.target.z + o.z * d;
   if (w.tunnelAt(px, pz, py - 1.5)) return;
+  if (py < w.terrainY(px, pz) + 0.5) return;                            // (تحت الأرض بعد الطيران الحرّ: يبقى ما تنظر إليه كما هو)
   const r = ed.canvas.getBoundingClientRect(), ray = rayAt(r.left + r.width / 2, r.top + r.height / 2), h = o.y > 0.02 ? groundHit(ray) : null;
   const cap = reach(), t = h ? h.distanceTo(ray.origin) : Infinity;
   // الأرض في وسط النظر قريبة: هي الهدف. وإلا (النظر نحو الأفق أو السماء) فنقطةٌ على خطّ النظر على بُعدٍ معتدل
@@ -90,6 +91,7 @@ export function initInput() {
   for (const t of ['mousedown', 'auxclick']) cv.addEventListener(t, (e) => { if (e.button === 1) e.preventDefault(); });   // زر العجلة لا يفتح التمرير التلقائي
   cv.addEventListener('pointerdown', (e) => {
     if (ed.playing) return;
+    if (document.pointerLockElement === cv) { e.preventDefault(); return; }       // أثناء الطيران بالمفاتيح: الماوس يوجّه الكاميرا فقط
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     ed.touch = e.pointerType === 'touch';
     try { cv.setPointerCapture(e.pointerId); } catch (er) { /* */ }
@@ -121,6 +123,7 @@ export function initInput() {
   });
   cv.addEventListener('pointermove', (e) => {
     if (ed.playing) return;
+    if (document.pointerLockElement === cv) return;
     const p = P.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; }
     if (!g) {
       if (e.pointerType === 'mouse') {
@@ -188,12 +191,24 @@ export function initInput() {
   addEventListener('keydown', (e) => {
     if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
     ed.keys[e.code] = true;
+    if (FLYKEYS.has(e.code) && !ed.playing && !e.ctrlKey && !e.metaKey && !e.altKey) flyStart();
     if (e.code === 'Space') e.preventDefault();
     ed.emit('key', e);
   });
   addEventListener('keyup', (e) => { ed.keys[e.code] = false; });
   addEventListener('blur', () => { ed.keys = {}; });
 
+  // الطيران الحرّ (طلب المستخدم): ما دامت مفاتيح الحركة مضغوطة يختفي المؤشّر ويوجّه الماوس الكاميرا بلا حدود (قفل المؤشّر)،
+  // وتطير الكاميرا حيث تنظر — تحت الأرض وعبر الجدران وفي جوف الأنفاق. وبعد رفع الأصابع عن المفاتيح بقليل يعود المؤشّر للتعديل
+  document.addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== cv || ed.playing) return;
+    const dx = e.movementX || 0, dy = e.movementY || 0; if (!dx && !dy) return;
+    const G = rig.g, o = camOff(rig.yaw, rig.pitch), d = rig.dist, px = rig.target.x + o.x * d, py = rig.target.y + o.y * d, pz = rig.target.z + o.z * d;
+    const k = 1.5 * (ed.camera.fov || 50) * Math.PI / 180 / Math.max(300, ed.canvas.clientHeight || 900), yaw = rig.yaw - dx * k,   // (بسرعة توجيه النظر بالزر الأيمن نفسها)
+      _u = 0, pitch = Math.max(-1.56, Math.min(1.56, rig.pitch + dy * k)), n = camOff(yaw, pitch);
+    G.target.set(px - n.x * d, py - n.y * d, pz - n.z * d); G.yaw = yaw; G.pitch = pitch; G.dist = d; rig.set({}, true); ed.invalidate();
+  });
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== cv) { flyT = 0; reanchor(); } });
   // السير الحر بـ W/S (أماماً وخلفاً) وA/D (جانباً) والأسهم، وQ/E نزولاً وصعوداً، بسرعة شريط السرعة (وShift ثلاثة أضعافها).
   // بلا زرٍّ مضغوط يسير أفقياً في اتجاه النظر؛ ومع الزر الأيمن (توجيه النظر) يطير حيث ينظر تماماً، صعوداً أو نزولاً
   ed.on('frame', (dt) => {
@@ -201,16 +216,25 @@ export function initInput() {
     const k = ed.keys; if (k.ControlLeft || k.ControlRight || k.MetaLeft || k.MetaRight) return;
     const f = (k.ArrowUp || k.KeyW ? 1 : 0) - (k.ArrowDown || k.KeyS ? 1 : 0), s = (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0);
     const u = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0), z = (k.Minus || k.NumpadSubtract ? 1 : 0) - (k.Equal || k.NumpadAdd ? 1 : 0);
-    if (!f && !s && !u && !z) { if (kMoved) { kMoved = false; if (!(g && g.kind === 'look')) reanchor(); } return; }
+    if (document.pointerLockElement === cv && !f && !s && !u) { flyT += dt; if (flyT > 0.35) { try { document.exitPointerLock(); } catch (er) { /* */ } } } else flyT = 0;
+    if (!f && !s && !u && !z) { if (kMoved) { kMoved = false; if (!(g && g.kind === 'look') && document.pointerLockElement !== cv) reanchor(); } return; }
     kMoved = true;
     const sp = flySpeed() * (k.ShiftLeft || k.ShiftRight ? 3 : 1) * Math.min(dt, 0.1), o = camOff(rig.yaw, rig.pitch), sy = Math.sin(rig.yaw), cy = Math.cos(rig.yaw);
-    const fly = g && g.kind === 'look', hl = Math.hypot(o.x, o.z) || 1;
+    const fly = (g && g.kind === 'look') || document.pointerLockElement === cv, hl = Math.hypot(o.x, o.z) || 1;
     // الأمام: اتجاه النظر (معاكس موضع الكاميرا من هدفها) — أفقياً فقط بلا الزر الأيمن
     const fx = fly ? -o.x : -o.x / hl, fy = fly ? -o.y : 0, fz = fly ? -o.z : -o.z / hl;
     const dx = (fx * f + cy * s) * sp, dy = (fy * f + u) * sp, dz = (fz * f - sy * s) * sp;
     if (dx || dy || dz) { rig.g.target.x += dx; rig.g.target.y += dy; rig.g.target.z += dz; rig.target.x += dx; rig.target.y += dy; rig.target.z += dz; rig.limit(); rig.apply(); ed.invalidate(); }
     if (z) rig.set({ dist: rig.g.dist * Math.exp(z * 1.4 * dt) });
   });
+}
+const FLYKEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+let flyT = 0;
+/** يبدأ الطيران الحرّ: يُخفى المؤشّر ويصير الماوس لتوجيه الكاميرا، ولا تُردّ الكاميرا فوق الأرض بعدها (rig.apply) */
+function flyStart() {
+  const cv = ed.canvas; ed.freeCam = true; flyT = 0;
+  if (!cv || document.pointerLockElement === cv || g) return;
+  try { const r = cv.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (er) { /* */ }
 }
 /** هل توجد حركة سحب جارية على اللوحة؟ */
 export const dragging = () => !!g;
