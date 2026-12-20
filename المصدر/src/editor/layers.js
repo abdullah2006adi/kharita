@@ -11,9 +11,10 @@ import { GROUNDS, ROAD_PRESETS, ROAD_TYPES, roadPreset, MARKERS, getPrefab, STYL
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
 
 let host = null, collapsed = false, raf = 0, anchor = null, drag = null;
+const open = new Set(), shut = new Set();               // مجموعات الأجسام المكرّرة المفتوحة، وما أغلقه المستخدم بنفسه
 const KEY = 'kharita-layers-open';
 
-/** صفوف ما ليس طبقةً مسطّحة: [{ items, kind, name, icon, kd }] — الأجسام: صفٌّ لكل نوع (نخلة ×24) */
+/** صفوف ما ليس طبقةً مسطّحة: [{ items, kind, name, icon, kd }] — كل جسمٍ طبقةٌ وحده، والمكرَّر (نخلة ×24) مجموعةٌ واحدة تُفتح فتظهر نسخه تحتها */
 function solids() {
   const m = ed.map, out = [];
   m.walls.filter((w) => w.tunnel).forEach((w, i) => out.push({ items: [w], kind: 'walls', name: 'نفق ' + (i + 1), icon: 'subway', kd: 'نفق' }));
@@ -21,7 +22,12 @@ function solids() {
   m.walls.filter((w) => !w.tunnel).forEach((w, i) => out.push({ items: [w], kind: 'walls', name: 'جدار ' + (i + 1), icon: 'wall', kd: 'جدار' }));
   const byType = new Map();
   for (const o of m.objects) { let g = byType.get(o.type); if (!g) byType.set(o.type, g = []); g.push(o); }
-  for (const [t, L] of byType) { const d = t.startsWith('model:') ? { name: t.slice(6) } : getPrefab(t); out.push({ items: L, kind: 'objects', name: (d ? d.name : t) + (L.length > 1 ? ' ×' + L.length : ''), icon: 'tree-palm', kd: L.length > 1 ? 'أجسام' : 'جسم' }); }
+  for (const [t, L] of byType) {
+    const d = t.startsWith('model:') ? { name: t.slice(6) } : getPrefab(t), nm = d ? d.name : t;
+    if (L.length === 1) { out.push({ items: L, kind: 'objects', name: nm, icon: 'tree-palm', kd: 'جسم' }); continue; }
+    out.push({ items: L, kind: 'objects', name: nm + ' ×' + L.length, icon: 'tree-palm', kd: 'مجموعة', group: t,
+      kids: L.map((o, i) => ({ items: [o], kind: 'objects', name: nm + ' ' + (i + 1), icon: 'tree-palm', kd: 'نسخة', sub: true })) });
+  }
   m.markers.forEach((k) => { const T = MARKERS[k.type] || {}; out.push({ items: [k], kind: 'markers', name: T.name || 'علامة', icon: 'flag', kd: 'علامة' }); });
   return out;
 }
@@ -94,16 +100,27 @@ function render() {
   for (let i = infos.length - 1; i >= 0; i--) { const f = infos[i]; if (cnt[f.name] > 1) { seen[f.name] = (seen[f.name] || 0) + 1; f.label = f.name + ' ' + seen[f.name]; } else f.label = f.name; }
   const list = el('div', { class: 'llist' }), solo = soloOn();
   // ما ليس طبقةً مسطّحة: لا يُسحب (لا ترتيب رسمٍ له)، والنقر يحدّده (والأجسام: كل النوع)
+  const rowsOf = [];
   for (const g of SO) {
+    rowsOf.push(g);
+    if (!g.group) continue;
+    if (g.items.some((o) => sel.has(o)) && !shut.has(g.group)) open.add(g.group);   // نسخةٌ منها محدَّدة: تُفتح لتُرى
+    if (open.has(g.group)) rowsOf.push(...g.kids);
+  }
+  for (const g of rowsOf) {
     const on = g.items.every((o) => sel.has(o)), hid = g.items.every((o) => layerHidden(o)), lk = g.items.every((o) => o._lock);
-    const row = el('div', { class: 'lrow solid' + (on ? ' on' : '') + (hid ? ' hid' : '') + (lk ? ' locked' : ''), title: g.kd + ': ' + g.name + ' — انقر لتحديده' },
-      el('span', { class: 'lgrip', html: '' }), el('span', { class: 'lthumb lic', html: icon(g.icon) }),
+    const car = g.group ? el('button', { class: 'lcaret', title: open.has(g.group) ? 'أغلق المجموعة' : 'افتح المجموعة: تظهر نسخها تحتها', html: icon(open.has(g.group) ? 'caret-down' : 'caret-left') }) : el('span', { class: 'lgrip', html: '' });
+    if (g.group) car.addEventListener('click', (u) => { u.stopPropagation(); if (open.has(g.group)) { open.delete(g.group); shut.add(g.group); } else { open.add(g.group); shut.delete(g.group); } render(); });
+    const row = el('div', { class: 'lrow solid' + (g.group ? ' lgroup' : '') + (g.sub ? ' lsub' : '') + (on ? ' on' : '') + (hid ? ' hid' : '') + (lk ? ' locked' : ''), title: g.kd + ': ' + g.name + (g.group ? ' — انقر لتحديد نسخها كلها وفتحها' : ' — انقر لتحديده') },
+      car, el('span', { class: 'lthumb lic', html: icon(g.icon) }),
       el('span', { class: 'lname', text: g.name }), el('small', { class: 'lkind', text: g.kd }), flagBtns(g.items, solo));
     row.addEventListener('click', (u) => {
       if (ed.tool !== 'select') setTool('select');
       const live = g.items.filter((o) => ed.map[g.kind].includes(o)); if (!live.length) return;
+      if (g.group) { open.add(g.group); shut.delete(g.group); }
       if (u.ctrlKey || u.metaKey) { for (const o of live) toggleSelect(o, g.kind); return; }
       if (live.length > 1) setGroup(live.map((o) => ({ e: o, kind: g.kind }))); else select(live[0], g.kind);
+      render();
     });
     row.addEventListener('pointerenter', () => { if (drag || g.items.length > 1) return; placeBox(ed.hoverBox, ed.world.boxOf(g.items[0])); ed.invalidate(); });
     row.addEventListener('pointerleave', () => { placeBox(ed.hoverBox, null); ed.invalidate(); });
