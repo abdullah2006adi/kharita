@@ -458,7 +458,18 @@ export function buildRoad(shape, ctx = {}) {
   const flatW = (i) => { const a = closed ? (i - 1 + N) % N : Math.max(0, i - 1), b = closed ? (i + 1) % N : Math.min(N - 1, i + 1), ds = Math.hypot(x[b] - x[a], z[b] - z[a]); const t = Math.min(1, Math.max(0, ((ds > 1e-6 ? Math.abs(y[b] - y[a]) / ds : 0) - 0.15) / 0.2)); return 1 - t * t * (3 - 2 * t); };
   // الجهة الحادّة تُقصّ عند نصف العرض وامتداده (فلا يُلتقط الطريق بالنقر خارج حافته)، والناعمة تبقى بعرضها يذيبها الظلّ في الرمل.
   // وبينهما يقصّ الظلُّ (softLook) الحادّةَ عند حافتها أيضاً، فينتقل مزجاً لا مثلثاتٍ ناتئة في الرمل
-  const offOf = (i, o) => { const side = allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && rel(i) < 0.08 && side ? o : Math.max(-(hw + extR[i]), Math.min(hw + extL[i], o)); };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
+  // تقاطع التفرّع على الطريق ذي الأطراف الناعمة: عند فم فرعٍ على حافّته (mouths)، وعند بدايته هو فرعاً حتى ركنَي فمه (skips)، تصير الحافّة
+  // حادّةً — فلا يذوب الطريق في الرمل داخل التقاطع ولا يتسلّل الرمل بين الطريقين — وطرفه الذي يبدأ على الأصل لا يذوب (ليس نهاية)
+  const JJ = ctx.junction || null, jsL = new Uint8Array(N), jsR = new Uint8Array(N); let jEnd0 = false, jEnd1 = false;
+  if (soft && JJ) {
+    for (let i = 0; i < N; i++) {
+      const si = s[i];
+      for (const m of JJ.mouths) if (si > m.s0 - Fe && si < m.s1 + Fe) (m.side > 0 ? jsL : jsR)[i] = 1;
+      for (const q of JJ.skips) { const d = q.k === 0 ? si : shape.total - si; if (d < q.len + Fe) (q.side > 0 ? jsL : jsR)[i] = 1; }
+    }
+    for (const q of JJ.parents) { if (q.k === 0) jEnd0 = true; else jEnd1 = true; }
+  }
+  const offOf = (i, o) => { const side = (o > 0 && jsL[i]) || (o < 0 && jsR[i]) ? 0 : allSoft ? 1 : o > 0 ? sideL[i] : o < 0 ? sideR[i] : 0; return soft && rel(i) < 0.08 && side ? o : Math.max(-(hw + extR[i]), Math.min(hw + extL[i], o)); };   // فوق الجسر، وفي الجهة التي لا رمل فيها: الحافة حادّة
   const colO = cols.map((o) => { const offs = new Float32Array(N); for (let i = 0; i < N; i++) offs[i] = offOf(i, o); return offs; });
   const colP = colO.map((offs) => offsetCurve(shape, offs));
   // عمودٌ قُصّ عند الحافة في صفٍّ ما (جهةٌ حادّة، أو صفٌّ فوق الأرض) فساوت إزاحتُه إزاحةَ جاره الأقرب إلى المحور: يأخذ في ذلك الصفّ نقطةَ جاره.
@@ -467,9 +478,9 @@ export function buildRoad(shape, ctx = {}) {
   for (let c = 1; c < nc; c++) if (cols[c] < 0) for (let i = 0; i < N; i++) if (Math.abs(colO[c][i] - colO[c - 1][i]) < 1e-5) { colP[c][2 * i] = colP[c - 1][2 * i]; colP[c][2 * i + 1] = colP[c - 1][2 * i + 1]; }
   for (let r = 0; r < rows; r++) {
     const i = r % N, sv = r === N ? shape.total : s[i], yy = y[i] + yo - (river ? shape.drop * shape.taperAt(sv) : 0), v = sv / tile, ground = rel(i) < 0.08 ? 1 : 0;
-    const endD = closed ? 1e4 : Math.min(sv, shape.total - sv), fw = flatW(i);
+    const endD = closed ? 1e4 : Math.min(jEnd0 ? 1e4 : sv, jEnd1 ? 1e4 : shape.total - sv), fw = flatW(i);
     for (let c = 0; c < nc; c++) {
-      const o = cols[c], k = r * nc + c, sd = (b) => allSoft ? 1 : b > 0 ? sideL[i] : b < 0 ? sideR[i] : 0, [ca, cb, cw] = cW[c], side = sd(base[ca]) * (1 - cw) + sd(base[cb]) * cw;
+      const o = cols[c], k = r * nc + c, sd = (b) => (b > 0 && jsL[i]) || (b < 0 && jsR[i]) ? 0 : allSoft ? 1 : b > 0 ? sideL[i] : b < 0 ? sideR[i] : 0, [ca, cb, cw] = cW[c], side = sd(base[ca]) * (1 - cw) + sd(base[cb]) * cw;
       const oo = offOf(i, o);
       pos.set([colP[c][2 * i], yy + gcor(i, colP[c][2 * i], colP[c][2 * i + 1]), colP[c][2 * i + 1]], k * 3);
       uv.set([(hw - RB - oo) / tile, v], k * 2); aPw.set([colP[c][2 * i] / tile, colP[c][2 * i + 1] / tile, fw], k * 3);

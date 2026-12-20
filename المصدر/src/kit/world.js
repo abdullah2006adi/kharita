@@ -713,7 +713,7 @@ export class World {
   }
   /** هندسة فم الفرع C عند طرفه k على الأصل P: الركنان المستديران (قوسٌ مماسٌّ لحافّتيهما)، ومدى الفم على حافّة الأصل، وما يُترك من حافّتي الفرع */
   _junGeo(C, k, P) {
-    if (!pavedRoad(C.road) || !pavedRoad(P.road) || C.road.edge === 'soft' || P.road.edge === 'soft') return null;
+    if (!pavedRoad(C.road) || !pavedRoad(P.road)) return null;           // (والطريق ذو الأطراف الناعمة أيضاً: تُحدّ أطرافه عند الفم — road.js)
     if (C.y[k] - (C.tg ? C.tg[k] : 0) >= 0.08) return null;                // على الأرض فقط (لا جسر)
     const ex = C.x[k], ez = C.z[k], L = Math.max(2, Math.min(8, C.total / 3)), q = C.pointAt(k === 0 ? L : C.total - L);
     let ux = q.x - ex, uz = q.z - ez; const ul = Math.hypot(ux, uz); if (ul < 1e-6) return null; ux /= ul; uz /= ul;
