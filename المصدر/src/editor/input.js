@@ -73,7 +73,7 @@ const tool = () => ed.tools[ed.tool];
 let wheelAcc = 0;      // ما تجمّع من تمرير ناعم مع Ctrl والممحاة مفتوحة
 let kMoved = false;    // سارت الكاميرا بالمفاتيح في الإطار السابق (فإذا توقّفت أُعيد هدفها إلى الأرض)
 const ctrlOn = (e) => (e.ctrlKey || e.metaKey) && e.pointerType !== 'touch' && !!ed.tools.select && ed.tool !== 'select' && ed.tool !== 'pickstart';
-const evOf = (e, st, via) => { const ev = mkEvent(e, st); if (via) ev.ctrl = false; return ev; };
+const evOf = (e, st, via) => { const ev = mkEvent(e, st); if (via) { ev.ctrl = false; ev.via = true; } return ev; };   // via: Ctrl مضغوطٌ في أداةٍ أخرى (سحب المحدَّد معه يأخذ نسخةً منه)
 let hoverVia = false;
 const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable); };
 

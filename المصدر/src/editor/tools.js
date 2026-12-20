@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ed, snap } from './core.js';
 import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
-import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked } from './actions.js';
+import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked, cloneEntity, setGroup } from './actions.js';
 import { revert } from './history.js';
 import { ROAD_TYPES, GROUNDS, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG, tunnelPoints } from '../kit/index.js';
 import { toast, tip } from './dom.js';
@@ -37,14 +37,15 @@ function startItems(st, ev, L) {
 const selectTool = {
   id: 'select', name: 'تحريك', icon: 'hand-pointing', st: null,
   hint() {
-    if (ed.group.length) return 'المحدَّد: ' + countAr(ed.group.length) + ' · اسحب أحدها لتحريكها معاً، والدائرة البنفسجية لتدويرها · Ctrl مع النقر يضيف عنصراً أو يزيله';
-    return ed.sel ? 'اسحب العنصر لتحريكه، واسحب الدوائر حوله لتدويره أو تكبيره أو رفعه · Ctrl مع النقر يحدّد أكثر من عنصر'
+    if (ed.group.length) return 'المحدَّد: ' + countAr(ed.group.length) + ' · اسحب أحدها لتحريكها معاً، والدائرة البنفسجية لتدويرها · Ctrl مع النقر يضيف عنصراً أو يزيله، ومع السحب يأخذ نسخةً منها';
+    return ed.sel ? 'اسحب العنصر لتحريكه، واسحب الدوائر حوله لتدويره أو تكبيره أو رفعه · Ctrl مع النقر يحدّد أكثر من عنصر، ومع السحب يأخذ نسخةً منه'
       : 'اسحب أي عنصر لتحريكه، ومع Ctrl تحدّد أكثر من عنصر (Ctrl+A للكل) · للتنقّل اسحب مكاناً فارغاً أو بالزر الأيمن · للإمالة والتدوير اضغط زر العجلة واسحب';
   },
   down(ev) {
-    const hit = pick(ev.ray); this.st = { hit, ctrl: ev.ctrl };
+    // Ctrl مضغوطاً من أداةٍ أخرى (via): نقرةٌ تختار كالمعتاد، وسحبُ المحدَّد يأخذ نسخةً منه كما في أداة التحريك
+    const hit = pick(ev.ray), cp = !!(ev.via && hit && (hit.e === ed.sel || inGroup(hit.e))); this.st = { hit, ctrl: ev.ctrl || cp, via: !!ev.via };
     if (!hit) return 'pan';
-    if (ev.ctrl) { this.st.p0 = planeHit(ev.ray, 0); return; }   // Ctrl: النقر يضيف العنصر أو يزيله، والسحب يحرّكه مع المحدَّد
+    if (this.st.ctrl) { this.st.p0 = planeHit(ev.ray, 0); return; }   // Ctrl: النقر يضيف العنصر أو يزيله، والسحب يأخذ نسخةً من المحدَّد
     const { e, kind } = hit;
     if (ed.group.length && inGroup(e)) { if (!startItems(this.st, ev, ed.group)) return 'pan'; return; }   // سحب أحد المحدَّدات: تتحرك كلها معاً
     if (e.points && kind === 'markers') { select(e, kind, hit.index === undefined ? -1 : hit.index); return 'pan'; }
@@ -56,10 +57,14 @@ const selectTool = {
   },
   move(ev) {
     const st = this.st; if (!st || !ev.moved) return;
-    if (st.ctrl && !st.mode) {                     // Ctrl مع السحب: يُضاف العنصر إلى المحدَّد ثم يتحرك المحدَّد كله
+    if (st.ctrl && !st.mode) {                     // Ctrl مع السحب: نسخةٌ من المحدَّد كله تُسحب ويبقى الأصل مكانه (كمربعات النص في باوربوينت)
       if (!st.hit) return;
-      if (st.hit.e !== ed.sel && !inGroup(st.hit.e)) toggleSelect(st.hit.e, st.hit.kind);
-      if (!startItems(st, ev, picked())) { st.mode = 'none'; return; }
+      if (st.hit.e !== ed.sel && !inGroup(st.hit.e)) toggleSelect(st.hit.e, st.hit.kind);   // ما ضُغط عليه وليس محدَّداً يُضاف إلى المحدَّد أولاً
+      const src = picked(); if (!src.length) { st.mode = 'none'; return; }
+      const L = src.map(({ e, kind }) => ({ e: cloneEntity(e, kind, 0, 0, true), kind }));
+      if (L.some((g) => g.kind === 'roads' || g.kind === 'areas')) ed.world.refreshAllRoads();
+      setGroup(L); st.copy = L.length;
+      if (!startItems(st, ev, L)) { st.mode = 'none'; return; }
     }
     if (st.mode === 'items') {
       const p = planeHit(ev.ray, 0); if (!p) return;
@@ -79,13 +84,14 @@ const selectTool = {
   up(ev) {
     const st = this.st; this.st = null; if (!st) return;
     if (st.mode === 'items') {
-      if (ev.moved && (st.dx || st.dz)) { touchGroup(true, st.items); commit(); }
+      if (st.copy && !(st.dx || st.dz)) { revert(); hint(); return; }   // نسخةٌ لم تُبعَد عن أصلها: تُلغى
+      if (ev.moved && (st.dx || st.dz)) { touchGroup(true, st.items); commit(); if (st.copy) toast('نسخة من ' + countAr(st.copy)); }
       else if (!ev.moved && !st.ctrl && ed.group.length && st.hit) select(st.hit.e, st.hit.kind);   // نقرة على أحد المحدَّدات: يُحدَّد وحده
       hint(); return;
     }
     if (st.mode === 'move') { if (ev.moved) commit(); return; }
     if (ev.moved) return;
-    if (st.ctrl) { if (st.hit) toggleSelect(st.hit.e, st.hit.kind); hint(); return; }
+    if (st.ctrl) { if (st.hit) { if (st.via) select(st.hit.e, st.hit.kind); else toggleSelect(st.hit.e, st.hit.kind); } hint(); return; }
     if (st.hit) select(st.hit.e, st.hit.kind, st.hit.index === undefined ? -1 : st.hit.index); else deselect(); hint();
   },
   cancel() { const st = this.st; this.st = null; if (st && st.mode) revert(); },
