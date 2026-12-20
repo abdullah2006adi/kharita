@@ -324,6 +324,8 @@ function toolSpecs0() {
       { t: 'chips', label: 'خط الوسط', options: C.ce, get: () => D.road.center || 'dash', set: (v) => { D.road.center = v; } });
     S.push({ t: 'chips', label: 'الأطراف', options: EDG, get: () => D.road.edge || 'auto', set: (v) => { D.road.edge = v; } });
     S.push({ t: 'step', label: 'العرض', unit: ' م', step: 1, min: 2, max: 60, get: () => D.road.width, set: (v) => { D.road.width = v; } });
+    S.push({ t: 'toggle', icon: 'path', label: 'فرع', title: 'اضغط على أي شارع — من وسطه أو من طرفه — واسحب: يخرج منه طريقٌ فرعي جديد يبدأ على محوره وبارتفاعه. يبقى الوضع مفعَّلاً لفروعٍ أخرى حتى تضغط الزر مرةً ثانية',
+      get: () => !!ed.tools.road.branch, set: (v) => { const T = ed.tools.road; T.branch = !!v; if (v) deselect(); else T.showDot(null); refreshHint(); } });
     if (ed.tools.road.click) S.push({ t: 'btn', icon: 'check', label: 'تم', cls: 'go', fn: () => ed.tools.road.finishClick() });
     return S;
   }
@@ -359,7 +361,7 @@ function toolSpecs0() {
 
 let ctxMode = '';
 export function refreshCtx() {
-  const host = $('ctx'), useSel = ed.sel && !['paint', 'erase'].includes(ed.tool) && !(ed.tool === 'road' && ed.tools.road.click), many = ed.group.length > 1;
+  const host = $('ctx'), useSel = ed.sel && !['paint', 'erase'].includes(ed.tool) && !(ed.tool === 'road' && (ed.tools.road.click || ed.tools.road.branch)), many = ed.group.length > 1;
   // أداة العلامات تُبقي خيار نوع العلامة ظاهراً دائماً
   const specs = many ? groupSpecs() : useSel ? (ed.tool === 'marker' ? [...toolSpecs(), { t: 'sep' }, ...selSpecs()] : selSpecs()) : toolSpecs();
   ctxMode = many ? 'group' : useSel ? 'sel' : 'tool';
@@ -417,7 +419,7 @@ export function initUI() {
     cam.append(el('div', { class: 'fly', title: tip }, lab, spd));
   }
 
-  ed.on('tool', () => { for (const t of TOOLS) $('tool-' + t.id).classList.toggle('on', ed.tool === t.id); if (ed.tool !== 'object' && panelOpen() === 'library') closePanel(); refreshCtx(); });
+  ed.on('tool', () => { if (ed.tool !== 'road' && ed.tools.road) ed.tools.road.showDot(null); for (const t of TOOLS) $('tool-' + t.id).classList.toggle('on', ed.tool === t.id); if (ed.tool !== 'object' && panelOpen() === 'library') closePanel(); refreshCtx(); });
   ed.on('select', () => { refreshCtx(); refreshHint(); });
   ed.on('hint', () => { refreshHint(); if (ed.tool === 'road') refreshCtx(); });
   ed.on('history', refreshTop); ed.on('map', () => { refreshTop(); refreshCtx(); refreshHint(); });

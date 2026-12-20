@@ -143,11 +143,11 @@ function roadEndsNear(x, z) {
   return out;
 }
 /** الطريق الذي تقع (x, z) على سطحه (الأعلى ترتيباً): نقطة محوره هناك وارتفاعه فوق الأرض — منه يتفرّع طريق جديد أو إليه يصل. skip: الطريق نفسه */
-function roadOn(x, z, skip) {
+function roadOn(x, z, skip, extra = 0) {
   let best = null;
   for (const r of ed.map.roads) {
     if (r === skip || r.merge || r._lock || r._hide) continue; const sh = ed.world.shapeOf(r); if (!sh || sh.river) continue;
-    const loc = sh.locate(x, z, sh.hw); if (!loc || Math.abs(loc.d) > sh.hw) continue;
+    const loc = sh.locate(x, z, sh.hw + extra); if (!loc || Math.abs(loc.d) > sh.hw + extra) continue;
     const rk = ed.world.rankOf(r); if (best && rk <= best.rk) continue;
     best = { road: r, rk, p: [r2(loc.cx), r2(loc.cz)], y: Math.max(0, Math.round((loc.y - ed.world.terrainY(loc.cx, loc.cz)) * 2) / 2) };
   }
@@ -156,11 +156,27 @@ function roadOn(x, z, skip) {
 const roadTool = {
   id: 'road', name: 'طريق', icon: 'road-horizon', st: null, click: null, dot: null,
   hint() {
+    if (this.branch && !this.click) return 'وضع «فرع»: اضغط على أي شارع — من وسطه أو من طرفه (تظهر نقطة برتقالية حيث يبدأ الفرع) — واسحب إلى حيث تريد الطريق الفرعي';
     if (this.click) return 'اضغط لإضافة نقطة أخرى · اضغط مرتين أو زر «تم» لإنهاء الطريق';
     if (ed.selKind === 'roads') return ed.selPoint >= 0 ? 'اسحب النقطة جانباً لينعطف الطريق، واسحب السهم الأخضر للأعلى ليرتفع' : 'اضغط نقطة بيضاء لتحديدها · «+» تضيف نقطة · أو اسحب على الأرض لرسم طريق آخر';
     return 'اسحب على الأرض لترسم طريقاً يتبع الأرض · مع Shift يستقيم ولا يتبع ميلها (جسر فوق المنخفض) · أو اضغط نقطةً نقطة';
   },
-  down(ev) { const g = ev.ground; if (!g) return 'pan'; this.st = { g0: [g.x, g.z], ext: null }; },
+  // وضع «فرع» (من خيارات الأداة): الضغط على أي شارع — من وسطه أو من طرفه — والسحب يُخرج منه طريقاً جديداً يبدأ على محوره وبارتفاعه (لا يطيله)
+  branch: false,
+  branchAt(ev) {
+    const h = surfaceHit(ev.ray) || ev.ground; if (!h) return null;
+    const f = roadOn(h.x, h.z, null, Math.max(2, mPerPx() * 10)); if (!f) return null;
+    const E = roadEndsNear(f.p[0], f.p[1]).find((q) => q.road === f.road && Math.hypot(q.p[0] - f.p[0], q.p[1] - f.p[1]) < Math.max(3, mPerPx() * 10));
+    return E ? { road: f.road, p: E.p.slice(), y: E.y } : f;                     // قرب الطرف: من الطرف نفسه
+  },
+  down(ev) {
+    if (this.branch && !this.click) {
+      const f = this.branchAt(ev);
+      if (!f) { toast('وضع «فرع»: اضغط على شارعٍ موجود (من وسطه أو طرفه) واسحب منه'); return 'pan'; }
+      this.st = { g0: f.p.slice(), ext: null, bfrom: f }; return;
+    }
+    const g = ev.ground; if (!g) return 'pan'; this.st = { g0: [g.x, g.z], ext: null };
+  },
   move(ev) {
     const st = this.st; if (!st || !ev.moved) return; const g = ev.ground; if (!g) return;
     const cur = [g.x, g.z], mpp = mPerPx();
@@ -169,7 +185,8 @@ const roadTool = {
       this.finishClick(); st.drawing = true; st.pending = [];
       // من طرف طريق: إن مضى السحب على امتداده (±25°) طال الطريق نفسه، وإلا تفرّع منه طريقٌ جديد. ومن وسط طريق: يتفرّع منه طريق جديد يبدأ على محوره وبارتفاعه.
       // فمن نقطةٍ واحدة تتفرّع طرقٌ إلى جهات كثيرة
-      if (!this.click) {
+      if (st.bfrom) st.from = st.bfrom;
+      else if (!this.click) {
         const dx = cur[0] - st.g0[0], dz = cur[1] - st.g0[1], dl = Math.hypot(dx, dz) || 1, ends = roadEndsNear(st.g0[0], st.g0[1]); let bc = 0.9;
         for (const E of ends) { const c = (E.out[0] * dx + E.out[1] * dz) / dl; if (c > bc) { bc = c; st.ext = E; } }
         if (!st.ext) { const E = ends[0]; st.from = E ? { p: E.p, y: E.y } : roadOn(st.g0[0], st.g0[1]); }
@@ -209,7 +226,7 @@ const roadTool = {
   },
   up(ev) {
     const st = this.st; this.st = null; tip(); if (!st) return;
-    if (!st.drawing) { if (!ev.moved) this.clickAt(ev); return; }
+    if (!st.drawing) { if (st.bfrom) { toast('اسحب من الشارع إلى حيث تريد الطريق الفرعي'); return; } if (!ev.moved) this.clickAt(ev); return; }
     const r = st.road, g = ev.ground;
     if (g && st.committed.length >= 2 && dist2(st.committed[st.committed.length - 1], [g.x, g.z]) < Math.max(10, mPerPx() * 24)) st.committed.pop();
     this.apply(st, g ? [g.x, g.z] : null);
@@ -255,12 +272,15 @@ const roadTool = {
     }
     hint();
   },
-  showDot(p) {
+  showDot(p, y = 0.2) {
     if (!p) { if (this.dot) this.dot.visible = false; ed.invalidate(); return; }
     if (!this.dot) { this.dot = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.3, 20), new THREE.MeshBasicMaterial({ color: 0xff6a13 })); ed.helpers.add(this.dot); }
-    const s = clamp(rig.dist * 0.012, 0.6, 8); this.dot.scale.set(s, 1, s); this.dot.position.set(p[0], 0.2, p[1]); this.dot.visible = true; ed.invalidate();
+    const s = clamp(rig.dist * 0.012, 0.6, 8); this.dot.scale.set(s, 1, s); this.dot.position.set(p[0], y, p[1]); this.dot.visible = true; ed.invalidate();
   },
-  hover(ev) { ed.lastGround = ev.ground; if (this.click && ev.ground) { this.syncClick([snap(ev.ground.x), snap(ev.ground.z)]); if (this.click.road) tip(roadTip(this.click.road), ev); } },
+  hover(ev) {
+    ed.lastGround = ev.ground;
+    if (this.branch && !this.click) { const f = this.branchAt(ev); this.showDot(f ? f.p : null, f ? ed.world.terrainY(f.p[0], f.p[1]) + f.y + 0.25 : 0); return; }
+    if (this.click && ev.ground) { this.syncClick([snap(ev.ground.x), snap(ev.ground.z)]); if (this.click.road) tip(roadTip(this.click.road), ev); } },
   dbl() { this.finishClick(); },
   cancel() { this.st = null; revert(); },
   exit() { this.finishClick(); },
