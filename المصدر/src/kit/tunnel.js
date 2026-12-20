@@ -293,6 +293,24 @@ export function buildTunnel(t, G = null) {
     else for (let s = 0.8; s < total; s += 9) line(s, Math.min(total, s + 3.4), -0.1, 0.1);
     if (!lm.empty) { const m = new THREE.Mesh(lm.geometry(), lineMat(false, 0)); m.receiveShadow = true; m.raycast = () => {}; m.userData.part = 'marks'; grp.add(m); }
   }
+  // طرف الأرضيّة الناعم (G.ap من World._tunAprons): تمتدّ خارج الفوهة على الأرض وتذوب فيها بحافة متعرّجة (كأطراف الطريق الناعمة)
+  for (const ap of (G && G.ap) || []) {
+    const end = ap.end, sg = end ? p.seg[p.seg.length - 1] : p.seg[0], vi = end ? p.n - 1 : 0, ux = end ? sg.ux : -sg.ux, uz = end ? sg.uz : -sg.uz;
+    const px = end ? ux : -ux, pz = end ? uz : -uz, nx = pz, nz = -px, cx = p.X[vi], cz = p.Z[vi], fl = p.yLin(end ? total : 0) + fy, W = ap.nw + 1;
+    const pos = [], E = [], SF = [], uvs = [], idx = [];
+    for (let i = 0; i <= ap.nl; i++) for (let j = 0; j <= ap.nw; j++) {
+      const s = i * ap.A / ap.nl, o = -ap.ow + j * 2 * ap.ow / ap.nw, x = cx + ux * s + nx * o, z = cz + uz * s + nz * o;
+      const tt = Math.min(1, s / 1.2), k = tt * tt * (3 - 2 * tt), y = fl + (ap.h[i * W + j] + 0.03 - fl) * k;   // من أرضيّة الفوهة إلى الأرض
+      pos.push(x, y, z); E.push(o, hi, s, ap.A - s); SF.push(1); uvs.push((end ? total + s : -s) / tl, o / tl);
+    }
+    for (let i = 0; i < ap.nl; i++) for (let j = 0; j < ap.nw; j++) { const a = i * W + j, b = a + 1, c = a + W, d = c + 1; if (end) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute('aE', new THREE.Float32BufferAttribute(E, 4)); g.setAttribute('aSoft', new THREE.Float32BufferAttribute(SF, 1));
+    g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, surfaceMat(GR.tex, hex, 2, { ...((GROUNDS[key] === GR || RG ? groundOpts(GR, true) : null) || {}), soft: true, layer: 8 }));
+    m.receiveShadow = true; m.userData.part = 'apron'; grp.add(m);
+  }
   grp.position.set(0, t.y || 0, 0);
   return grp;
 }

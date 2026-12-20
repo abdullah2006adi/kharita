@@ -28,6 +28,7 @@ const TW2 = TUNNEL.wall * 2, TRF = TUNNEL.roof;
 const presetToArea = (k, A) => { A.road = k; A.type = ROAD_GROUND[ROAD_PRESETS[k].type] || 'asphalt'; delete A.color; };
 /** نمط مساحة → طريق */
 const groundToRoad = (g, R) => { R.ground = g; delete R.color; if (softGround(g)) R.edge = 'soft'; else delete R.edge; };   // المرصوف والماء: أطراف تلقائية
+const TEDG = [{ id: 'auto', name: 'تلقائية', icon: 'sparkle' }, { id: 'sharp', name: 'حادّة', icon: 'line-segment' }, { id: 'soft', name: 'ناعمة', icon: 'wave-sine' }];
 const AEDG = [{ id: 'auto', name: 'تلقائية', icon: 'sparkle' }, { id: 'soft', name: 'مختلطة', icon: 'wave-sine' }, { id: 'sharp', name: 'حادّة', icon: 'line-segment' }];
 const EDG = Object.keys(ROAD_EDGES).map((id) => ({ id, name: ROAD_EDGES[id].name, icon: id === 'soft' ? 'wave-sine' : id === 'auto' ? 'sparkle' : 'line-segment' }));
 const GRO = (g) => GR.find((o) => o.id === g);
@@ -205,6 +206,7 @@ function selSpecs() {
     if (!e.points || e.points.length === 2) S.push({ t: 'step', label: 'الطول', unit: ' م', step: 5, min: 5, max: 5000, get: () => r2(wallFrame(e).len),
       set: (v) => { const f = wallFrame(e), ux = (e.to[0] - e.from[0]) / f.len, uz = (e.to[1] - e.from[1]) / f.len; e.from = [r2(f.cx - ux * v / 2), r2(f.cz - uz * v / 2)]; e.to = [r2(f.cx + ux * v / 2), r2(f.cz + uz * v / 2)]; if (e.points) { e.points[0][0] = e.from[0]; e.points[0][2] = e.from[1]; e.points[1][0] = e.to[0]; e.points[1][2] = e.to[1]; } } });
     S.push({ t: 'step', label: 'الرفع عن الأرض (سالب: مُنزَل فيها)', unit: ' م', step: 0.5, min: -2000, max: 2000, get: () => e.y || 0, set: (v) => { if (v) e.y = v; else delete e.y; } });
+    S.push({ t: 'chips', label: 'الأطراف', title: 'طرف أرضيّة النفق عند الفوهة حيث تلاقي الأرض خارجه: ناعمة تذوب في الأرض بحافة متعرّجة كأطراف الطريق، أو حادّة تنتهي بخطٍّ مستقيم عند الفوهة، أو تلقائية (ناعمة حيث خارج الفوهة رمل أو تراب)', options: TEDG, get: () => e.edge || 'auto', set: (v) => { if (v === 'auto') delete e.edge; else e.edge = v; } });
     S.push({ t: 'toggle', icon: 'lightbulb', label: 'إنارة', get: () => e.lights !== false, set: (v) => { if (v) delete e.lights; else e.lights = false; } });
     S.push({ t: 'toggle', icon: 'eye-slash', label: 'إخفاء الجدار', title: 'يُخفي جدار النفق وسقفه أثناء التحرير فقط، فترى شارعه وأنت ترفع نقاطه وتخفضها — ويظهر كاملاً في «جرّب الخريطة» وفي اللعبة', get: () => !!e._noShell, set: (v) => { if (v) e._noShell = true; else delete e._noShell; } });
     // النقطة المحدَّدة من مسار النفق: ارتفاعها بالأرقام (كنقطة الجسر) — يميل النفق صعوداً أو نزولاً

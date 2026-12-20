@@ -209,6 +209,7 @@ export function normalizeMap(raw) {
     if (wl.tunnel === true) {                                             // نفق: جسم مستقل مفتوح من طرفيه (from و to فوهتاه). thick عرضه الكلي وheight ارتفاعه الكلي
       const T = DEFAULTS.tunnel, t = { ...wl, _id: newId(), tunnel: true, from: a, to: b, height: Math.max(TUNNEL.minH, Math.min(60, num(wl.height, T.height))), thick: Math.max(TUNNEL.minW, Math.min(120, num(wl.thick, T.thick))), y: Math.max(-2000, Math.min(2000, num(wl.y, 0))), floor: tunnelFloor(wl.floor) };
       delete t.color; delete t.style; delete t.level; if (wl.lights === false) t.lights = false; else delete t.lights;
+      if (wl.edge !== 'soft' && wl.edge !== 'sharp') delete t.edge;      // طرف أرضيّته عند الفوهة: ناعم يذوب في الأرض، أو حادّ، أو (بلا قيمة) تلقائي
       t.points = tp || [[a[0], 0, a[1]], [b[0], 0, b[1]]];
       m.walls.push(t); continue;
     }

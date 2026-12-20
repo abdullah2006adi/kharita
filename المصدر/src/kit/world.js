@@ -269,12 +269,38 @@ export class World {
       L.push(T);
     }
     if (L.length > 1) this._tunnelGaps();
-    for (const T of L) { const r = this._tunRoad(T); if (r) T.G.road = r; T.sig = JSON.stringify(T.G); }
+    for (const T of L) { const r = this._tunRoad(T); if (r) T.G.road = r; const ap = this._tunAprons(T); if (ap) T.G.ap = ap; T.sig = JSON.stringify(T.G); }
   }
   /**
    * الطريق الملتصق بفوهة النفق (طرفه عند الفوهة وداخل عرضه، ويتّجه إلى داخل النفق): يصير وشارعُ النفق طريقاً واحداً — يأخذ النفق خطوطه
    * (الحافتين على عرضه، والوسط، والمسارات) وسطحه. يعيد وصفاً صغيراً يدخل في توقيع النفق، أو null
    */
+  /**
+   * طرف أرضيّة النفق عند الفوهة (e.edge، كأطراف الطريق): 'soft' ناعم — تمتدّ أرضيّته خارج الفوهة على الأرض وتذوب فيها بحافة متعرّجة لا خطٍّ
+   * مستقيم · 'sharp' حادّ — تنتهي عند الفوهة · بلا قيمة: تلقائي — ناعمٌ حيث خارج الفوهة رملٌ أو تراب. لا امتداد حيث التصق بالفوهة طريق
+   * أو نفقٌ آخر، ولا حيث الأرض خارجها بعيدة عن أرضيّته (فوهةٌ مرفوعة). يعيد ارتفاعات شبكة الامتداد (فوق قاعدة النفق) لكل فوهة
+   */
+  _tunAprons(T) {
+    const e = T.e, mode = e.edge; if (mode === 'sharp') return null;
+    const p = T.p, D = T.D, n = p.n, G = T.G, out = [];
+    const F = Math.max(1.2, Math.min(4.5, D.hi * 0.6)), A = Math.round(F * 3.6) / 2, OW = D.hi + F * 0.9;
+    for (const [vi, end] of [[0, 0], [n - 1, 1]]) {
+      if ((G.joined && G.joined[end]) || (G.road && G.road.end === end)) continue;
+      const sg = end ? p.seg[p.seg.length - 1] : p.seg[0], ux = end ? sg.ux : -sg.ux, uz = end ? sg.uz : -sg.uz;     // إلى الخارج
+      const px = end ? ux : -ux, pz = end ? uz : -uz, nx = pz, nz = -px;                                          // عمودي المسار (كالمجسّم)
+      const fy = T.y0 + p.yLin(end ? p.total : 0) + TUNNEL.floor + (G.lift || 0), cx = p.X[vi], cz = p.Z[vi];
+      const g0 = this.groundY(cx + ux * 1.5, cz + uz * 1.5, fy + 1.5);
+      if (!(Math.abs(g0 - fy) < 0.8)) continue;
+      if (!mode) { const k = this.groundKeyAt(cx + ux * 1.5, cz + uz * 1.5); if (!(GROUNDS[k] && GROUNDS[k].loose)) continue; }
+      const nl = Math.max(2, Math.round(A / 0.5)), nw = Math.max(2, Math.ceil(2 * OW)), h = [];
+      for (let i = 0; i <= nl; i++) for (let j = 0; j <= nw; j++) {
+        const s = i * A / nl, o = -OW + j * 2 * OW / nw, x = cx + ux * s + nx * o, z = cz + uz * s + nz * o;
+        h.push(Math.round((this.groundY(x, z, fy + 1.5) - T.y0) * 100) / 100);
+      }
+      out.push({ end, A, ow: Math.round(OW * 100) / 100, nl, nw, h });
+    }
+    return out.length ? out : null;
+  }
   _tunRoad(T) {
     const p = T.p, n = p.n, G = T.G || {};
     for (const [vi, end] of [[0, 0], [n - 1, 1]]) {
