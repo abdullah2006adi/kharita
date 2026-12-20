@@ -191,6 +191,7 @@ export function normalizeMap(raw) {
     if (r.merge === true) rd.merge = true; else delete rd.merge;          // (صيغة قديمة: طريق مدمج بالمساحة يبقى طبقةً — يُنقل أدناه إلى مساحته)
     if (r.level === true) rd.level = true; else delete rd.level;
     const er = strokes(r.erase); if (er) rd.erase = er; else delete rd.erase;   // ما مُسح منه بالممحاة: ضربات [نصف القطر, x, z, x, z, ...] بإحداثيات العالم          // مستقيم لا يتبع ميل الأرض (رُسم مع Shift): ارتفاعاته مطلقة، فيعبر المنخفض جسراً ويشقّ التلّ
+    if (Array.isArray(r.noCorner)) { const L = r.noCorner.filter((q) => /^[ab][+-]$/.test(q)); if (L.length) rd.noCorner = [...new Set(L)]; else delete rd.noCorner; } else delete rd.noCorner;   // أركان فم الفرع التي مسحها المستخدم
     if (rd.edge !== 'soft' && rd.edge !== 'sharp') delete rd.edge;          // الأطراف: ناعمة تذوب في الأرض، أو حادّة، أو (بلا قيمة) تلقائية: تذوب حيث يلاقي الطريق رملاً
     if (Number.isFinite(+r.z) && r.z !== null && r.z !== '') rd.z = +r.z; else delete rd.z;   // رتبة الطبقة بين الطرق والمساحات
     return rd;

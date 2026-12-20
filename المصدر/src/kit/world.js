@@ -618,6 +618,11 @@ export class World {
    * نوع السطح تحت النقطة: 'road:<النوع>' إن كانت على طريق، أو مفتاح من GROUNDS (رمل، عشب...)، أو 'none' فوق مبنى أو منحدر.
    * y: ارتفاع الجسم الواقف هناك (حتى لا يُحسب الجسر الذي فوقه ولا الأرض التي تحت الجسر)
    */
+  /** ركن فم الفرع المستدير عند (x,z) إن وُجد: { road: الفرع، key } — تمسحه الممحاة */
+  cornerAt(x, z) {
+    for (const r of this.R) { const v = this.views.get(r._id), F = v && v.jun && v.jun.fillets; if (F) for (const f of F) if (inCorner(f, x, z)) return { road: f.road || r, key: f.key }; }
+    return null;
+  }
   /** ما يظهر على الأرض عند (x,z) لجسم قدماه على ارتفاع y: طريق أو مساحة، الأعلى رتبةً (والطريق المرتفع أو الجسر لمن فوقه) */
   topAt(x, z, y = 0) {
     const m = this.map; if (!m) return null;
@@ -735,10 +740,17 @@ export class World {
       let R = Math.max(2.5, Math.min(15, Math.min(C.hw, P.hw) * 0.8)), d = R / Math.tan(F / 2);
       const dmax = Math.min(Math.max(C.hw, 4) * 2.5, 30); if (d > dmax) { d = dmax; R = d * Math.tan(F / 2); }
       const T1 = [X[0] + ux * d, X[1] + uz * d], T2 = [X[0] + dpx * d, X[1] + dpz * d];
+      // قاعدة: الركن لا يُرسم إلا حيث تلتقي حافّة الفرع بحافّة الأصل فعلاً — رأسه X ونقطة تماسّه T2 كلتاهما على حافّة الأصل نفسها
+      // (لا على امتداد حافّته المستقيم بعد منعطفه أو بعد نهايته: ذلك كان يرسم مثلّثاً أسود بعيداً في الأرض أمام الفرع ذي الزاوية الحادّة)
+      // ولا يُرسم ركنٌ مسحه المستخدم بالممحاة (noCorner في الفرع)
+      const key = (k === 0 ? 'a' : 'b') + (sg > 0 ? '+' : '-'), onEdge = (px, pz) => { const l = P.locate(px, pz, P.hw + 3); return !!l && Math.abs(l.dist - P.hw) < 1.5 && (P.closed || (l.s > 0.3 && l.s < P.total - 0.3)); };
+      if (!(t > -C.hw && t < Math.max(C.hw, P.hw) * 4) || !onEdge(X[0], X[1]) || !onEdge(T2[0], T2[1]) || (Array.isArray(C.road.noCorner) && C.road.noCorner.includes(key))) {
+        skips.push({ k, side: k === 0 ? -sg : sg, len: Math.max(0, Math.min(t, C.hw * 3)) }); continue;
+      }
       let bxs = ux + dpx, bzs = uz + dpz; const bl = Math.hypot(bxs, bzs) || 1; bxs /= bl; bzs /= bl;
       const oc = R / Math.sin(F / 2), O = [X[0] + bxs * oc, X[1] + bzs * oc];
       let a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]), a2 = Math.atan2(T2[1] - O[1], T2[0] - O[0]), da = a2 - a1; da = Math.atan2(Math.sin(da), Math.cos(da));
-      fillets.push({ X, T1, T2, O, R, a1, da, side, tile: 0 });
+      fillets.push({ X, T1, T2, O, R, a1, da, side, tile: 0, key, road: C.road });
       // حافّة الفرع من طرفه إلى T1 ليست حافّةً (الركن صار قوساً): جهتها في الفرع — يسار الطريق (+) يمين السائر من طرفه k
       skips.push({ k, side: k === 0 ? -sg : sg, len: Math.max(0, t + d) });
       const l2 = P.locate(T2[0], T2[1], P.hw + 2); if (l2) sT.push(l2.s);

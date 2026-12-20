@@ -99,6 +99,12 @@ export const eraseTool = {
     if (ed.sel && !L) deselect();
     const hit = L ? null : pick(ev.ray), st = this.st = { hit, mode: null, targets: [], roads: new Map(), walls: new Map(), tuns: new Map(), gen: new Set(), last: null, changed: false, t: 0, r0: 0, locked: !!L };
     // ما بدأ عليه الضغط هو ما يُمسح منه طوال هذه السحبة (كممحاة الطبقة الواحدة): لا يتعدّاه إلى ما تحته. والمقيَّدة: المحدَّد نفسه أيّاً كان ما تحت المؤشّر
+    // ركن فم الفرع المستدير (المثلّث بين الفرع والأصل): يُمسح كله بنقرة الممحاة عليه (يُحفظ في الفرع noCorner، وCtrl+Z يعيده)
+    const cp = !L && surfaceHit(ev.ray), cr = cp && ed.world.cornerAt(cp.x, cp.z);
+    if (cr && cr.road && ed.map.roads.includes(cr.road) && !cr.road._lock && !cr.road._hide) {
+      const R = cr.road; R.noCorner = [...new Set([...(R.noCorner || []), cr.key])]; st.mode = 'corner';
+      ed.world.refreshAllRoads(); ed.invalidate(); commit(); this.ring(ev); return 'tool';
+    }
     if (L) this.aim(st, ev);
     else if (hit && hit.kind === 'walls' && !hit.e.tunnel) st.mode = 'walls';
     else if (hit && hit.kind === 'walls') this.tunMode(st, hit.e, ev);
