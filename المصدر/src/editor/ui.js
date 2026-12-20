@@ -14,6 +14,7 @@ import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
 import { guessMass } from './bodies.js';
+import { partCount, splitObject } from './split.js';
 import { ERASE_MIN, ERASE_MAX, onlyName, erasable } from './erase.js';
 
 /** أقل عرض مريح لعدد المسارات (3.5 م للمسار + كتفان) */
@@ -252,6 +253,8 @@ function selSpecs() {
     S.push({ t: 'label', text: isModel ? e.type.slice(6) : (def ? def.name : e.type) });
     if (info && info.texts.length) S.push({ t: 'text', label: 'النص', get: () => (e.text === undefined ? def.text || '' : e.text), set: (v) => { e.text = v; } });
     if (info && (info.tint || info.texts.length)) S.push({ t: 'colors', label: 'اللون', get: () => e.color || def.tint || '', set: (v) => { e.color = v; } });
+    if (isModel && partCount(e.type.slice(6)) > 1) S.push({ t: 'btn', icon: 'arrows-out', label: 'فصل الأجزاء (' + partCount(e.type.slice(6)) + ')', title: 'في هذا المجسّم أجزاء متفرّقة: افصلها فيصير كل جزء جسماً مستقلاً في مكانه، تحرّكه وتدوّره وحده (ويُضاف كل جزء إلى «مجسّماتي») — Ctrl+Z يعيده كما كان',
+      fn: async () => { try { toast('جارٍ فصل الأجزاء…'); const n = await splitObject(e); toast('فُصل المجسّم إلى ' + n + ' أجزاء: كل جزء الآن جسم مستقل، وأُضيفت إلى «مجسّماتي»'); refreshCtx(); } catch (er) { toast('تعذّر الفصل: ' + er.message, 'err'); } } });
     if (isModel) S.push({ t: 'colors', label: 'صبغة', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'الأصلي' });
     // المادّة: صوت الاصطدام به وأثره في اللعبة (البلاستيك يطقطق ويتطاير قطعاً، والحديد يرنّ ويقدح شرراً…)
     S.push({ t: 'chips', label: 'المادّة', title: 'منها صوت الاصطدام بالجسم وما يتطاير منه في اللعبة', options: MATS, get: () => objMat(e), set: (v) => { e.mat = v; } });
