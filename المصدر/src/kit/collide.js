@@ -2,6 +2,7 @@ import { pathY, pathAt, ringPoint, keepRanges, SKIRT } from './tunnel.js';
 // الاصطدام والأرضية: يُبنى من الخريطة مرة واحدة ثم تسأله اللعبة كل إطار
 import { Grid, clamp, DEG } from './util.js';
 import { getPrefab, prefabInfo } from './prefabs.js';
+import { isBody } from './materials-obj.js';
 import { getModel, modelSurface } from './models.js';
 import { wallFrame } from './solids.js';
 import { DECK_H, DECK_T, RAIL_H, RAIL_T } from './road.js';
@@ -123,7 +124,7 @@ export class Physics {
       }
     }
     for (const o of map.objects) {
-      if (o.move) continue;                                         // يتزحزح مع قوة الاصطدام: جسم حيّ تحسبه اللعبة، لا عائق ثابت
+      if (isBody(o)) continue;                                      // يتزحزح مع قوة الاصطدام (وأجسام المكتبة الخفيفة): جسم حيّ يُحسب في Bodies، لا عائق ثابت
       const v = w.views.get(o._id); if (!v || !v.obj) continue;
       const ob = v.obj, rot = ob.rotation.y, sx = ob.scale.x, sy = ob.scale.y, sz = ob.scale.z, px = ob.position.x, py = ob.position.y, pz = ob.position.z;
       const s = Math.sin(rot), c = Math.cos(rot);

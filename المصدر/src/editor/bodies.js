@@ -2,7 +2,7 @@
 // تدفعه السيارة (أو الماشي) بدفعة تحفظ الزخم بين الكتلتين: الخفيف يطير ويدور، والثقيل يتزحزح قليلاً وتخسر السيارة من سرعتها بقدره.
 // ثم يسقط بالجاذبية ويرتدّ وينزلق ويتدحرج على الأرض بزواياه الثماني حتى يستقرّ على أحد وجوهه، وتصدّه الجدران والمباني
 import * as THREE from 'three';
-import { clamp } from '../kit/index.js';
+import { clamp, objMass } from '../kit/index.js';
 
 const GR = 9.81;            // الجاذبية الأرضية
 const SUB = 4;              // خطوات فرعية في كل إطار (دقّة الارتطام والتدحرج)
@@ -31,7 +31,7 @@ export class Bodies {
     const b0 = obj.userData.box; if (!b0) return null;
     const s = obj.scale;
     const hx = Math.max(0.03, (b0.max.x - b0.min.x) / 2 * s.x), hy = Math.max(0.03, (b0.max.y - b0.min.y) / 2 * s.y), hz = Math.max(0.03, (b0.max.z - b0.min.z) / 2 * s.z);
-    const m = clamp(+e.mass || 50, 0.1, 100000);
+    const m = clamp(objMass(e), 0.1, 100000);
     const b = {
       e, obj, m, im: 1 / m, hx, hy, hz,
       cx: (b0.min.x + b0.max.x) / 2 * s.x, cy: (b0.min.y + b0.max.y) / 2 * s.y, cz: (b0.min.z + b0.max.z) / 2 * s.z,   // مركز الكتلة من أصل الجسم
@@ -209,9 +209,10 @@ export class Bodies {
         this._imp(b, rx, ry, rz, jx, jy, jz, AN);
         const wl = Math.hypot(w[0], w[1], w[2]); if (wl > 22) { w[0] *= 22 / wl; w[1] *= 22 / wl; w[2] *= 22 / wl; }   // أقصى دوران بعد الصدمة: 3.5 دورات في الثانية
         r.jx = -jx; r.jz = -jz;                                             // الدفعة المعاكسة على السيارة
+        r.hits = [{ e: b.e, J, vn: -vn, m: b.m, x: cpx, y: cy, z: cpz, dv: J / M }];   // الصدمة نفسها: قوّتها وسرعة الاقتراب، لصوتها وأثرها بحسب مادّة الجسم
       }
       b.awake = true; b.still = 0; this.moved.add(b.e); this._sync(b);
-      if (!out) out = r; else { out.dx += r.dx; out.dz += r.dz; out.jx += r.jx; out.jz += r.jz; out.cx = r.cx; out.cz = r.cz; }
+      if (!out) out = r; else { out.dx += r.dx; out.dz += r.dz; out.jx += r.jx; out.jz += r.jz; out.cx = r.cx; out.cz = r.cz; if (r.hits) out.hits = (out.hits || []).concat(r.hits); }
     }
     return out;
   }

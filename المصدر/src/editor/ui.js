@@ -8,7 +8,7 @@ import { select, deselect, touch, add, deleteSelection, duplicateSelection, copy
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
 import { PHOTO_THUMBS } from '../kit/photos.gen.js';
-import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, clamp, r2, DEG, hillH, hillMax, waterMax, WATER_DEPTH, TUNNEL, flatRoad, wallFrame } from '../kit/index.js';
+import { ROAD_EDGES, softGround, ROAD_PRESETS, ROAD_GROUND, ROAD_CENTERS, roadPreset, ROAD_TYPES, SHAPES, STYLES, ROOFS, GROUNDS, AREA_SHAPES, MARKERS, getPrefab, prefabInfo, getModel, setY, OBJ_MATS, objMat, objMass, pushPrefab, clamp, r2, DEG, hillH, hillMax, waterMax, WATER_DEPTH, TUNNEL, flatRoad, wallFrame } from '../kit/index.js';
 import { openPanel, closePanel, panelOpen } from './panels.js';
 import { mapsDialog, exportDialog, helpDialog, importFiles } from './dialogs.js';
 import { startPlay } from './play.js';
@@ -21,6 +21,7 @@ const opt = (o) => Object.keys(o).map((id) => ({ id, name: o[id].name }));
 const C = { pr: opt(ROAD_PRESETS), ce: opt(ROAD_CENTERS), ln: [1, 2, 3, 4, 5, 6].map((n) => ({ id: n, name: String(n) })), st: opt(STYLES), sh: opt(SHAPES), rf: opt(ROOFS), rd: opt(ROAD_TYPES), ash: opt(AREA_SHAPES) };
 const GR = Object.keys(GROUNDS).map((id) => ({ id, name: GROUNDS[id].name, color: GROUNDS[id].dot || GROUNDS[id].color, img: PHOTO_THUMBS[GROUNDS[id].tex] }));
 let showNums = false;
+const MATS = Object.keys(OBJ_MATS).map((id) => ({ id, name: OBJ_MATS[id].name, color: OBJ_MATS[id].bits }));   // مواد الأجسام: صوت الاصطدام وأثره
 const FLO = GR.filter((o) => o.id !== 'water');                    // ستايلات أرضية النفق: كل أنواع الأرض إلا الماء
 const TW2 = TUNNEL.wall * 2, TRF = TUNNEL.roof;
 /** نمط الطريق → مساحة (نوع الأرض تحت العجلات + نمط الطريق للمظهر) */
@@ -249,12 +250,13 @@ function selSpecs() {
     if (info && info.texts.length) S.push({ t: 'text', label: 'النص', get: () => (e.text === undefined ? def.text || '' : e.text), set: (v) => { e.text = v; } });
     if (info && (info.tint || info.texts.length)) S.push({ t: 'colors', label: 'اللون', get: () => e.color || def.tint || '', set: (v) => { e.color = v; } });
     if (isModel) S.push({ t: 'colors', label: 'صبغة', get: () => e.color || '', set: (v) => { if (v) e.color = v; else delete e.color; }, reset: 'الأصلي' });
-    if (isModel) {                                         // يتزحزح مع قوة الاصطدام: يُدفع بقدر وزنه ووزن السيارة وسرعتها
-      const box = () => { const v = ed.world.viewOf(e); return v && v.obj ? v.obj.userData.box : null; };
-      S.push({ t: 'toggle', icon: 'cube', label: 'يتزحزح مع قوة الاصطدام', title: 'إذا صدمته السيارة تحرّك بقدر وزنه ووزن السيارة وسرعتها: الخفيف يطير ويتدحرج، والثقيل بالكاد يتزحزح',
-        get: () => !!e.move, set: (v) => { if (v) { e.move = true; if (!(e.mass > 0)) e.mass = guessMass(box(), e.scale); } else { delete e.move; delete e.mass; } } });
-      if (e.move) S.push({ t: 'num', label: 'وزنه', unit: 'كغ', min: 0.1, max: 100000, title: 'وزن الجسم بالكيلوغرام', note: 'مثلاً: قمع مروري 4 · برميل 20 · سيارة 1500', get: () => e.mass, set: (v) => { e.mass = v; } });
-    }
+    // المادّة: صوت الاصطدام به وأثره في اللعبة (البلاستيك يطقطق ويتطاير قطعاً، والحديد يرنّ ويقدح شرراً…)
+    S.push({ t: 'chips', label: 'المادّة', title: 'منها صوت الاصطدام بالجسم وما يتطاير منه في اللعبة', options: MATS, get: () => objMat(e), set: (v) => { e.mat = v; } });
+    // يتزحزح مع قوة الاصطدام: يُدفع بقدر وزنه ووزن السيارة وسرعتها — وأجسام المكتبة الخفيفة (قمع، برميل…) تتزحزح أصلاً، ويُختار وزنها
+    const box = () => { const v = ed.world.viewOf(e); return v && v.obj ? v.obj.userData.box : null; }, push = pushPrefab(e);
+    if (!push) S.push({ t: 'toggle', icon: 'cube', label: 'يتزحزح مع قوة الاصطدام', title: 'إذا صدمته السيارة تحرّك بقدر وزنه ووزن السيارة وسرعتها: الخفيف يطير ويتدحرج، والثقيل يتزحزح أو يقع، والأثقل من السيارة يوقفها',
+      get: () => !!e.move, set: (v) => { if (v) { e.move = true; if (!(e.mass > 0)) e.mass = guessMass(box(), e.scale); } else { delete e.move; delete e.mass; } } });
+    if (e.move || push) S.push({ t: 'num', label: 'وزنه', unit: 'كغ', min: 0.1, max: 100000, title: 'وزن الجسم بالكيلوغرام: كلما خفّ طار أبعد، وكلما ثقل أوقف السيارة', note: 'مثلاً: قمع مروري 4 · برميل 20 · سيارة 1500', get: () => objMass(e), set: (v) => { e.mass = v; } });
     const uni = !Array.isArray(e.scale);
     if (uni) S.push({ t: 'step', label: 'الحجم', step: 0.05, min: 0.05, max: 50, fmt: (v) => '×' + r2(v), get: () => e.scale || 1, set: (v) => { e.scale = v; D.scale[e.type] = v; } });
     S.push({ t: 'step', label: 'الدوران', step: 15, min: -180, max: 180, fmt: (v) => r2(v) + '°', get: () => e.rot || 0, set: (v) => { e.rot = v; D.rot = v; } });

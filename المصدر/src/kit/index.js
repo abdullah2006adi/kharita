@@ -6,6 +6,7 @@ export { Physics } from './collide.js';
 export { RoadShape, buildRoad, DECK_H, DECK_T, RAIL_H, deckDepth } from './road.js';
 export { buildTunnel, tunnelFrame, tunnelPath, tunnelPoints, tunnelDims, ringPoint, sweepPoint } from './tunnel.js';
 export { registerPrefab, registerPrefabs, unregisterPrefab, prefabRecipe, getPrefab, listPrefabs, customPrefabs, buildPrefab, prefabInfo } from './prefabs.js';
+export { OBJ_MATS, objMat, objMass, isBody, pushPrefab, wallMat } from './materials-obj.js';
 export { LIBRARY, GROUPS } from './library.js';
 export { parseModel, getModel, listModels, hasModel, removeModel, buildModel, readGlbJson } from './models.js';
 export { buildMarker, buildBoard, buildPlane, pathCurve } from './markers.js';

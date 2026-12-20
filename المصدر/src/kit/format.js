@@ -1,6 +1,8 @@
 // صيغة ملف الخريطة «kharita»: القراءة، القيم الافتراضية، والكتابة المقروءة
 // الوحدة متر · y للأعلى · الزوايا بالدرجات (0 باتجاه +z، 90 باتجاه +x)
 import { r2, num } from './util.js';
+/** مواد الأجسام (أسماؤها وأوزانها في materials-obj.js) */
+const MAT_IDS = ['plastic', 'wood', 'metal', 'stone', 'rubber', 'glass', 'cardboard'];
 
 export const FORMAT = 'kharita';
 export const VERSION = 1;
@@ -240,7 +242,9 @@ export function normalizeMap(raw) {
     if (!o || typeof o.type !== 'string') continue;
     const sc = Array.isArray(o.scale) ? vec(o.scale, 3, [1, 1, 1]) : Math.max(0.01, num(o.scale, 1));
     const O = { ...o, _id: newId(), pos: pos(o.pos), rot: num(o.rot, 0), scale: sc };
-    if (o.move === true) { O.move = true; O.mass = Math.min(100000, Math.max(0.1, num(o.mass, 50))); } else { delete O.move; delete O.mass; }   // يتزحزح مع قوة الاصطدام، ووزنه بالكيلوغرام
+    // يتزحزح مع قوة الاصطدام، ووزنه بالكيلوغرام (ولأجسام المكتبة الخفيفة وزنٌ يُختار وإن لم يُختر لها «يتزحزح» فهي تتطاير أصلاً)
+    if (o.move === true) { O.move = true; O.mass = Math.min(100000, Math.max(0.1, num(o.mass, 50))); } else { delete O.move; if (+o.mass > 0) O.mass = Math.min(100000, Math.max(0.1, +o.mass)); else delete O.mass; }
+    if (MAT_IDS.includes(o.mat)) O.mat = o.mat; else delete O.mat;   // المادّة: صوت الاصطدام به وأثره   // يتزحزح مع قوة الاصطدام، ووزنه بالكيلوغرام
     m.objects.push(O);
   }
   for (const k of raw.markers || []) {
@@ -270,7 +274,7 @@ const ORDER = {
   buildings: ['shape', 'pos', 'size', 'rot', 'color', 'style', 'roof', 'roofColor'],
   walls: ['tunnel', 'from', 'to', 'points', 'height', 'thick', 'y', 'floor', 'color', 'style'],
   areas: ['type', 'shape', 'pos', 'size', 'height', 'depth', 'waves', 'rot', 'color', 'z'],
-  objects: ['type', 'pos', 'rot', 'scale', 'color', 'text', 'move', 'mass'],
+  objects: ['type', 'pos', 'rot', 'scale', 'color', 'text', 'move', 'mass', 'mat'],
   markers: ['type', 'pos', 'dir', 'points', 'speed', 'loop'],
 };
 const SKIP = {

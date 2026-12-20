@@ -4,7 +4,7 @@ import { ed } from './core.js';
 import { rig } from './view.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { Bodies } from './bodies.js';
-import { Physics, GroundFx, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject } from '../kit/index.js';
+import { Physics, GroundFx, buildPrefab, buildBoard, buildPlane, pathCurve, DEG, clamp, disposeObject, isBody } from '../kit/index.js';
 
 const G = 20;                                            // الجاذبية (كما تحسّها الألعاب)
 const CAR = { grip: 6.8, hb: 0.9, fall: 0.09, turn: 7, yawMax: 2.4 };   // التوجيه والانزلاق الجانبي (ضبط «كامارو» من لعبة التفحيط)
@@ -53,7 +53,7 @@ export function startPlay(mode, at) {
   P.phys = new Physics(ed.world); P.K = {}; P.joy.x = P.joy.y = 0; P.pushed.clear(); P.flying = [];
   // الأجسام التي «تتزحزح مع قوة الاصطدام»: صناديق صلبة بأوزانها، تدفعها السيارة والماشي
   P.bodies = new Bodies(ed.world, P.phys);
-  for (const e of ed.map.objects) if (e.move) { const v = ed.world.viewOf(e); if (v && v.obj) P.bodies.add(e, v.obj); }
+  for (const e of ed.map.objects) if (isBody(e)) { const v = ed.world.viewOf(e); if (v && v.obj) P.bodies.add(e, v.obj); }
   // معاينة علامات اللعب كما ستظهر في اللعبة
   const addX = (o) => { ed.scene.add(o); P.extras.push(o); return o; };
   P.boards = []; let bi = 0;
