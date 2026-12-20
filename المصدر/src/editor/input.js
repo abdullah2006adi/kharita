@@ -171,7 +171,7 @@ export function initInput() {
     //  ودرجة العجلة العادية خطوة واحدة، والتمرير الناعم يُجمع حتى يبلغ خطوة)
     const K = ed.keys;
     // العجلة والزر الأيمن مضغوط (توجيه النظر): سرعة السير لا التقريب
-    if (g && g.kind === 'look') { const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; if (Math.abs(d) > 0.5) setFlyLevel(flyLv + (d < 0 ? 1 : -1)); return; }
+    if ((g && g.kind === 'look') || document.pointerLockElement === cv) { const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; if (Math.abs(d) > 0.5) setFlyLevel(flyLv + (d < 0 ? 1 : -1)); return; }
     if (ed.tool === 'erase' && (e.ctrlKey || e.metaKey) && (K.ControlLeft || K.ControlRight || K.MetaLeft || K.MetaRight)) {
       const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; let n = 0;
       if (Math.abs(d) >= 50) { n = Math.sign(d); wheelAcc = 0; } else { wheelAcc += d; n = Math.trunc(wheelAcc / 50); wheelAcc -= n * 50; }
