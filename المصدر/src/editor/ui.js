@@ -258,6 +258,12 @@ function selSpecs() {
     const uni = !Array.isArray(e.scale);
     if (uni) S.push({ t: 'step', label: 'الحجم', step: 0.05, min: 0.05, max: 50, fmt: (v) => '×' + r2(v), get: () => e.scale || 1, set: (v) => { e.scale = v; D.scale[e.type] = v; } });
     S.push({ t: 'step', label: 'الدوران', step: 15, min: -180, max: 180, fmt: (v) => r2(v) + '°', get: () => e.rot || 0, set: (v) => { e.rot = v; D.rot = v; } });
+    {                                                      // ارتفاعه عن السطح تحته بالرقم: موجبٌ مرفوع، وسالبٌ مغروس في الأرض، وصفرٌ على السطح
+      const gy = () => ed.world.groundY(e.pos[0], e.pos[e.pos.length - 1]);
+      const deep = () => { const f = ed.world.frame(e); return f && f.h > 0 ? Math.max(0.5, r2(f.h * 0.9)) : 50; };   // يُغرس حتى تسعة أعشار طوله
+      S.push({ t: 'step', label: 'الارتفاع عن السطح', unit: ' م', step: 0.5, min: -500, max: 500, title: 'كم يرتفع الجسم عن السطح تحته (بالسالب: كم يُغرس فيه) — اضغط الرقم لتكتبه، أو استعمل − و +',
+        get: () => (e.pos.length === 3 ? r2(e.pos[1] - gy()) : 0), set: (v) => { v = Math.max(-deep(), r2(v)); setY(e, Math.abs(v) < 0.01 ? null : r2(gy() + v)); } });
+    }
     if (e.pos.length === 3) S.push({ t: 'btn', icon: 'arrows-vertical', label: 'أنزله إلى السطح', fn: () => { setY(e, null); touch(); commit(); refreshCtx(); } });
     tail();
     if (showNums) S.push({ t: 'nums', fields: [

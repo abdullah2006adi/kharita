@@ -185,7 +185,7 @@ function objectHandles(e) {
       if (raw < gy - 0.15) y = Math.max(gy - (f ? f.h * 0.9 : 5), gy - Math.round((gy - 0.15 - raw) * 20) / 20);
       setY(e, (y >= gy && y - gy < 0.26) || Math.abs(y - gy) < 0.02 ? null : r2(y)); touch();
     },
-    tip: () => { if (e.pos.length !== 3) return 'على السطح'; const gy = ed.world.groundY(e.pos[0], e.pos[2]); return e.pos[1] < gy - 0.001 ? 'مغروس ' + r2(gy - e.pos[1]) + ' م' : 'مرفوع ' + r2(e.pos[1]) + ' م'; } });
+    tip: () => { if (e.pos.length !== 3) return 'على السطح'; const gy = ed.world.groundY(e.pos[0], e.pos[2]); return e.pos[1] < gy - 0.001 ? 'مغروس ' + r2(gy - e.pos[1]) + ' م' : 'مرفوع ' + r2(e.pos[1] - gy) + ' م'; } });
 }
 function markerHandles(e) {
   const T = MARKERS[e.type] || { dir: true }; if (T.dir === false) return;
