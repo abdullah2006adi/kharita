@@ -91,7 +91,9 @@ export function initInput() {
   for (const t of ['mousedown', 'auxclick']) cv.addEventListener(t, (e) => { if (e.button === 1) e.preventDefault(); });   // زر العجلة لا يفتح التمرير التلقائي
   cv.addEventListener('pointerdown', (e) => {
     if (ed.playing) return;
-    if (document.pointerLockElement === cv) { e.preventDefault(); return; }       // أثناء الطيران بالمفاتيح: الماوس يوجّه الكاميرا فقط
+    if (document.pointerLockElement === cv) {       // أثناء الطيران: الماوس يوجّه الكاميرا فقط، والزر الأيمن يُظهر المؤشّر ويوقف التوجيه
+      e.preventDefault(); if (e.button === 2) { try { document.exitPointerLock(); } catch (er) { /* */ } } return;
+    }
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     ed.touch = e.pointerType === 'touch';
     try { cv.setPointerCapture(e.pointerId); } catch (er) { /* */ }
@@ -199,7 +201,7 @@ export function initInput() {
   addEventListener('blur', () => { ed.keys = {}; });
 
   // الطيران الحرّ (طلب المستخدم): ما دامت مفاتيح الحركة مضغوطة يختفي المؤشّر ويوجّه الماوس الكاميرا بلا حدود (قفل المؤشّر)،
-  // وتطير الكاميرا حيث تنظر — تحت الأرض وعبر الجدران وفي جوف الأنفاق. وبعد رفع الأصابع عن المفاتيح بقليل يعود المؤشّر للتعديل
+  // وتطير الكاميرا حيث تنظر — تحت الأرض وعبر الجدران وفي جوف الأنفاق. ويبقى كذلك بعد التوقف حتى يُضغط الزر الأيمن (أو Esc) فيعود المؤشّر للتعديل
   document.addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== cv || ed.playing) return;
     const dx = e.movementX || 0, dy = e.movementY || 0; if (!dx && !dy) return;
@@ -216,7 +218,7 @@ export function initInput() {
     const k = ed.keys; if (k.ControlLeft || k.ControlRight || k.MetaLeft || k.MetaRight) return;
     const f = (k.ArrowUp || k.KeyW ? 1 : 0) - (k.ArrowDown || k.KeyS ? 1 : 0), s = (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0);
     const u = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0), z = (k.Minus || k.NumpadSubtract ? 1 : 0) - (k.Equal || k.NumpadAdd ? 1 : 0);
-    if (document.pointerLockElement === cv && !f && !s && !u) { flyT += dt; if (flyT > 0.35) { try { document.exitPointerLock(); } catch (er) { /* */ } } } else flyT = 0;
+    // (طلب المستخدم) لا يعود المؤشّر بالتوقف عن المشي؛ يبقى التوجيه بالماوس حتى يضغط الزر الأيمن أو Esc
     if (!f && !s && !u && !z) { if (kMoved) { kMoved = false; if (!(g && g.kind === 'look') && document.pointerLockElement !== cv) reanchor(); } return; }
     kMoved = true;
     const sp = flySpeed() * (k.ShiftLeft || k.ShiftRight ? 3 : 1) * Math.min(dt, 0.1), o = camOff(rig.yaw, rig.pitch), sy = Math.sin(rig.yaw), cy = Math.cos(rig.yaw);
