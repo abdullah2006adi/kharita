@@ -43,13 +43,14 @@ const selectTool = {
   },
   down(ev) {
     // Ctrl مضغوطاً من أداةٍ أخرى (via): نقرةٌ تختار كالمعتاد، وسحبُ المحدَّد يأخذ نسخةً منه كما في أداة التحريك
-    const hit = pick(ev.ray), cp = !!(ev.via && hit && (hit.e === ed.sel || inGroup(hit.e))); this.st = { hit, ctrl: ev.ctrl || cp, via: !!ev.via };
+    const hit = pick(ev.ray, { locked: true }), cp = !!(ev.via && hit && (hit.e === ed.sel || inGroup(hit.e))); this.st = { hit, ctrl: ev.ctrl || cp, via: !!ev.via };
     if (!hit) return 'pan';
     if (this.st.ctrl) { this.st.p0 = planeHit(ev.ray, 0); return; }   // Ctrl: النقر يضيف العنصر أو يزيله، والسحب يأخذ نسخةً من المحدَّد
     const { e, kind } = hit;
-    if (ed.group.length && inGroup(e)) { if (!startItems(this.st, ev, ed.group)) return 'pan'; return; }   // سحب أحد المحدَّدات: تتحرك كلها معاً
+    if (ed.group.length && inGroup(e)) { const mv = ed.group.filter((g) => !g.e._lock); if (!mv.length || !startItems(this.st, ev, mv)) return 'pan'; return; }   // المقفلة بينها تبقى مكانها   // سحب أحد المحدَّدات: تتحرك كلها معاً
     if (e.points && kind === 'markers') { select(e, kind, hit.index === undefined ? -1 : hit.index); return 'pan'; }
     select(e, kind);
+    if (e._lock) return 'pan';   // المقفلة: تُحدَّد وتُرى خصائصها ولا تُحرَّك
     if (kind === 'roads' || kind === 'areas' || (kind === 'walls' && e.tunnel)) { if (!startItems(this.st, ev, [{ e, kind }])) return 'pan'; return; }   // الطريق والمساحة والنفق تتحرك بسحبها مباشرة
     const f = ed.world.frame(e), sticky = (kind === 'objects' || kind === 'markers') && e.pos.length === 2, y = f ? f.y : 0;
     const p0 = sticky ? surfaceHit(ev.ray) : planeHit(ev.ray, y); if (!p0) return 'pan';
@@ -97,7 +98,7 @@ const selectTool = {
   cancel() { const st = this.st; this.st = null; if (st && st.mode) revert(); },
   hover(ev) {
     ed.lastGround = ev.ground;
-    const hit = pick(ev.ray), mine = hit && (hit.e === ed.sel || inGroup(hit.e));
+    const hit = pick(ev.ray, { locked: true }), mine = hit && (hit.e === ed.sel || inGroup(hit.e));
     placeBox(ed.hoverBox, hit && !mine && hit.kind !== 'roads' && !hit.e.points ? ed.world.boxOf(hit.e) : null);
     ed.canvas.style.cursor = hit ? (ev.ctrl ? 'copy' : 'grab') : '';
     ed.invalidate();
@@ -246,7 +247,7 @@ const roadTool = {
   clickAt(ev) {
     const g = ev.ground; if (!g) return;
     if (!this.click) {
-      const hit = pick(ev.ray, { only: ['roads'] });
+      const hit = pick(ev.ray, { only: ['roads'], locked: true });
       if (hit) { select(hit.e, 'roads'); hint(); return; }
       this.click = { pts: [[snap(g.x), snap(g.z)]], road: null }; this.showDot(this.click.pts[0]); deselect(); hint(); return;
     }
@@ -313,7 +314,7 @@ function baseDrag(kind, make, sizeIdx, lift) {
       const st = this.st; if (!st || st.phase !== 'base') return;
       if (!st.e) { // ضغطة بلا سحب: عنصر بالمقاس الافتراضي
         if (ev.moved) { this.st = null; return; }
-        const hit = pick(ev.ray, { only: [kind] });
+        const hit = pick(ev.ray, { only: [kind], locked: true });
         if (hit) { select(hit.e, kind); this.st = null; return; }
         st.e = add(kind, make(st.a)); select(st.e, kind); commit(); this.st = null; hint(); return;
       }
@@ -370,7 +371,7 @@ const wallTool = {
   up(ev) {
     tip();
     const st = this.st; this.st = null; if (!st) return;
-    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit && !hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
+    if (!st.e) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'], locked: true }); if (hit && !hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
     deselect(); commit(); hint();
   },
   hover(ev) { ed.lastGround = ev.ground; },
@@ -430,7 +431,7 @@ const tunnelTool = {
   up(ev) {
     tip();
     const st = this.st; this.st = null; if (!st) return;
-    if (!st.drawing) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'] }); if (hit && hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
+    if (!st.drawing) { if (!ev.moved) { const hit = pick(ev.ray, { only: ['walls'], locked: true }); if (hit && hit.e.tunnel) select(hit.e, 'walls'); else deselect(); } return; }
     let e = st.e; const P = e.points, n = P.length;
     let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]);
     if (n < 2 || len < 4) { revert(); return; }
@@ -506,7 +507,7 @@ const markerTool = {
   hint() { const T = MARKERS[ed.defaults.marker.type]; return T.path ? 'اضغط في العالم لوضع مسار الطائرة، ثم اسحب نقاطه وارفعها' : `اضغط لوضع «${T.name}»${T.dir ? ' واسحب لتحديد الاتجاه' : ''}`; },
   down(ev) {
     const s = surfaceHit(ev.ray); if (!s) return 'pan';
-    const hit = pick(ev.ray, { only: ['markers'] });
+    const hit = pick(ev.ray, { only: ['markers'], locked: true });
     if (hit) { select(hit.e, 'markers', hit.index === undefined ? -1 : hit.index); this.st = null; return 'pan'; }
     const type = ed.defaults.marker.type, T = MARKERS[type]; let e;
     if (T.path) {

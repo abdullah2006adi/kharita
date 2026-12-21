@@ -218,8 +218,8 @@ export function pick(ray, opts = {}) {
   let flat = null; const layer = (kind, e, t) => { const r = w.rankOf(e); if (!flat || r > flat.r) flat = { kind, e, t, r }; };
   const gt = ray.direction.y < -1e-6 ? -ray.origin.y / ray.direction.y : null, gx = gt === null ? 0 : ray.origin.x + ray.direction.x * gt, gz = gt === null ? 0 : ray.origin.z + ray.direction.z * gt;
   const areaHits = [];
-  // الطبقة المقفلة أو المخفيّة (نافذة الطبقات) لا تُلتقط: النقر يمرّ إلى ما تحتها
-  const solo = ['roads', 'areas', 'walls', 'buildings', 'objects', 'markers'].some((k) => (m[k] || []).some((e) => e._solo)), off = (e) => e._lock || e._hide || (solo && !e._solo);
+  // الطبقة المخفيّة لا تُلتقط، والمقفلة لا تلتقطها أدوات التعديل (الممحاة والتلوين…): النقر يمرّ إلى ما تحتها؛ أما التحديد (opts.locked) فيلتقطها لتُرى خصائصها
+  const solo = ['roads', 'areas', 'walls', 'buildings', 'objects', 'markers'].some((k) => (m[k] || []).some((e) => e._solo)), off = (e) => (e._lock && !opts.locked) || e._hide || (solo && !e._solo);
   for (const kind of ['buildings', 'walls', 'objects', 'markers', 'areas']) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {

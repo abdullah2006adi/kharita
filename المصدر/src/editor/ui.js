@@ -162,10 +162,21 @@ function sharedSpecs(G) {
   const base = build(lead).filter(keep);
   for (const x of base) if (typeof x.set === 'function') {
     const kx = key(x);
-    x.set = (v) => { for (const g of G) { const m = build(g.e).find((y) => key(y) === kx && typeof y.set === 'function'); if (m) { try { m.set(v); } catch (er) { /* خاصية لا تنطبق على هذا العنصر */ } } } };
+    x.set = (v) => { for (const g of G) { if (g.e._lock) continue; const m = build(g.e).find((y) => key(y) === kx && typeof y.set === 'function'); if (m) { try { m.set(v); } catch (er) { /* خاصية لا تنطبق على هذا العنصر */ } } } };
   }
   while (base.length && base[base.length - 1].t === 'sep') base.pop();
   return base.length ? [{ t: 'sep' }, ...base] : [];
+}
+/** خصائص الطبقة المقفلة: تُعرض كما هي للقراءة فقط — لا أزرار تعديل، وأي محاولة تغيير تُرفض بتنبيه */
+function lockedView(S) {
+  const out = [{ t: 'label', icon: 'lock-simple', text: 'مقفلة: للعرض فقط — افتح قفلها من نافذة الطبقات لتعدّلها' }];
+  for (const x of S) {
+    if (x.t === 'btn') continue;
+    if (typeof x.set === 'function') out.push({ ...x, set: () => { toast('هذه الطبقة مقفلة: افتح قفلها من نافذة الطبقات لتعدّلها'); setTimeout(refreshCtx, 0); } });
+    else out.push(x);
+  }
+  while (out.length && out[out.length - 1].t === 'sep') out.pop();
+  return out;
 }
 const DEP = (v) => r2(v) + ' م';
 const marked = (r) => r.type === 'asphalt' && (!r.ground || /^asphalt/.test(r.ground));   // طريق تُرسم عليه خطوط المسارات
@@ -385,8 +396,9 @@ let ctxMode = '';
 export function refreshCtx() {
   const host = $('ctx'), useSel = ed.sel && !['paint', 'erase'].includes(ed.tool) && !(ed.tool === 'road' && (ed.tools.road.click || ed.tools.road.branch)), many = ed.group.length > 1;
   // أداة العلامات تُبقي خيار نوع العلامة ظاهراً دائماً
-  const specs = many ? groupSpecs() : useSel ? (ed.tool === 'marker' ? [...toolSpecs(), { t: 'sep' }, ...selSpecs()] : selSpecs()) : toolSpecs();
+  let specs = many ? groupSpecs() : useSel ? (ed.tool === 'marker' ? [...toolSpecs(), { t: 'sep' }, ...selSpecs()] : selSpecs()) : toolSpecs();
   ctxMode = many ? 'group' : useSel ? 'sel' : 'tool';
+  if (!many && useSel && ed.sel._lock) specs = lockedView(specs);
   host.style.display = specs.length ? '' : 'none';
   renderControls(host, specs, (final, soft) => {
     if (ctxMode === 'sel' && ed.sel) touch();
