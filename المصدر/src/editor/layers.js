@@ -92,6 +92,7 @@ function render() {
   if (!host || !ed.map) return;
   document.body.classList.toggle('has-layers', !collapsed);
   const L = layerList().reverse(), sel = new Set(picked().map((g) => g.e)), SO = solids();      // الأعلى أولاً كما في الفوتوشوب
+  const keepTop = (host.querySelector('.llist') || {}).scrollTop || 0;   // القائمة تبقى حيث مرّرها المستخدم بعد إعادة رسمها (عند التحديد وغيره)
   clear(host);
   host.append(el('button', { class: 'lhead', title: collapsed ? 'افتح نافذة الطبقات' : 'صغّر نافذة الطبقات', onclick: () => { collapsed = !collapsed; try { localStorage.setItem(KEY, collapsed ? '0' : '1'); } catch (er) { /* */ } render(); } },
     el('span', { html: icon('stack') }), el('b', { text: 'الطبقات' }), el('small', { text: String(L.length + SO.length) }), el('span', { class: 'lcar', html: icon(collapsed ? 'caret-up' : 'caret-down') })));
@@ -141,7 +142,7 @@ function render() {
     row.addEventListener('dblclick', () => { const b = boundsOf(e, kindOf(e)); if (b) rig.frame({ x0: b[0], z0: b[1], x1: b[2], z1: b[3] }); });
     list.append(row);
   });
-  host.append(list);
+  host.append(list); list.scrollTop = keepTop;
 }
 
 /** النقر: تحديد · السحب: ترتيب */
