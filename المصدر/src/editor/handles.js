@@ -16,9 +16,11 @@ const norm = (d) => { d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d;
 function H(kind, pos, o = {}) { const h = { kind, pos, ...o }; list.push(h); return h; }
 
 function mount(h) {
-  const n = h.el = el('div', { class: 'hd hd-' + h.kind + (h.sel ? ' on' : ''), title: h.title || '', html: h.icon ? icon(h.icon) : (h.text || ''), 'data-n': h.num });
+  h.ro = !!(ed.sel && ed.sel._lock && !ed.group.length);
+  const n = h.el = el('div', { class: 'hd hd-' + h.kind + (h.sel ? ' on' : '') + (h.ro ? ' ro' : ''), title: h.title || '', html: h.icon ? icon(h.icon) : (h.text || ''), 'data-n': h.num });
   n.addEventListener('pointerdown', (e) => {
     if (e.button > 0) return; e.preventDefault(); e.stopPropagation();
+    if (h.ro && h.kind !== 'pt') { toast('هذه الطبقة مقفلة: افتح قفلها من نافذة الطبقات لتعدّلها'); return; }   // المقفلة: النقطة تُحدَّد فقط، وغيرها لا يُسحب
     try { n.setPointerCapture(e.pointerId); } catch (er) { /* */ }
     ed.touch = e.pointerType === 'touch';
     const st = { sx: e.clientX, sy: e.clientY, moved: false }; active = { h, st };
@@ -26,13 +28,13 @@ function mount(h) {
   });
   n.addEventListener('pointermove', (e) => {
     if (!active || active.h !== h) return;
-    const ev = mkEvent(e, active.st); if (ev.moved && h.drag) { h.drag(ev); place(); if (h.tip) tip(h.tip(), ev); }
+    const ev = mkEvent(e, active.st); if (ev.moved && h.drag && !h.ro) { h.drag(ev); place(); if (h.tip) tip(h.tip(), ev); }
   });
   const up = (e) => {
     if (!active || active.h !== h) return;
     const ev = mkEvent(e, active.st); active = null; n.classList.remove('drag'); tip();
-    if (!ev.moved && h.click) h.click(ev);
-    if (h.end) h.end(ev);
+    if (!ev.moved && h.click && !h.ro) h.click(ev);
+    if (h.end && !h.ro) h.end(ev);
     if (ev.moved && ed.sel && ed.selKind === 'areas') touch();     // أثناء السحب بُنيت المساحة وحدها: الآن الطرق المجاورة أيضاً
     commit(); rebuild(); ed.emit('select');
   };
@@ -443,7 +445,7 @@ function rebuild() {
   const e = ed.sel, kind = ed.selKind;
   gStale = true;
   if (ed.group.length && !ed.playing) { groupHandles(); for (const h of list) mount(h); }
-  else if (e && !ed.playing && ed.tool !== 'erase' && !e._lock && !layerHidden(e)) {   // الممحاة المقيَّدة بالمحدَّد: بلا مقابض (تحجب الفرشاة وتلتقط الضغط)؛ والطبقة المقفلة أو المخفيّة لا تُحرَّك
+  else if (e && !ed.playing && ed.tool !== 'erase' && !layerHidden(e)) {   // المقفلة: مقابضها تظهر كغيرها، لكنها لا تُسحب (انظر mount)   // الممحاة المقيَّدة بالمحدَّد: بلا مقابض (تحجب الفرشاة وتلتقط الضغط)؛ والطبقة المقفلة أو المخفيّة لا تُحرَّك
     if (kind === 'roads') roadHandles(e); else if (kind === 'markers' && e.points) pathHandles(e);
     else if (kind === 'buildings') buildingHandles(e); else if (kind === 'walls') wallHandles(e);
     else if (kind === 'areas') areaHandles(e); else if (kind === 'objects') objectHandles(e); else if (kind === 'markers') markerHandles(e);

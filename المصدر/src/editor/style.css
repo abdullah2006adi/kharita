@@ -309,3 +309,7 @@ body.playing #cps{display:none!important}
 .cards.trash .card.del img{filter:grayscale(.7)}
 .card .trow{display:flex;gap:6px;padding:0 8px 8px}
 .card .trow .btn{flex:1;justify-content:center;padding:6px 8px;font-size:13px}
+/* الطبقة المقفلة: نقاطها تُرى وتُحدَّد، وما يغيّرها معطّل */
+#pts.locked input,#pts.locked select,#pts.locked .pts-grad button,#pts.locked .pts-grad .btn{pointer-events:none;opacity:.5}
+#pts .pts-lock{margin:4px 10px 2px;padding:6px 8px;border-radius:8px;background:#fff4e5;color:#8a4b00;font-size:12px;font-weight:600}
+.hd.ro{cursor:not-allowed}

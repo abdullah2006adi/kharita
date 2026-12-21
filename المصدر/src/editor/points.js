@@ -14,7 +14,7 @@ const KEY = 'kharita-points-mini';
 /** المحدَّد الذي تُعرض نقاطه: طريق (غير مدمج بمساحة) أو نفق، وحده، في غير «جرّب الخريطة» والممحاة */
 function target() {
   const e = ed.sel;
-  if (!e || ed.group.length || ed.playing || ed.tool === 'erase' || e._lock || layerHidden(e)) return null;
+  if (!e || ed.group.length || ed.playing || ed.tool === 'erase' || layerHidden(e)) return null;
   if (ed.selKind === 'roads' && e.points && !e.merge) return { e, kind: 'roads', lo: 0, hi: 80, title: 'نقاط الطريق', what: 'الطريق' };
   if (ed.selKind === 'walls' && e.tunnel) { if (!e.points) e.points = tunnelPoints(e).map((p) => p.slice()); return { e, kind: 'walls', lo: -2000, hi: 2000, title: 'نقاط النفق', what: 'أرضية النفق' }; }
   return null;
@@ -64,11 +64,12 @@ function render() {
     grad.a = S.length >= 2 ? S[0] + 1 : 1; grad.b = S.length >= 2 ? S[S.length - 1] + 1 : P.length;
     grad.ha = P[grad.a - 1][1]; grad.hb = P[grad.b - 1][1];
   }
-  clear(host); rows = [];
+  clear(host); rows = []; host.classList.toggle('locked', !!e._lock);   // المقفلة: النقاط تُرى وتُحدَّد، والارتفاعات للقراءة فقط
   host.append(el('div', { class: 'pts-head', onclick: () => { mini = !mini; try { localStorage.setItem(KEY, mini ? '1' : ''); } catch (er) { /* */ } render(); fit(); } },
     el('span', { class: 'pts-ic', html: icon('list-numbers') }), el('b', { text: T.title }), el('span', { class: 'cnt', text: P.length }),
     el('span', { class: 'pts-car', title: mini ? 'أظهر القائمة' : 'صغّر القائمة', html: icon(mini ? 'caret-down' : 'caret-up') })));
   if (mini) return;
+  if (e._lock) host.append(el('div', { class: 'pts-lock', text: 'مقفلة: النقاط للعرض فقط — افتح قفلها من نافذة الطبقات لتعدّلها' }));
   host.append(el('div', { class: 'pts-note', text: 'اضغط رقم النقطة لتحديدها · مع Ctrl تضيف نقطة أو تزيلها · مع Shift ما بينهما · والارتفاع يُكتب في خانته' + (T.kind === 'walls' ? ' · ارتفاع أرضية النفق هنا فوق قاعدته («الرفع عن الأرض» في الشريط أسفل الشاشة)' : '') }));
   const list = el('div', { class: 'pts-list' });
   P.forEach((p, i) => {
