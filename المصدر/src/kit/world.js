@@ -369,16 +369,30 @@ export class World {
           for (const end of [0, 1]) {
             const vi = end ? n - 1 : 0, rx = p.X[vi] - q.ax, rz = p.Z[vi] - q.az, al = rx * q.ux + rz * q.uz, ac = rz * q.ux - rx * q.uz;
             const fa = A.y0 + p.Y[vi], fb = q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, al / q.len));
-            if (al > -Math.max(e0, 1) && al < q.len + Math.max(e1, 1) && Math.abs(ac) < q.ho + 0.6 && Math.abs(fa - fb) < 1.5) A.G.joined[end] = true;
+            if (al > -Math.max(e0, 1) && al < q.len + Math.max(e1, 1) && Math.abs(ac) < q.ho + 0.6 && fa > fb - 1.5 && fa < fb + q.Hi - 1) A.G.joined[end] = true;   // فوهة A في جدار B على أيّ ارتفاع بين أرضه وسقفه
           }
           A.segs.forEach((a, k) => {
-            const fa = (a.ya + a.yb) / 2, fb = (q.ya + q.yb) / 2; if (Math.abs(fa - fb) > Math.max(1.5, Math.abs(a.yb - a.ya) / 2 + Math.abs(q.yb - q.ya) / 2 + 1)) return;      // أحدهما يمرّ فوق الآخر: لا فتحة
-            const top = Math.min(a.Hi, fb + q.Hi - fa);                 // أعلى الفتحة فوق أرضية A: سقف B إن كان أوطأ
+            const fa = (a.ya + a.yb) / 2, fb = (q.ya + q.yb) / 2;
+            if (Math.min(a.ya, a.yb) + a.Hi < Math.min(q.ya, q.yb) + 0.5 || Math.min(q.ya, q.yb) + q.Hi < Math.min(a.ya, a.yb) + 0.5) return;      // أحدهما يمرّ فوق الآخر كلّه: لا فتحة
             for (const [sg, list] of [[1, A.G.L], [-1, A.G.R]]) {
               const off = sg * (a.hi + TUNNEL.wall / 2), w0 = ringPoint(p, k, off, 0), w1 = ringPoint(p, k + 1, off, 0);
               const c = clip(w0[0], w0[2], w1[0], w1[2], q, q.hi + 0.02, e0, e1); if (!c) continue;
-              list.push([a.s0 + c[0] * a.len - 0.02, a.s0 + c[1] * a.len + 0.02, top]);
+              // الفتحة على قدّ مقطع B حيث يعبر هذا الجدار، على أيّ ارتفاع كان (فوهةٌ في وسط الجدار: جدارٌ تحتها وجدارٌ فوقها)
+              let top = 1e9, bot = -1e9;
+              // تُقاس على وجهَي الجدار ووسطه وعلى عرض الفتحة: الفتحة داخل مقطع B في سماكة الجدار كلّها، فبلاطتا أرضه وسقفه تستران حوافّها (لا شقّ يُرى منه الخارج)
+              for (const o of [a.hi, a.hi + TUNNEL.wall / 2, a.hi + TUNNEL.wall]) {
+                const v0 = ringPoint(p, k, sg * o, 0), v1 = ringPoint(p, k + 1, sg * o, 0);
+                for (const u of [c[0], c[1], (c[0] + c[1]) / 2]) {
+                  const wx = v0[0] + (v1[0] - v0[0]) * u, wz = v0[2] + (v1[2] - v0[2]) * u, bl = (wx - q.ax) * q.ux + (wz - q.az) * q.uz;
+                  const fbl = q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, bl / q.len)), fal = a.ya + (a.yb - a.ya) * u;
+                  top = Math.min(top, fbl + q.Hi - fal + 0.25); bot = Math.max(bot, fbl - fal - 0.25);
+                }
+              }
+              top = Math.min(a.Hi, top); bot = bot < 0.3 ? 0 : bot; if (top - bot < 0.5) continue;
+              list.push([a.s0 + c[0] * a.len - 0.02, a.s0 + c[1] * a.len + 0.02, top, bot]);
             }
+            // A أعلى أرضاً من B وداخلٌ في جوفه (فوهةٌ في وسط الجدار): لا تمتدّ أرضيّته في هواء B — تنتهي عند الجدار
+            if (fa > fb + 0.3 && fa + a.Hi < fb + q.Hi + 0.5) { const c = clip(a.ax, a.az, a.bx, a.bz, q, q.hi, e0, e1); if (c) (A.G.cut || (A.G.cut = [])).push([a.s0 + c[0] * a.len, a.s0 + c[1] * a.len]); }
             if (fb + q.Hi > fa + a.Hi + 0.2) { const c = clip(a.ax, a.az, a.bx, a.bz, q, q.hi, e0, e1); if (c) A.G.roof.push([a.s0 + c[0] * a.len, a.s0 + c[1] * a.len]); }   // B أعلى: يُرفع سقف A داخله
             if (!A.G.lift && ai > 0 && clip(a.ax, a.az, a.bx, a.bz, q, q.hi + a.hi, e0, e1)) A.G.lift = 0.004 * ai;                                   // أرضيتان في مكان واحد: لكلٍّ ارتفاعٌ بشعرة فلا تتراقصان
           });
@@ -386,8 +400,8 @@ export class World {
       }
       for (const key of ['L', 'R']) {                                    // تُدمج الفتحات المتلاصقة (من قطع متتالية)، ويبقى لكلٍّ أعلاها
         const g = A.G[key].sort((x, y) => x[0] - y[0]), out = [];
-        for (const it of g) { const l = out[out.length - 1]; if (l && it[0] <= l[1] + 0.05) { l[1] = Math.max(l[1], it[1]); l[2] = Math.max(l[2], it[2]); } else out.push(it.slice()); }
-        A.G[key] = out.map((it) => [Math.round(it[0] * 100) / 100, Math.round(it[1] * 100) / 100, Math.round(it[2] * 100) / 100]);
+        for (const it of g) { const l = out[out.length - 1]; if (l && it[0] <= l[1] + 0.05) { l[1] = Math.max(l[1], it[1]); l[2] = Math.max(l[2], it[2]); l[3] = Math.min(l[3] || 0, it[3] || 0); } else out.push(it.slice()); }
+        A.G[key] = out.map((it) => [Math.round(it[0] * 100) / 100, Math.round(it[1] * 100) / 100, Math.round(it[2] * 100) / 100, Math.round((it[3] || 0) * 100) / 100]);
       }
     });
   }

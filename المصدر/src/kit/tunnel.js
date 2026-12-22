@@ -225,12 +225,22 @@ export function buildTunnel(t, G = null) {
       }
     }
     for (const g of gaps) if (g[2] !== undefined && g[2] < Hi - 0.15) wall(Math.max(0, g[0]), Math.min(total, g[1]), g[2]);
+    // عتبة تحت فوهةٍ في وسط الجدار: الجدار من الأرض إلى أرضية النفق الداخل، وفوقها وجهُ سماكته
+    const sill = (sa, sb, yHi) => {
+      const band = (y0, y1, col) => { const a = y0, b = Math.min(y1, yHi); if (b - a < 0.01) return; if (sg > 0) strip(mb, sa, sb, hi, a, hi, b, col); else strip(mb, sa, sb, -hi, b, -hi, a, col); };
+      band(0, 0.35, C_KERB); band(0.35, p1, C_PANEL); band(p1, p1 + 0.14, C_BAND); band(p1 + 0.14, Hi, C_WALL);
+      if (sg > 0) strip(mb, sa, sb, ho, yHi, ho, -SKIRT, C_OUT); else strip(mb, sa, sb, -ho, -SKIRT, -ho, yHi, C_OUT);
+      if (sg > 0) strip(mb, sa, sb, hi, yHi, ho, yHi, C_PORT); else strip(mb, sa, sb, -ho, yHi, -hi, yHi, C_PORT);
+    };
+    for (const g of gaps) if (g[3] > 0.01) sill(Math.max(0, g[0]), Math.min(total, g[1]), g[3]);
   }
   // السقف من الداخل والسطح من الخارج (لا يُبنيان حيث يمرّ النفق داخل نفق أعلى منه: يُرى هناك سقف الأعلى)
   for (const [a, b] of keepRanges(total, gT)) { strip(mb, a, b, hi, Hi, -hi, Hi, C_CEIL); strip(mb, a, b, -ho, H, ho, H, C_TOP); }
   // بطن النفق (أسفل أساسه): يُغلق الجسم من تحت، فالنفق المرفوع عن الأرض لا يُرى جوفه من أسفله. ووجها بلاطة الأرضيّة عند الفوهتين.
-  strip(mb, 0, total, ho, -SKIRT, -ho, -SKIRT, C_OUT);
+  const FR = keepRanges(total, (G && G.cut) || []);                    // مدى الأرضيّة: لا تبرز في جوف نفقٍ أوسع دخلته فوهتُه من وسط جداره
+  for (const [a, b] of FR) strip(mb, a, b, ho, -SKIRT, -ho, -SKIRT, C_OUT);
   for (const end of [0, 1]) {
+    if (G && G.joined && G.joined[end]) continue;                       // فوهةٌ داخل نفق آخر: لا وجهَ بلاطةٍ يبرز في أرضيّته
     const sv = end ? total : 0, q0 = sweepPoint(p, sv, -ho, -SKIRT), q1 = sweepPoint(p, sv, ho, -SKIRT), q2 = sweepPoint(p, sv, ho, FL), q3 = sweepPoint(p, sv, -ho, FL);
     if (end) mb.quad(q0, q1, q2, q3, C_OUT); else mb.quad(q1, q0, q3, q2, C_OUT);
   }
@@ -265,14 +275,14 @@ export function buildTunnel(t, G = null) {
   // الطريق الملتصق بالفوهة (G.road): يصير وشارعُ النفق طريقاً واحداً — أرضيّة النفق بسطحه، وخطوطه هو (حافّتاه على عرضه، ووسطه، ومساراته) على امتداده
   const RD = G && G.road, RG = RD && RD.ground && GROUNDS[RD.ground], RT = RD && (ROAD_TYPES[RD.type] || ROAD_TYPES.asphalt);
   const key = tunnelFloor(t.floor), GR = RG || (RT && RT.tex && !t.floor ? { tex: RT.tex, color: RD.color || RT.color, tile: RT.tile } : GROUNDS[key]), tl = GR.tile || 4, fb = new MeshBuilder(), fy = FL + ((G && G.lift) || 0);
-  strip(fb, 0, total, -hi, fy, hi, fy, null, (s0, s1) => [[s0 / tl, -hi / tl], [s1 / tl, -hi / tl], [s1 / tl, hi / tl], [s0 / tl, hi / tl]]);
+  for (const [fa0, fa1] of FR) strip(fb, fa0, fa1, -hi, fy, hi, fy, null, (s0, s1) => [[s0 / tl, -hi / tl], [s1 / tl, -hi / tl], [s1 / tl, hi / tl], [s0 / tl, hi / tl]]);
   const hex = '#' + color(t.floorColor || (RD && RD.color) || GR.color).clone().multiplyScalar(0.8).getHexString();
   const floor = new THREE.Mesh(fb.geometry(), surfaceMat(GR.tex, hex, 0, GROUNDS[key] === GR || RG ? groundOpts(GR, true) : undefined));
   floor.receiveShadow = true; floor.userData.part = 'floor'; grp.add(floor);
   if (RD && hi * 2 >= 4) {
     const lm = new MeshBuilder(), ym = fy + 0.006, hw = Math.min(RD.w / 2, hi), o0 = Math.max(-(hi - hw), Math.min(hi - hw, RD.off || 0));
     const lanes = Math.max(1, Math.min(6, RD.lanes || 1)), dbl = RD.center === 'double' || RD.center === 'yellow', ch = dbl ? 0.3 : 0, edge = hw - 0.53, laneW = (edge - ch) / lanes;
-    const line = (sa, sb, a, b, B = lm) => strip(B, sa, sb, o0 + a, ym, o0 + b, ym, null);
+    const line = (sa, sb, a, b, B = lm) => { for (const [r0, r1] of FR) { const x0 = Math.max(sa, r0), x1 = Math.min(sb, r1); if (x1 > x0 + 1e-3) strip(B, x0, x1, o0 + a, ym, o0 + b, ym, null); } };
     // حافّتا الطريق: تنقطعان حيث انفتح جدار النفق لنفقٍ آخر (إن لاصقت الحافّة الجدار)
     const nearL = o0 + edge > hi - 1.2, nearR = o0 - edge < -hi + 1.2;
     for (const [a, b] of nearL ? keepRanges(total, gL) : [[0, total]]) line(a, b, edge - 0.09, edge + 0.09);
@@ -286,7 +296,7 @@ export function buildTunnel(t, G = null) {
     if (!yb.empty) { const m = new THREE.Mesh(yb.geometry(), lineMat(true, 0)); m.receiveShadow = true; m.raycast = () => {}; m.userData.part = 'marks'; grp.add(m); }
   } else if (pavedFloor(key) && hi * 2 >= 6) {                          // خطوط الطريق على طول المسار: حافتان، ووسط متقطع (أو مزدوج في العريض)
     const lm = new MeshBuilder(), ym = fy + 0.006, wide = hi * 2 >= 15, edge = hi - 0.53;
-    const line = (sa, sb, a, b) => strip(lm, sa, sb, a, ym, b, ym, null);
+    const line = (sa, sb, a, b) => { for (const [r0, r1] of FR) { const x0 = Math.max(sa, r0), x1 = Math.min(sb, r1); if (x1 > x0 + 1e-3) strip(lm, x0, x1, a, ym, b, ym, null); } };
     for (const [a, b] of keepRanges(total, gL)) line(a, b, edge - 0.09, edge + 0.09);          // خطّ الحافة ينقطع حيث انفتح الجدار لنفقٍ آخر
     for (const [a, b] of keepRanges(total, gR)) line(a, b, -edge - 0.09, -edge + 0.09);
     if (wide) { line(0, total, 0.12, 0.27); line(0, total, -0.27, -0.12); for (let s = 0.8; s < total; s += 9) for (const o of [edge / 2, -edge / 2]) line(s, Math.min(total, s + 3.4), o - 0.08, o + 0.08); }
