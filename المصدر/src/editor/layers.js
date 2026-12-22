@@ -65,7 +65,8 @@ function applyHide() {
   ed.groundHidden = off;                                              // (والكاميرا تنزل تحت الأرض حينئذ: view.js)
 }
 /** أزرار الطبقة الثلاثة (كبرامج المونتاج): «وحدها ظاهرة»، والإخفاء، والقفل. items: عنصرٌ واحد، أو كل أجسام النوع الواحد */
-function flagBtns(items, solo) {
+let TYPES = new Map();                                                // نوع الطبقة ← كل عناصره (لقائمة «اقفل جميع طبقات النوع»)
+function flagBtns(items, solo, type) {
   const e = items[0], all = (k) => items.every((o) => o[k]);
   const set = (k, v, msg) => {
     for (const o of items) { if (v) o[k] = true; else delete o[k]; }
@@ -83,8 +84,32 @@ function flagBtns(items, solo) {
     B('lsolo', S, 'target', S ? 'إلغاء «هذه وحدها»' : 'أظهر هذه الطبقة وحدها (ومع غيرها مما ضغطت عليه هذا الزر): يختفي كل ما سواها أثناء التحرير، والأرضُ أيضاً — فيُرى النفق كله فوق الأرض وتحتها',
       () => set('_solo', !S, !S ? (solo ? 'أُضيفت إلى الطبقات الظاهرة وحدها' : 'هذه الطبقة وحدها ظاهرة الآن (والأرض مخفيّة) — اضغط الزر نفسه لتعود البقية') : (soloOn() ? '' : 'عادت كل الطبقات ظاهرة'))),
     B('lhide', H, H ? 'eye-slash' : 'eye', H ? 'أظهر الطبقة' : 'أخفِ الطبقة (أثناء التحرير فقط، ولا تختفي في اللعبة)', () => set('_hide', !H)),
-    B('llock', K, K ? 'lock-simple' : 'lock-simple-open', K ? 'افتح قفل الطبقة' : 'اقفل الطبقة: تُحدَّد بالنقر عليها وتُرى خصائصها، لكن لا تُحرَّك ولا تُعدَّل ولا تُمحى ولا تُحذف', () => set('_lock', !K)));
+    lockBtn(B('llock', K, K ? 'lock-simple' : 'lock-simple-open', (K ? 'افتح قفل الطبقة' : 'اقفل الطبقة: تُحدَّد بالنقر عليها وتُرى خصائصها، لكن لا تُحرَّك ولا تُعدَّل ولا تُمحى ولا تُحذف') + (type ? ' — وبالزر الأيمن: اقفل جميع طبقات «' + type + '» أو افتحها' : ''), () => set('_lock', !K)), type));
 }
+/** قفل عناصر كثيرة أو فتحها معاً */
+function lockMany(items, v, msg) {
+  for (const o of items) { if (v) o._lock = true; else delete o._lock; }
+  applyHide(); ed.invalidate(); ed.emit('select'); render(); if (msg) toast(msg);
+}
+/** زر القفل: بالزر الأيمن قائمةٌ صغيرة — اقفل جميع طبقات هذا النوع، أو افتح قفلها */
+function lockBtn(b, type) {
+  if (!type) return b;
+  b.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const items = TYPES.get(type) || []; closeMenu();
+    const m = el('div', { class: 'lmenu' });
+    const it = (ic, t, fn) => { const x = el('button', { class: 'lmi', html: icon(ic) }); x.append(el('span', { text: t })); x.addEventListener('click', (u) => { u.stopPropagation(); closeMenu(); fn(); }); m.append(x); };
+    it('lock-simple', 'اقفل جميع طبقات (' + type + ') — ' + items.length, () => lockMany(items, true, 'قُفلت جميع طبقات (' + type + ')'));
+    it('lock-simple-open', 'افتح قفل جميع طبقات (' + type + ')', () => lockMany(items, false, 'فُتح قفل جميع طبقات (' + type + ')'));
+    document.body.append(m);
+    const r = m.getBoundingClientRect(); m.style.left = Math.min(ev.clientX, innerWidth - r.width - 6) + 'px'; m.style.top = Math.min(ev.clientY, innerHeight - r.height - 6) + 'px';
+    menu = m; setTimeout(() => addEventListener('pointerdown', outside, true), 0);
+  });
+  return b;
+}
+let menu = null;
+const outside = (ev) => { if (menu && !menu.contains(ev.target)) closeMenu(); };
+function closeMenu() { if (menu) { menu.remove(); menu = null; } removeEventListener('pointerdown', outside, true); }
 
 /** بعد تغيير حالات العرض من خارج النافذة (خيارات الأداة) */
 export function refreshView() { applyHide(); ed.invalidate(); ed.emit('select'); render(); }
@@ -96,12 +121,20 @@ function render() {
   clear(host);
   host.append(el('button', { class: 'lhead', title: collapsed ? 'افتح نافذة الطبقات' : 'صغّر نافذة الطبقات', onclick: () => { collapsed = !collapsed; try { localStorage.setItem(KEY, collapsed ? '0' : '1'); } catch (er) { /* */ } render(); } },
     el('span', { html: icon('stack') }), el('b', { text: 'الطبقات' }), el('small', { text: String(L.length + SO.length) }), el('span', { class: 'lcar', html: icon(collapsed ? 'caret-up' : 'caret-down') })));
+  {                                                                     // قفل جميع الطبقات (أو فتحها كلها) من ترويسة النافذة
+    const every = L.concat(...SO.map((g) => g.items)), allK = every.length > 0 && every.every((o) => o._lock);
+    const b = el('button', { class: 'lockall' + (allK ? ' on' : ''), title: allK ? 'افتح قفل جميع الطبقات' : 'اقفل جميع الطبقات', html: icon(allK ? 'lock-simple' : 'lock-simple-open') });
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); lockMany(every, !allK, allK ? 'فُتح قفل جميع الطبقات' : 'قُفلت جميع الطبقات'); });
+    host.append(b);
+  }
   if (collapsed) return;
   if (!L.length && !SO.length) { host.append(el('div', { class: 'lempty', text: 'ارسم طريقاً أو مساحة أو نفقاً… فيظهر هنا' })); return; }
   // ترقيم الأسماء المتكرّرة من الأسفل إلى الأعلى (رمل 1، رمل 2…)
   const infos = L.map((e) => info(e, kindOf(e))), cnt = {}, seen = {};
   for (const f of infos) cnt[f.name] = (cnt[f.name] || 0) + 1;
   for (let i = infos.length - 1; i >= 0; i--) { const f = infos[i]; if (cnt[f.name] > 1) { seen[f.name] = (seen[f.name] || 0) + 1; f.label = f.name + ' ' + seen[f.name]; } else f.label = f.name; }
+  TYPES = new Map(); const addT = (t, o) => { if (!TYPES.has(t)) TYPES.set(t, []); TYPES.get(t).push(o); };
+  L.forEach((e, i) => addT(infos[i].kind, e)); const soT = (g) => (g.kind === 'objects' ? 'مجسم' : g.kd); for (const g of SO) if (!g.sub) for (const o of g.items) addT(soT(g), o);
   const list = el('div', { class: 'llist' }), solo = soloOn();
   // ما ليس طبقةً مسطّحة: لا يُسحب (لا ترتيب رسمٍ له)، والنقر يحدّده (والأجسام: كل النوع)
   const rowsOf = [];
@@ -117,7 +150,7 @@ function render() {
     if (g.group) car.addEventListener('click', (u) => { u.stopPropagation(); if (open.has(g.group)) { open.delete(g.group); shut.add(g.group); } else { open.add(g.group); shut.delete(g.group); } render(); });
     const row = el('div', { class: 'lrow solid' + (g.group ? ' lgroup' : '') + (g.sub ? ' lsub' : '') + (on ? ' on' : '') + (hid ? ' hid' : '') + (lk ? ' locked' : ''), title: g.kd + ': ' + g.name + (g.group ? ' — انقر لتحديد نسخها كلها وفتحها' : ' — انقر لتحديده') },
       car, el('span', { class: 'lthumb lic', html: icon(g.icon) }),
-      el('span', { class: 'lname', text: g.name }), el('small', { class: 'lkind', text: g.kd }), flagBtns(g.items, solo));
+      el('span', { class: 'lname', text: g.name }), el('small', { class: 'lkind', text: g.kd }), flagBtns(g.items, solo, soT(g)));
     row.addEventListener('click', (u) => {
       if (ed.tool !== 'select') setTool('select');
       const live = g.items.filter((o) => ed.map[g.kind].includes(o)); if (!live.length) return;
@@ -135,7 +168,7 @@ function render() {
     const f = infos[i], row = el('div', { class: 'lrow' + (sel.has(e) ? ' on' : '') + (layerHidden(e) ? ' hid' : '') + (e._lock ? ' locked' : ''), title: f.kind + ': ' + f.label + ' — انقر لتحديدها، واسحبها لتضعها فوق طبقة أو تحتها' },
       el('span', { class: 'lgrip', html: icon('dots-six-vertical') }),
       f.img ? el('img', { class: 'lthumb', src: f.img, alt: '' }) : el('span', { class: 'lthumb', style: 'background:' + (f.color || '#888') }),
-      el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }), flagBtns([e], solo));
+      el('span', { class: 'lname', text: f.label }), el('small', { class: 'lkind', text: f.kind }), flagBtns([e], solo, f.kind));
     row.addEventListener('pointerdown', (ev) => down(ev, row, list, L, i));
     row.addEventListener('pointerenter', () => { if (drag) return; const k = kindOf(e); placeBox(ed.hoverBox, k === 'areas' ? ed.world.boxOf(e) : null); ed.invalidate(); });
     row.addEventListener('pointerleave', () => { placeBox(ed.hoverBox, null); ed.invalidate(); });

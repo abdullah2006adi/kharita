@@ -404,7 +404,12 @@ export class World {
               list.push([Math.min(fi[0], fo[0]) - 0.02, Math.max(fi[1], fo[1]) + 0.02, top, bot, fi[0] - 0.02, fi[1] + 0.02, fo[0] - 0.02, fo[1] + 0.02, joiner ? 1 : 0]);
             }
             // A أعلى أرضاً من B وداخلٌ في جوفه (فوهةٌ في وسط الجدار): لا تمتدّ أرضيّته في هواء B — تنتهي عند الجدار
-            if (fa > fb + 0.3 && fa + a.Hi < fb + q.Hi + 0.5) { const c = clip(a.ax, a.az, a.bx, a.bz, q, q.hi, e0, e1); if (c) (A.G.cut || (A.G.cut = [])).push([a.s0 + c[0] * a.len, a.s0 + c[1] * a.len]); }
+            { const c = clip(a.ax, a.az, a.bx, a.bz, q, q.hi, e0, e1);
+              if (c) {
+                // يُقاس عند طرفَي المقطع نفسه (لا بمتوسّط قطعةٍ مائلة — كان يقطع أرضيّة فوهةٍ نازلةٍ إلى أرض B فتسقط السيارة منها إلى سطح الأرض)
+                let lo = Infinity; for (const u of c) { const x = a.ax + (a.bx - a.ax) * u, z = a.az + (a.bz - a.az) * u, bl = (x - q.ax) * q.ux + (z - q.az) * q.uz; lo = Math.min(lo, a.ya + (a.yb - a.ya) * u - (q.ya + (q.yb - q.ya) * Math.max(0, Math.min(1, bl / q.len)))); }
+                if (lo > 0.3 && fa + a.Hi < fb + q.Hi + 0.5) (A.G.cut || (A.G.cut = [])).push([a.s0 + c[0] * a.len, a.s0 + c[1] * a.len]);
+              } }
             if (fb + q.Hi > fa + a.Hi + 0.2) { const c = clip(a.ax, a.az, a.bx, a.bz, q, q.hi, e0, e1); if (c) A.G.roof.push([a.s0 + c[0] * a.len, a.s0 + c[1] * a.len]); }   // B أعلى: يُرفع سقف A داخله
             if (!A.G.lift && ai > 0 && clip(a.ax, a.az, a.bx, a.bz, q, q.hi + a.hi, e0, e1)) A.G.lift = 0.004 * ai;                                   // أرضيتان في مكان واحد: لكلٍّ ارتفاعٌ بشعرة فلا تتراقصان
           });
