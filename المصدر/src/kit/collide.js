@@ -95,17 +95,30 @@ export class Physics {
       // أو طلعة، من داخل النفق ومن خارجه — ولا جدارَ مرسوماً يُعبَر. وما كان قبلها: صناديق مدرّجة خارج الجوف، وبُعدٌ عن محور نفقٍ واحد داخله
       const { hi: hI, Hi: HI } = T.D;
       for (const [sg, gaps] of [[1, G.L || []], [-1, G.R || []]]) {
-        const runs = keepRanges(p.total, gaps).map((g) => [g[0], g[1], 0]);
-        for (const g of gaps) if (g[2] !== undefined && g[2] < HI - 0.15) runs.push([Math.max(0, g[0]), Math.min(p.total, g[1]), g[2]]);   // عتبة فوق فتحة نفقٍ أوطأ
-        for (const [a, b, yLo] of runs) {
+        // قطع الجدار كما تُرسم: بين الفتحات (مدى الوجه الداخليّ ومدى الخارجيّ لكلٍّ — حافّتها مائلة على جدار النفق الداخل)، وما فوق فتحة نفقٍ أوطأ،
+        // وما تحت فوهةٍ في وسط الجدار (عتبةٌ يُصطدم بها: لا يُصعد إلى فوهةٍ عالية من جوف النفق)
+        const gi = (g) => [g[4] !== undefined ? g[4] : g[0], g[5] !== undefined ? g[5] : g[1]], go = (g) => [g[6] !== undefined ? g[6] : g[0], g[7] !== undefined ? g[7] : g[1]];
+        const KI = keepRanges(p.total, gaps.map(gi)), KO = keepRanges(p.total, gaps.map(go)), runs = [];
+        for (let k = 0; k < KI.length && k < KO.length; k++) runs.push([KI[k], KO[k], 0, Infinity]);
+        for (const g of gaps) {
+          const I = gi(g).map((v) => clamp(v, 0, p.total)), O = go(g).map((v) => clamp(v, 0, p.total));
+          if (g[2] !== undefined && g[2] < HI - 0.15) runs.push([I, O, g[2], Infinity]);   // عتبة فوق فتحة نفقٍ أوطأ
+          if (g[3] > 0.01) runs.push([I, O, 0, g[3]]);                                     // عتبة تحت فوهةٍ عالية
+        }
+        for (const [RI, RO, yLo, yHi] of runs) {
+          const a = Math.min(RI[0], RO[0]), b = Math.max(RI[1], RO[1]);
           if (b - a < 1e-4) continue;
           const A = pathAt(p, a), Z = pathAt(p, b); let prev = null;
           for (let i = A.i; i <= Z.i; i++) {
-            const s0 = i === A.i ? a : p.S[i], s1 = i === Z.i ? b : p.S[i + 1]; if (s1 - s0 < 1e-5) continue;
+            const S0 = Math.max(a, p.S[i]), S1 = Math.min(b, p.S[i + 1]); if (S1 - S0 < 1e-5) continue;
             const P = (s, o) => { const tt = clamp((s - p.S[i]) / Math.max(1e-6, p.S[i + 1] - p.S[i]), 0, 1), u = ringPoint(p, i, o, 0), v = ringPoint(p, i + 1, o, 0); return [u[0] + (v[0] - u[0]) * tt, u[2] + (v[2] - u[2]) * tt]; };
-            const Ia = P(s0, sg * hI), Ib = P(s1, sg * hI), Ob = P(s1, sg * ho), Oa = P(s0, sg * ho);
-            const it = tunnelQuad(wl, T, s0, s1, yLo, [Ia[0], Ib[0], Ob[0], Oa[0]], [Ia[1], Ib[1], Ob[1], Oa[1]], s0 === a, s1 === b);
+            let ia = clamp(RI[0], S0, S1), ib = clamp(RI[1], S0, S1), oa = clamp(RO[0], S0, S1), ob = clamp(RO[1], S0, S1);
+            if (ib - ia < 0.01) { const m = Math.min(S1 - 0.01, Math.max(S0, ia)); ia = m; ib = m + 0.01; }
+            if (ob - oa < 0.01) { const m = Math.min(S1 - 0.01, Math.max(S0, oa)); oa = m; ob = m + 0.01; }
+            const Ia = P(ia, sg * hI), Ib = P(ib, sg * hI), Ob = P(ob, sg * ho), Oa = P(oa, sg * ho);
+            const it = tunnelQuad(wl, T, S0, S1, yLo, [Ia[0], Ib[0], Ob[0], Oa[0]], [Ia[1], Ib[1], Ob[1], Oa[1]], S0 === a, S1 === b);
             if (!it) { prev = null; continue; }                 // ركنٌ ملتوٍ (نفقٌ أعرض من قطر منعطفه): لا يُرسم سليماً ولا يُصدم به
+            it.yHi = yHi;
             if (prev && !prev.r1) { prev.nx = it; it.pv = prev; }
             prev = it; items.push(it); grid.insert(it, Math.min(...it.X), Math.min(...it.Z), Math.max(...it.X), Math.max(...it.Z));
           }
@@ -385,7 +398,7 @@ export class Physics {
     for (let e = 0; e < 4; e++) { D[e] = (a.x - X[e]) * N[2 * e] + (a.z - Z[e]) * N[2 * e + 1]; if (D[e] > r) return null; if (D[e] > 0) inside = false; }
     // علوّ الجدار عند موضع الجسم
     const u = clamp(((a.x - X[0]) * E[0] + (a.z - Z[0]) * E[1]) / Math.max(1e-6, L[0]), 0, 1), s = it.sa + (it.sb - it.sa) * u, fl = it.T.y0 + it.T.p.yLin(s);
-    const yBot = it.yLo > 0.01 ? fl + it.yLo : fl - SKIRT, yTop = fl + it.T.D.H;
+    const yBot = it.yLo > 0.01 ? fl + it.yLo : fl - SKIRT, yTop = fl + (it.yHi !== undefined && it.yHi < Infinity ? it.yHi : it.T.D.H);
     if (a.y + a.h <= yBot || yTop <= a.y + a.step) return null;
     let nx, nz, push;
     if (!inside) {

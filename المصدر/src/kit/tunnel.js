@@ -210,29 +210,42 @@ export function buildTunnel(t, G = null) {
   const p1 = Math.min(2.6, Hi * 0.45);
   // الجداران: من الداخل حافّة داكنة عند الأرض، ثم ألواح فاتحة تعكس الضوء (كما في أنفاق الطرق) يعلوها شريط، ثم خرسانة — ومن الخارج الغلاف.
   // وفي الفتحات (حيث يقطعه نفق آخر أو يلتحم به) لا جدار — إلا ما علا فتحةَ نفقٍ أوطأ منه
+  // كل فتحة: [s0, s1, أعلاها, أسفلها, مداها على الوجه الداخليّ i0, i1، وعلى الخارجيّ o0, o1، داخل؟] — فحافّتاها مائلتان على مستوى جدارَي النفق الداخل مهما مال
+  const gIn = (g) => [g[4] !== undefined ? g[4] : g[0], g[5] !== undefined ? g[5] : g[1]], gOut = (g) => [g[6] !== undefined ? g[6] : g[0], g[7] !== undefined ? g[7] : g[1]];
+  const tan = (sv) => { const a = sweepPoint(p, Math.max(0, sv - 0.05), 0, 0), b = sweepPoint(p, Math.min(total, sv + 0.05), 0, 0), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; return [(b[0] - a[0]) / l, 0, (b[2] - a[2]) / l]; };
+  const face = (a, b, c, d, col, want) => {                          // رباعيّ وجهُه إلى want
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (nx * want[0] + ny * want[1] + nz * want[2] >= 0) mb.quad(a, b, c, d, col); else mb.quad(d, c, b, a, col);
+  };
+  const cs = (v) => Math.max(0, Math.min(total, v));
   for (const [sg, gaps] of [[1, gL], [-1, gR]]) {
-    const wall = (sa, sb, yLo) => {
-      const band = (y0, y1, col) => { const a = Math.max(y0, yLo), b = y1; if (b - a < 0.01) return; if (sg > 0) strip(mb, sa, sb, hi, a, hi, b, col); else strip(mb, sa, sb, -hi, b, -hi, a, col); };
+    const wIn = (sa, sb, yLo, yHi) => {                                  // الوجه الداخليّ بين ارتفاعين
+      if (sb - sa < 1e-4) return;
+      const band = (y0, y1, col) => { const a = Math.max(y0, yLo), b = Math.min(y1, yHi); if (b - a < 0.01) return; if (sg > 0) strip(mb, sa, sb, hi, a, hi, b, col); else strip(mb, sa, sb, -hi, b, -hi, a, col); };
       band(0, 0.35, C_KERB); band(0.35, p1, C_PANEL); band(p1, p1 + 0.14, C_BAND); band(p1 + 0.14, Hi, C_WALL);
-      const oLo = yLo > 0.01 ? yLo : -SKIRT; if (H - oLo > 0.01) { if (sg > 0) strip(mb, sa, sb, ho, H, ho, oLo, C_OUT); else strip(mb, sa, sb, -ho, oLo, -ho, H, C_OUT); }   // الجدار الخارجيّ ينزل إلى أساس النفق
-      if (yLo > 0.01) { if (sg > 0) strip(mb, sa, sb, ho, yLo, hi, yLo, C_PORT); else strip(mb, sa, sb, -hi, yLo, -ho, yLo, C_PORT); }   // بطن العتبة فوق الفتحة
     };
-    for (const [a, b] of keepRanges(total, gaps)) {
-      wall(a, b, 0);
-      for (const s of [a, b]) if (s > 0.01 && s < total - 0.01) {       // وجه سماكة الجدار عند حافة الفتحة
-        const q0 = sweepPoint(p, s, sg * hi, 0), q1 = sweepPoint(p, s, sg * ho, 0), q2 = sweepPoint(p, s, sg * ho, Hi), q3 = sweepPoint(p, s, sg * hi, Hi);
-        if ((s === b) === (sg > 0)) mb.quad(q0, q1, q2, q3, C_PORT); else mb.quad(q1, q0, q3, q2, C_PORT);
+    const wOut = (sa, sb, yLo, yHi) => { if (sb - sa < 1e-4 || yHi - yLo < 0.01) return; if (sg > 0) strip(mb, sa, sb, ho, yHi, ho, yLo, C_OUT); else strip(mb, sa, sb, -ho, yLo, -ho, yHi, C_OUT); };
+    for (const [a, b] of keepRanges(total, gaps.map(gIn))) wIn(a, b, 0, Hi);
+    for (const [a, b] of keepRanges(total, gaps.map(gOut))) wOut(a, b, -SKIRT, H);   // الجدار الخارجيّ ينزل إلى أساس النفق
+    for (const g of gaps) {
+      const [i0, i1] = gIn(g).map(cs), [o0, o1] = gOut(g).map(cs), top = g[2] !== undefined ? g[2] : Hi, bot = g[3] || 0;
+      const I = (sv, h) => sweepPoint(p, sv, sg * hi, h), O = (sv, h) => sweepPoint(p, sv, sg * ho, h);
+      // وجها سماكة الجدار عند حافّتي الفتحة: من نقطة الوجه الداخليّ إلى نقطة الخارجيّ (على مستوى جدار النفق الداخل) — إلا للنفق الداخل نفسه: يسترها وجهُ المضيف
+      if (!g[8]) for (const [si, so, dir] of [[i0, o0, 1], [i1, o1, -1]]) {
+        if (Math.min(si, so) <= 0.01 || Math.max(si, so) >= total - 0.01) continue;
+        const t = tan((si + so) / 2), want = [t[0] * dir, 0, t[2] * dir];
+        face(I(si, bot), O(so, bot), O(so, top), I(si, top), C_PORT, want);
+      }
+      if (top < Hi - 0.15) {                                              // عتبة فوق فتحة نفقٍ أوطأ: جدارها، وبطنها المائل
+        wIn(i0, i1, top, Hi); wOut(o0, o1, top, H);
+        face(I(i0, top), I(i1, top), O(o1, top), O(o0, top), C_PORT, [0, -1, 0]);
+      }
+      if (bot > 0.01) {                                                   // عتبة تحت فوهةٍ في وسط الجدار: جدارها، وظهرها المائل
+        wIn(i0, i1, 0, bot); wOut(o0, o1, -SKIRT, bot);
+        face(I(i0, bot), I(i1, bot), O(o1, bot), O(o0, bot), C_PORT, [0, 1, 0]);
       }
     }
-    for (const g of gaps) if (g[2] !== undefined && g[2] < Hi - 0.15) wall(Math.max(0, g[0]), Math.min(total, g[1]), g[2]);
-    // عتبة تحت فوهةٍ في وسط الجدار: الجدار من الأرض إلى أرضية النفق الداخل، وفوقها وجهُ سماكته
-    const sill = (sa, sb, yHi) => {
-      const band = (y0, y1, col) => { const a = y0, b = Math.min(y1, yHi); if (b - a < 0.01) return; if (sg > 0) strip(mb, sa, sb, hi, a, hi, b, col); else strip(mb, sa, sb, -hi, b, -hi, a, col); };
-      band(0, 0.35, C_KERB); band(0.35, p1, C_PANEL); band(p1, p1 + 0.14, C_BAND); band(p1 + 0.14, Hi, C_WALL);
-      if (sg > 0) strip(mb, sa, sb, ho, yHi, ho, -SKIRT, C_OUT); else strip(mb, sa, sb, -ho, -SKIRT, -ho, yHi, C_OUT);
-      if (sg > 0) strip(mb, sa, sb, hi, yHi, ho, yHi, C_PORT); else strip(mb, sa, sb, -ho, yHi, -hi, yHi, C_PORT);
-    };
-    for (const g of gaps) if (g[3] > 0.01) sill(Math.max(0, g[0]), Math.min(total, g[1]), g[3]);
   }
   // السقف من الداخل والسطح من الخارج (لا يُبنيان حيث يمرّ النفق داخل نفق أعلى منه: يُرى هناك سقف الأعلى)
   for (const [a, b] of keepRanges(total, gT)) { strip(mb, a, b, hi, Hi, -hi, Hi, C_CEIL); strip(mb, a, b, -ho, H, ho, H, C_TOP); }

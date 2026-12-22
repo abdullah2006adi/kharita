@@ -363,6 +363,10 @@ export class World {
           const vi = end ? n - 1 : 0, vb = bend ? B.p.n - 1 : 0;
           if (Math.hypot(ea[end][0] - eb[bend][0], ea[end][1] - eb[bend][1]) < R && Math.abs(A.y0 + p.Y[vi] - (B.y0 + B.p.Y[vb])) < 1.5) A.G.joined[end] = true;
         }
+        // أيّهما «الداخل» وأيّهما «المضيف»: فوهةُ A في جسم B ⇒ A داخلٌ فيه (تنتهي جدرانه عند وجه جدار B الخارجيّ، ولا أوجه أطرافٍ له هناك)،
+        // وB مضيفٌ (يُفتح جداره على قدّ جوف A على كلّ وجهٍ من وجهيه، فحافّتا فتحته على مستوى جدارَي A تماماً مهما مال)
+        const inBody = (X, Y) => (Q) => Q.segs.some((q) => { const P = X.p; return [0, P.n - 1].some((vi) => { const rx = P.X[vi] - q.ax, rz = P.Z[vi] - q.az, al = rx * q.ux + rz * q.uz, ac = rz * q.ux - rx * q.uz; return al > -1 && al < q.len + 1 && Math.abs(ac) < q.ho + 0.6; }); });
+        const aIn = inBody(A)(B), bIn = inBody(B)(A), joiner = aIn && !bIn ? true : !aIn && bIn ? false : ai > L.indexOf(B);
         B.segs.forEach((q, qi) => {
           const e0 = qi === 0 ? (m2m[0] ? 0.05 : EXT) : q.hi * Math.abs(q.th0) + 0.05, e1 = qi === lastB ? (m2m[1] ? 0.05 : EXT) : q.hi * Math.abs(q.th1) + 0.05;
           // فوهة A داخل B (أو عند فوهته): التحمت به فلا إطار لها
@@ -377,6 +381,9 @@ export class World {
             for (const [sg, list] of [[1, A.G.L], [-1, A.G.R]]) {
               const off = sg * (a.hi + TUNNEL.wall / 2), w0 = ringPoint(p, k, off, 0), w1 = ringPoint(p, k + 1, off, 0);
               const c = clip(w0[0], w0[2], w1[0], w1[2], q, q.hi + 0.02, e0, e1); if (!c) continue;
+              // القطع على كلّ وجهٍ وحده: الوجه الداخليّ (hi) والخارجيّ (ho) — للمضيف بجوف B، وللداخل بجسم B كلّه
+              const face = (o) => { const v0 = ringPoint(p, k, sg * o, 0), v1 = ringPoint(p, k + 1, sg * o, 0), cc = clip(v0[0], v0[2], v1[0], v1[2], q, joiner ? q.ho : q.hi, e0, e1); return cc ? [a.s0 + cc[0] * a.len, a.s0 + cc[1] * a.len] : null; };
+              const fi = face(a.hi) || [a.s0 + c[0] * a.len, a.s0 + c[1] * a.len], fo = face(a.ho) || fi;
               // الفتحة على قدّ مقطع B حيث يعبر هذا الجدار، على أيّ ارتفاع كان (فوهةٌ في وسط الجدار: جدارٌ تحتها وجدارٌ فوقها)
               let top = 1e9, bot = -1e9;
               // تُقاس على وجهَي الجدار ووسطه وعلى عرض الفتحة: الفتحة داخل مقطع B في سماكة الجدار كلّها، فبلاطتا أرضه وسقفه تستران حوافّها (لا شقّ يُرى منه الخارج)
@@ -389,7 +396,7 @@ export class World {
                 }
               }
               top = Math.min(a.Hi, top); bot = bot < 0.3 ? 0 : bot; if (top - bot < 0.5) continue;
-              list.push([a.s0 + c[0] * a.len - 0.02, a.s0 + c[1] * a.len + 0.02, top, bot]);
+              list.push([Math.min(fi[0], fo[0]) - 0.02, Math.max(fi[1], fo[1]) + 0.02, top, bot, fi[0] - 0.02, fi[1] + 0.02, fo[0] - 0.02, fo[1] + 0.02, joiner ? 1 : 0]);
             }
             // A أعلى أرضاً من B وداخلٌ في جوفه (فوهةٌ في وسط الجدار): لا تمتدّ أرضيّته في هواء B — تنتهي عند الجدار
             if (fa > fb + 0.3 && fa + a.Hi < fb + q.Hi + 0.5) { const c = clip(a.ax, a.az, a.bx, a.bz, q, q.hi, e0, e1); if (c) (A.G.cut || (A.G.cut = [])).push([a.s0 + c[0] * a.len, a.s0 + c[1] * a.len]); }
@@ -400,8 +407,8 @@ export class World {
       }
       for (const key of ['L', 'R']) {                                    // تُدمج الفتحات المتلاصقة (من قطع متتالية)، ويبقى لكلٍّ أعلاها
         const g = A.G[key].sort((x, y) => x[0] - y[0]), out = [];
-        for (const it of g) { const l = out[out.length - 1]; if (l && it[0] <= l[1] + 0.05) { l[1] = Math.max(l[1], it[1]); l[2] = Math.max(l[2], it[2]); l[3] = Math.min(l[3] || 0, it[3] || 0); } else out.push(it.slice()); }
-        A.G[key] = out.map((it) => [Math.round(it[0] * 100) / 100, Math.round(it[1] * 100) / 100, Math.round(it[2] * 100) / 100, Math.round((it[3] || 0) * 100) / 100]);
+        for (const it of g) { const l = out[out.length - 1]; if (l && it[0] <= l[1] + 0.05) { l[1] = Math.max(l[1], it[1]); l[2] = Math.max(l[2], it[2]); l[3] = Math.min(l[3] || 0, it[3] || 0); l[4] = Math.min(l[4], it[4]); l[5] = Math.max(l[5], it[5]); l[6] = Math.min(l[6], it[6]); l[7] = Math.max(l[7], it[7]); l[8] = l[8] && it[8]; } else out.push(it.slice()); }
+        A.G[key] = out.map((it) => it.map((v, j) => j === 8 ? v : Math.round(v * 100) / 100));
       }
     });
   }
@@ -422,6 +429,7 @@ export class World {
       // ليس من هذه القطعة (هو من جارتها، أو خارج الجدار عند الركن الخارجي) — كانت تُقبل بارتفاع طرفها المثبَّت، فيصير ظهر النفق عند
       // المنعطف أعلى أو أوطأ بمتر، وتُعدّ السيارة الواقفة على ظهره «في جوفه» فيدفعها سقفه إلى داخله
       const ov = Math.max(0, -am, am - dm); if (ov > 0.05) continue;
+      const CT = q.T && q.T.G && q.T.G.cut; if (CT) { const sv = q.s0 + al; if (CT.some((c) => sv > c[0] + 0.05 && sv < c[1] - 0.05)) continue; }   // أرضيّة نفقٍ قُطعت في جوف نفقٍ أوسع (فوهةٌ في وسط جداره): لا أرض هناك ولا جوف — يسقط منها إلى أرضيّة الأوسع
       const y0 = pathY(q, al, ac), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
       this._tAc = Math.abs(ac); this._tI = i; this._tOv = ov; o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
       return o;
