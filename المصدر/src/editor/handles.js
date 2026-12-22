@@ -87,7 +87,14 @@ function place() {
     const p = h.pos(), s = toScreen(p[0], p[1], p[2]), ox = h.off ? h.off[0] : 0, oy = h.off ? h.off[1] : 0;
     const x = s.x + ox, y = s.y + oy;
     if (s.behind || x < -40 || y < -40 || x > W + 40 || y > Hh + 40) { h.el.style.display = 'none'; continue; }
-    h.el.style.display = ''; h.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
+    h.el.style.display = ''; h.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; h._sx = x; h._sy = y;
+  }
+  // قاعدة: مقبض «إضافة نقطة» لا يقع فوق نقطةٍ ولا فوق مقبض إضافةٍ آخر على الشاشة (نقطتان متقاربتان، أو منظرٌ من فوق) — يُخفى، فالنقطة تُمسك هي لا هو
+  const shown = list.filter((h) => h.el.style.display !== 'none'), pts = shown.filter((h) => h.kind === 'pt'), adds = [];
+  for (const h of shown) {
+    if (h.kind !== 'add' || (active && active.h === h)) continue;
+    const near = (o) => Math.hypot(o._sx - h._sx, o._sy - h._sy) < 24;
+    if (pts.some(near) || adds.some(near)) h.el.style.display = 'none'; else adds.push(h);
   }
 }
 
