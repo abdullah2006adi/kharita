@@ -13,7 +13,7 @@ import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject } from './util.js';
 import { hillH, gridLocate, gridSmoothY, gridGeometry, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
-import { CUT_U, CUT_MAX, TUN_MAX, areaFeather, setLayerDepths } from './materials.js';
+import { CUT_U, CUT_MAX, TUN_MAX, TUNS_MAX, TUN_DATA, areaFeather, setLayerDepths } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
 import { ROAD_PRESETS } from './format.js';
 
@@ -214,15 +214,20 @@ export class World {
     CUT_U.uCutN.value = n;
     this._channels();
     this._tunnels();
-    let t = 0; const TA = CUT_U.uTunA.value, TB = CUT_U.uTunB.value;
-    // الأنفاق: من مسارها الأخشن (قطعٌ أقلّ: كل فتحة تُكلّف في رسم كل نقطة من الأرض) — حتى منتصف سماكة الجدار والسقف، فلا يبقى من الأرض خطٌّ على وجهيهما من الداخل
-    let bx0 = 1, bz0 = 1, bx1 = -1, bz1 = -1;
-    for (const T of this.tunList) for (const q of T.cuts) {
-      if (t >= TUN_MAX) break;
-      TA[t].set(q.ax, q.ya, q.az, q.hw); TB[t].set(q.bx, q.yb, q.bz, q.top); t++;
-      if (bx1 < bx0) { bx0 = Math.min(q.ax, q.bx) - q.hw; bx1 = Math.max(q.ax, q.bx) + q.hw; bz0 = Math.min(q.az, q.bz) - q.hw; bz1 = Math.max(q.az, q.bz) + q.hw; }
-      else { bx0 = Math.min(bx0, q.ax - q.hw, q.bx - q.hw); bx1 = Math.max(bx1, q.ax + q.hw, q.bx + q.hw); bz0 = Math.min(bz0, q.az - q.hw, q.bz - q.hw); bz1 = Math.max(bz1, q.az + q.hw, q.bz + q.hw); }
+    // كل نفق: صندوقه وقطعه (بلا حدٍّ عمليّ — TUN_MAX قطعة وTUNS_MAX نفقاً)
+    const D = TUN_DATA, CO = TUNS_MAX * 2; let t = 0, nt = 0, bx0 = 1, bz0 = 1, bx1 = -1, bz1 = -1;
+    for (const T of this.tunList) {
+      if (nt >= TUNS_MAX) break; const s0 = t; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const q of T.cuts) {
+        if (t >= TUN_MAX) break; const o = (CO + t * 2) * 4;
+        D[o] = q.ax; D[o + 1] = q.ya; D[o + 2] = q.az; D[o + 3] = q.hw; D[o + 4] = q.bx; D[o + 5] = q.yb; D[o + 6] = q.bz; D[o + 7] = q.top; t++;
+        x0 = Math.min(x0, q.ax - q.hw, q.bx - q.hw); x1 = Math.max(x1, q.ax + q.hw, q.bx + q.hw); z0 = Math.min(z0, q.az - q.hw, q.bz - q.hw); z1 = Math.max(z1, q.az + q.hw, q.bz + q.hw);
+      }
+      if (t === s0) continue;
+      const o = nt * 2 * 4; D[o] = x0; D[o + 1] = z0; D[o + 2] = x1; D[o + 3] = z1; D[o + 4] = s0; D[o + 5] = t - s0; nt++;
+      if (bx1 < bx0) { bx0 = x0; bz0 = z0; bx1 = x1; bz1 = z1; } else { bx0 = Math.min(bx0, x0); bz0 = Math.min(bz0, z0); bx1 = Math.max(bx1, x1); bz1 = Math.max(bz1, z1); }
     }
+    CUT_U.uTunTex.value.needsUpdate = true; t = nt;
     CUT_U.uTunN.value = t; CUT_U.uTunBox.value.set(bx0, bz0, bx1, bz1);
   }
   /** قناع مجاري الأنهار: تنفتح له كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (فيُرى المجرى المنخفض وضفّتاه) */

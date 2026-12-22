@@ -349,10 +349,16 @@ export function basicMat(hex, opts = {}) {
  * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والأنفاق):
  * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · جوف النفق [x0، y أرضيته، z0، نصف عرضه من الداخل] و[x1، y، z1، ارتفاعه من الداخل]
  */
-export const CUT_MAX = 12, TUN_MAX = 112;
+export const CUT_MAX = 12, TUN_MAX = 2048, TUNS_MAX = 96;
+// أجواف الأنفاق في صورة بيانات (لا مصفوفة ثوابت محدودة — كانت 112 قطعة، فالخريطة ذات الأنفاق الكثيرة يبقى آخرُ أنفاقها بلا فتحٍ في الأرض فتظهر فيه أرضٌ وهمية):
+// أولاً لكل نفق [صندوقه x0 z0 x1 z1] و[أول قطعه، عددها]، ثم لكل قطعة [x0 y z0 نصف العرض] و[x1 y z1 الارتفاع]
+export const TUN_TW = TUNS_MAX * 2 + TUN_MAX * 2;
+export const TUN_DATA = new Float32Array(TUN_TW * 4);
+const TUN_TEX = new THREE.DataTexture(TUN_DATA, TUN_TW, 1, THREE.RGBAFormat, THREE.FloatType);
+TUN_TEX.magFilter = TUN_TEX.minFilter = THREE.NearestFilter; TUN_TEX.generateMipmaps = false; TUN_TEX.needsUpdate = true;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
 // ومجاري الأنهار: صورةٌ واحدة بإحداثيات العالم (uChan) تغطّي مجرى كل نهر؛ تنفتح لها كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (uChanRank)
-export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunA: V4(TUN_MAX), uTunB: V4(TUN_MAX), uTunBox: { value: new THREE.Vector4(1, 1, -1, -1) }, uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };
+export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunTex: { value: TUN_TEX }, uTunBox: { value: new THREE.Vector4(1, 1, -1, -1) }, uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };
 function cutLook(m, valleys, rank = -1) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + (valleys ? '-cut' : '-tcut');
@@ -362,7 +368,7 @@ function cutLook(m, valleys, rank = -1) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform vec4 uTunA[${TUN_MAX}]; uniform vec4 uTunB[${TUN_MAX}]; uniform vec4 uTunBox; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank;`)
+varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform highp sampler2D uTunTex; uniform vec4 uTunBox; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (i >= uCutN) break;
@@ -372,13 +378,20 @@ ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
 }
 if (uChanO.z > 0.0 && uCutRank < uChanRank) { vec2 cu = (vCutW.xz - uChanO.xy) * uChanO.zw; if (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0 && texture2D(uChan, cu).r > 0.5) discard; }` : ''}
 // أكثر الأرض بعيدٌ عن كل نفق: صندوقٌ واحد يحيط بها جميعاً يُعفي تلك النقاط من الدوران على الأنفاق
-if (vCutW.x > uTunBox.x && vCutW.x < uTunBox.z && vCutW.z > uTunBox.y && vCutW.z < uTunBox.w) for (int i = 0; i < ${TUN_MAX}; i++) {
-  if (i >= uTunN) break;
-  vec2 a = uTunA[i].xz, ab = uTunB[i].xz - a; float L2 = max(dot(ab, ab), 1e-6), t = dot(vCutW.xz - a, ab) / L2;
-  if (t < 0.0 || t > 1.0) continue;
-  vec2 q = a + ab * t; if (length(vCutW.xz - q) > uTunA[i].w) continue;
-  float ry = mix(uTunA[i].y, uTunB[i].y, t);
-  if (vCutW.y > ry && vCutW.y < ry + uTunB[i].w) discard;
+if (vCutW.x > uTunBox.x && vCutW.x < uTunBox.z && vCutW.z > uTunBox.y && vCutW.z < uTunBox.w) for (int k = 0; k < ${TUNS_MAX}; k++) {
+  if (k >= uTunN) break;
+  vec4 bb = texelFetch(uTunTex, ivec2(k * 2, 0), 0);
+  if (vCutW.x < bb.x || vCutW.x > bb.z || vCutW.z < bb.y || vCutW.z > bb.w) continue;
+  vec4 se = texelFetch(uTunTex, ivec2(k * 2 + 1, 0), 0); int s0 = int(se.x + 0.5), cn = int(se.y + 0.5);
+  for (int j = 0; j < ${TUN_MAX}; j++) {
+    if (j >= cn) break;
+    int c = ${TUNS_MAX * 2} + (s0 + j) * 2; vec4 A = texelFetch(uTunTex, ivec2(c, 0), 0), B = texelFetch(uTunTex, ivec2(c + 1, 0), 0);
+    vec2 a = A.xz, ab = B.xz - a; float L2 = max(dot(ab, ab), 1e-6), t = dot(vCutW.xz - a, ab) / L2;
+    if (t < 0.0 || t > 1.0) continue;
+    vec2 q = a + ab * t; if (length(vCutW.xz - q) > A.w) continue;
+    float ry = mix(A.y, B.y, t);
+    if (vCutW.y > ry && vCutW.y < ry + B.w) discard;
+  }
 }`);
   };
 }
