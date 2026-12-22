@@ -111,13 +111,14 @@ const ST_DEFAULT = [6.2832, 0.55, 2.5, 0.3, 0.14, 0.38];
  *  الرمل والعشب فيهما نقشٌ أوسع (تموّجات، خُصَل) يبقى ظاهراً من بعيد، فيبقيان كما هما */
 const FINE_GRAIN = /^asphalt/;
 function photoLook(m, exact, st, pw, far) {
+  const plain = st === 'plain'; if (plain) st = null;           // نقشٌ منتظم: الصورة كما هي (بلا رقعٍ عشوائية) مع التفاوت الواسع الهادئ
   const [ROT, EDGE, GAM, WARP, SCV, MAC] = ST_DEFAULT.map((d, i) => Number(st && st[i] != null ? st[i] : d).toFixed(4));
   m.color.multiplyScalar(1.1);
-  m.customProgramCacheKey = () => 'photo-stoch3' + (exact ? '-exact' : '') + (pw ? '-pw' : '') + (far ? '-far2' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
+  m.customProgramCacheKey = () => 'photo-stoch3' + (plain ? '-plain' : '') + (exact ? '-exact' : '') + (pw ? '-pw' : '') + (far ? '-far2' : '') + [ROT, EDGE, GAM, WARP, SCV, MAC].join(',');
   m.onBeforeCompile = (sh, renderer) => {
     const inv = exact && m.toneMapped && renderer && renderer.toneMapping === THREE.ACESFilmicToneMapping;   // المعكوس خاصّ بمنحنى ACES
     const grad = !renderer || renderer.capabilities.isWebGL2 || renderer.extensions.has('EXT_shader_texture_lod');
-    const TEXN = renderer && renderer.capabilities.isWebGL2 ? 'float(textureSize(t, 0).x)' : '768.0', FARK = '0.5', FAR0 = '1.5', FAR1 = '2.6', FARC = '0.7', FBIAS = '0.5', PH = far ? 'kPhotoFar' : 'kPhoto';   // الطبقة البعيدة: الصورة مكبَّرة 4 مرات، تدخل حين يبلغ تصغير القريبة 1.2 مستوى وتكتمل عند 2.2
+    const TEXN = renderer && renderer.capabilities.isWebGL2 ? 'float(textureSize(t, 0).x)' : '768.0', FARK = '0.5', FAR0 = '1.5', FAR1 = '2.6', FARC = '0.7', FBIAS = '0.5', PH = plain ? 'kPlain' : far ? 'kPhotoFar' : 'kPhoto';   // الطبقة البعيدة: الصورة مكبَّرة 4 مرات، تدخل حين يبلغ تصغير القريبة 1.2 مستوى وتكتمل عند 2.2
     if (pw) pwVertex(sh);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>${inv ? INV_GLSL : ''}
@@ -155,6 +156,7 @@ vec3 kPhotoFar(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) {
   if (kF >= 0.998) return kB;
   return max(kMean + (mix(kPhoto(t, kUv, dx, dy, kMean), kB, kF) - kMean) * inversesqrt(kF * kF + (1.0 - kF) * (1.0 - kF)), 0.0);
 }
+vec3 kPlain(sampler2D t, vec2 kUv, vec2 kDx, vec2 kDy, vec3 kMean) { return texture2D(t, kUv).rgb; }
 float kMacro(vec2 u) { return kN3(u * 0.05 + 7.0).x * 0.58 + kN3(mat2(0.8, 0.6, -0.6, 0.8) * u * 0.19 + 19.0).y * 0.42; }`)
       .replace('#include <map_fragment>', `#ifdef USE_MAP
   vec2 kUv = vMapUv, kDx = dFdx(kUv), kDy = dFdy(kUv);

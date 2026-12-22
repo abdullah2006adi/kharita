@@ -22,6 +22,8 @@ export const GROUNDS = {
   asphalt_pale: { name: 'أسفلت باهت', color: '#ffffff', dot: '#68635d', tex: 'asphalt_pale', tile: 3.0, photo: true },
   grass: { name: 'عشب', color: '#ffffff', dot: '#395c21', tex: 'grass', tile: 1.8, photo: true },
   grass_field: { name: 'عشب ملعب', color: '#ffffff', dot: '#4b652f', tex: 'grass_field', tile: 2.4, photo: true, st: [0.5, 0.7, 3, 0.4, 0.14] },
+  // plain: نقشٌ منتظم (طوبٌ مرصوف): تتكرر الصورة كما هي بلا ترقيعٍ عشوائي يكسر خطوط النقش
+  pavers_red: { name: 'رصيف أحمر', color: '#ffffff', dot: '#997062', tex: 'pavers_red', tile: 1.2, photo: true, st: 'plain' },
   white: { name: 'أبيض', color: '#ffffff', tex: null, tile: 10, bright: 1.45 },
   // exact: تُعرض الصورة بألوانها وتباينها كما هي تماماً (انظر materials.js) · dot: متوسط لون الصورة
   // st: ضبط الترقيع العشوائي الذي يمنع تكرار الصورة (انظر photoLook): الرمل دورانه قليل ليبقى اتجاه تموّجاته واحداً
@@ -36,7 +38,7 @@ export const GROUNDS = {
 /** أطراف الطريق */
 export const ROAD_EDGES = { auto: { name: 'تلقائية' }, sharp: { name: 'حادّة' }, soft: { name: 'ناعمة' } };
 /** هل هذه الأرض تجعل الطريق المصنوع منها ناعم الأطراف افتراضياً؟ (رمل، عشب، تراب...) */
-export const softGround = (g) => !!g && !/^(asphalt|concrete|white|water)/.test(g);
+export const softGround = (g) => !!g && !/^(asphalt|concrete|white|water|pavers)/.test(g);
 export const ROAD_CENTERS = {
   dash: { name: 'متقطّع' },
   double: { name: 'مزدوج أبيض' },
