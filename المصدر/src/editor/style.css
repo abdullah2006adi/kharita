@@ -321,7 +321,7 @@ body.playing #cps{display:none!important}
 #layers .lockall:hover{background:#eef1f5;color:#3a4352}
 #layers .lockall.on{color:#fff;background:var(--acc)}
 #layers .lockall svg{width:17px;height:17px}
-.lmenu{position:fixed;z-index:60;background:#fff;border-radius:10px;box-shadow:0 8px 28px rgba(15,23,42,.22);padding:5px;display:flex;flex-direction:column;min-width:220px;direction:rtl}
+.lmenu{position:fixed;z-index:1000;background:#fff;border-radius:10px;box-shadow:0 8px 28px rgba(15,23,42,.22);padding:5px;display:flex;flex-direction:column;min-width:220px;direction:rtl}
 .lmenu .lmi{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:7px;font-size:13.5px;font-weight:600;color:#253041;text-align:start;background:none}
 .lmenu .lmi:hover{background:#f1f4f8}
 .lmenu .lmi svg{width:16px;height:16px;flex:none}

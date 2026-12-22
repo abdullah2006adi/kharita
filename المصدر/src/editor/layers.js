@@ -81,26 +81,34 @@ function flagBtns(items, solo, type) {
   };
   const S = all('_solo'), H = all('_hide'), K = all('_lock');
   return el('span', { class: 'lbtns' },
-    B('lsolo', S, 'target', S ? 'إلغاء «هذه وحدها»' : 'أظهر هذه الطبقة وحدها (ومع غيرها مما ضغطت عليه هذا الزر): يختفي كل ما سواها أثناء التحرير، والأرضُ أيضاً — فيُرى النفق كله فوق الأرض وتحتها',
-      () => set('_solo', !S, !S ? (solo ? 'أُضيفت إلى الطبقات الظاهرة وحدها' : 'هذه الطبقة وحدها ظاهرة الآن (والأرض مخفيّة) — اضغط الزر نفسه لتعود البقية') : (soloOn() ? '' : 'عادت كل الطبقات ظاهرة'))),
-    B('lhide', H, H ? 'eye-slash' : 'eye', H ? 'أظهر الطبقة' : 'أخفِ الطبقة (أثناء التحرير فقط، ولا تختفي في اللعبة)', () => set('_hide', !H)),
-    lockBtn(B('llock', K, K ? 'lock-simple' : 'lock-simple-open', (K ? 'افتح قفل الطبقة' : 'اقفل الطبقة: تُحدَّد بالنقر عليها وتُرى خصائصها، لكن لا تُحرَّك ولا تُعدَّل ولا تُمحى ولا تُحذف') + (type ? ' — وبالزر الأيمن: اقفل جميع طبقات «' + type + '» أو افتحها' : ''), () => set('_lock', !K)), type));
+    typeMenu(B('lsolo', S, 'target', S ? 'إلغاء «هذه وحدها»' : 'أظهر هذه الطبقة وحدها (ومع غيرها مما ضغطت عليه هذا الزر): يختفي كل ما سواها أثناء التحرير، والأرضُ أيضاً — فيُرى النفق كله فوق الأرض وتحتها',
+      () => set('_solo', !S, !S ? (solo ? 'أُضيفت إلى الطبقات الظاهرة وحدها' : 'هذه الطبقة وحدها ظاهرة الآن (والأرض مخفيّة) — اضغط الزر نفسه لتعود البقية') : (soloOn() ? '' : 'عادت كل الطبقات ظاهرة'))), type, '_solo'),
+    typeMenu(B('lhide', H, H ? 'eye-slash' : 'eye', H ? 'أظهر الطبقة' : 'أخفِ الطبقة (أثناء التحرير فقط، ولا تختفي في اللعبة)', () => set('_hide', !H)), type, '_hide'),
+    typeMenu(B('llock', K, K ? 'lock-simple' : 'lock-simple-open', (K ? 'افتح قفل الطبقة' : 'اقفل الطبقة: تُحدَّد بالنقر عليها وتُرى خصائصها، لكن لا تُحرَّك ولا تُعدَّل ولا تُمحى ولا تُحذف') + '', () => set('_lock', !K)), type, '_lock'));
 }
-/** قفل عناصر كثيرة أو فتحها معاً */
-function lockMany(items, v, msg) {
-  for (const o of items) { if (v) o._lock = true; else delete o._lock; }
+/** قفل عناصر كثيرة أو فتحها معاً (أو إخفاؤها، أو إظهارها وحدها): k حالة العرض */
+function setMany(items, k, v, msg) {
+  for (const o of items) { if (v) o[k] = true; else delete o[k]; }
   applyHide(); ed.invalidate(); ed.emit('select'); render(); if (msg) toast(msg);
 }
-/** زر القفل: بالزر الأيمن قائمةٌ صغيرة — اقفل جميع طبقات هذا النوع، أو افتح قفلها */
-function lockBtn(b, type) {
+const lockMany = (items, v, msg) => setMany(items, '_lock', v, msg);
+// بالزر الأيمن على أيّ زرٍّ من الثلاثة: قائمةٌ تطبّقه على جميع طبقات النوع نفسه
+const MENU = {
+  _lock: [['lock-simple', 'اقفل جميع طبقات', true, 'قُفلت جميع طبقات'], ['lock-simple-open', 'افتح قفل جميع طبقات', false, 'فُتح قفل جميع طبقات']],
+  _hide: [['eye-slash', 'أخفِ جميع طبقات', true, 'أُخفيت جميع طبقات'], ['eye', 'أظهر جميع طبقات', false, 'ظهرت جميع طبقات']],
+  _solo: [['target', 'أظهر جميع طبقات', true, 'ظاهرةٌ وحدها الآن جميع طبقات', ' وحدها'], ['target', 'ألغِ «وحدها» عن جميع طبقات', false, 'أُلغي «وحدها» عن جميع طبقات']],
+};
+function typeMenu(b, type, k) {
   if (!type) return b;
+  b.title += ' — وبالزر الأيمن: لجميع طبقات «' + type + '»';
   b.addEventListener('contextmenu', (ev) => {
     ev.preventDefault(); ev.stopPropagation();
     const items = TYPES.get(type) || []; closeMenu();
     const m = el('div', { class: 'lmenu' });
-    const it = (ic, t, fn) => { const x = el('button', { class: 'lmi', html: icon(ic) }); x.append(el('span', { text: t })); x.addEventListener('click', (u) => { u.stopPropagation(); closeMenu(); fn(); }); m.append(x); };
-    it('lock-simple', 'اقفل جميع طبقات (' + type + ') — ' + items.length, () => lockMany(items, true, 'قُفلت جميع طبقات (' + type + ')'));
-    it('lock-simple-open', 'افتح قفل جميع طبقات (' + type + ')', () => lockMany(items, false, 'فُتح قفل جميع طبقات (' + type + ')'));
+    for (const [ic, t, v, msg, tail] of MENU[k]) {
+      const x = el('button', { class: 'lmi', html: icon(ic) }); x.append(el('span', { text: t + ' (' + type + ')' + (tail || '') + (v ? ' — ' + items.length : '') }));
+      x.addEventListener('click', (u) => { u.stopPropagation(); closeMenu(); setMany(items, k, v, msg + ' (' + type + ')'); }); m.append(x);
+    }
     document.body.append(m);
     const r = m.getBoundingClientRect(); m.style.left = Math.min(ev.clientX, innerWidth - r.width - 6) + 'px'; m.style.top = Math.min(ev.clientY, innerHeight - r.height - 6) + 'px';
     menu = m; setTimeout(() => addEventListener('pointerdown', outside, true), 0);
