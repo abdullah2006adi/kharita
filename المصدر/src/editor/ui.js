@@ -5,6 +5,8 @@ import { FLY_MIN, FLY_MAX, flyLevel, setFlyLevel } from './input.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
 import { select, deselect, touch, touchGroup, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts, TOOL_KIND, toolItems } from './actions.js';
+import { doCopy, pasteButton } from './clip.js';
+const COPY_T = 'انسخه (Ctrl+C) لتلصقه بـ Ctrl+V هنا أو في خريطة أخرى';
 import { refreshView } from './layers.js';
 import { undo, redo, canUndo, canRedo } from './history.js';
 import { renderControls } from './controls.js';
@@ -147,6 +149,7 @@ function groupSpecs() {
   if (lay.length) S.push({ t: 'sep' }, ...layerBtns(lay));
   if (lay.length > 1) S.push({ t: 'sep' }, ...mergeBtns(lay));
   S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', title: 'نسخة من المحدَّد كله بجانبه (Ctrl+D)', fn: duplicateSelection },
+    { t: 'btn', icon: 'clipboard-text', label: 'انسخ', title: COPY_T, fn: () => doCopy() },
     { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', title: 'احذف المحدَّد كله (Delete)', fn: deleteSelection });
   return S;
 }
@@ -194,7 +197,7 @@ function selSpecs(e = ed.sel, k = ed.selKind) {
     S.push({ t: 'sep' });
     // الممحاة من خصائص المحدَّد: تُفتح مقيَّدةً به، فلا يُمسح إلا منه ما دام هو المحدَّد (لا ما فوقه ولا ما تحته)
     if (erasable(e, k) && !e._lock) S.push({ t: 'btn', icon: 'eraser', label: 'ممحاة', title: 'امحُ من هذا العنصر وحده: تبقى الممحاة مقيَّدة به ما دام محدَّداً، فلا تمسّ ما فوقه ولا ما تحته', fn: () => ed.tools.erase.lockTo(e, k) });
-    S.push({ t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } });
+    S.push({ t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'clipboard-text', label: 'انسخ', title: COPY_T, fn: () => doCopy() }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } });
   };
   if (k === 'roads') {
     S.push({ t: 'chips', label: 'الستايل', options: STY, get: () => roadSty(e), set: (v) => { styToRoad(v, e); styToRoad(v, D.road, true); } });
@@ -317,7 +320,7 @@ function selSpecs(e = ed.sel, k = ed.selKind) {
       const p = e.points[ed.selPoint];
       if (p) { S.push({ t: 'sep' }, { t: 'step', label: 'ارتفاع النقطة', unit: ' م', step: 1, min: 1, max: 300, get: () => p[1], set: (v) => { p[1] = v; } }); if (e.points.length > 2) S.push({ t: 'btn', icon: 'minus', label: 'حذف النقطة', fn: deleteSelection }); }
     } else if (T.dir !== false) S.push({ t: 'step', label: 'الاتجاه', step: 15, min: -180, max: 180, fmt: (v) => r2(v) + '°', get: () => e.dir || 0, set: (v) => { e.dir = v; } });
-    S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection });
+    S.push({ t: 'sep' }, { t: 'btn', icon: 'copy', label: 'نسخة', fn: duplicateSelection }, { t: 'btn', icon: 'clipboard-text', label: 'انسخ', title: COPY_T, fn: () => doCopy() }, { t: 'btn', icon: 'trash', label: 'حذف', cls: 'danger', fn: deleteSelection });
   }
   return S;
 }
@@ -426,6 +429,7 @@ export function initUI() {
   top.append(
     el('div', { class: 'brand' }, el('span', { class: 'logo', html: icon('cube') }), name, el('span', { id: 'saved', class: 'saved' })),
     el('div', { class: 'tgroup' }, tbtn('undo', 'arrow-u-up-right', 'تراجع (Ctrl+Z)', () => undo()), tbtn('redo', 'arrow-u-up-left', 'إعادة (Ctrl+Y)', () => redo()),
+      tbtn('pastebtn', 'clipboard', 'الصق ما نسخته (Ctrl+V): من هذه الخريطة أو من خريطة أخرى، عند موضع المؤشّر أو وسط المنظر', () => pasteButton()),
       el('button', { class: 'tbtn wide', id: 'snap', title: 'الالتصاق بالشبكة والزوايا (G)', onclick: () => { ed.opts.snap = !ed.opts.snap; ed.invalidate(); refreshTop(); toast(ed.opts.snap ? 'الالتصاق يعمل: العناصر تلتصق بالأمتار والزوايا' : 'الشبكة متوقفة: حركة حرّة'); } }, el('span', { html: icon('magnet') }), el('b', { text: 'شبكة' }))),
     el('span', { class: 'grow' }),
     el('button', { class: 'playbtn', id: 'playbtn', title: 'جرّب الخريطة', onclick: playMenu }, el('span', { html: icon('play') }), el('b', { text: 'جرّب الخريطة' })),
@@ -472,8 +476,7 @@ export function initUI() {
     if (ctrl && e.code === 'KeyZ') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
     else if (ctrl && e.code === 'KeyY') { e.preventDefault(); redo(); }
     else if (ctrl && e.code === 'KeyD') { e.preventDefault(); duplicateSelection(); }
-    else if (ctrl && e.code === 'KeyC') copySelection();
-    else if (ctrl && e.code === 'KeyV') paste();
+    // Ctrl+C و Ctrl+V: يتولّاهما حدثا النسخ واللصق من المتصفّح (clip.js) — فيصلان حافظة الجهاز ويعملان بين الخرائط
     else if (ctrl && e.code === 'KeyS') { e.preventDefault(); exportDialog(); }
     else if (ctrl && e.code === 'KeyA') { e.preventDefault(); if (ed.tool !== 'select') setTool('select'); const n = selectAll(); toast(n ? 'تم تحديد كل ما في الخريطة: ' + countAr(n) : 'الخريطة فارغة'); }
     else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSelection(); }

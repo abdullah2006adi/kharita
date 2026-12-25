@@ -8,7 +8,7 @@ const ICONS = ['hand-pointing', 'square', 'wave-sine', 'line-segment', 'road-hor
   'arrow-u-up-left', 'arrow-u-up-right', 'magnet', 'play', 'folder-open', 'floppy-disk', 'question', 'file-plus', 'upload-simple', 'download-simple',
   'copy', 'trash', 'arrows-clockwise', 'arrows-out', 'arrow-fat-up', 'arrows-out-cardinal', 'plus', 'minus', 'check', 'x', 'hash', 'infinity',
   'car', 'person-simple-walk', 'airplane-tilt', 'arrow-clockwise', 'arrow-counter-clockwise', 'magnifying-glass-plus', 'magnifying-glass-minus', 'house',
-  'cube-focus', 'clipboard-text', 'pencil-simple', 'arrow-left', 'arrows-horizontal', 'arrows-vertical', 'sign-out', 'warning-circle', 'info', 'lightbulb',
+  'cube-focus', 'clipboard-text', 'clipboard', 'pencil-simple', 'arrow-left', 'arrows-horizontal', 'arrows-vertical', 'sign-out', 'warning-circle', 'info', 'lightbulb',
   'image-square', 'stack-plus', 'check-circle', 'map-pin', 'hand-grabbing', 'mouse-simple', 'hand-tap', 'export', 'sliders', 'eye', 'target', 'sparkle', 'cube', 'path', 'bridge', 'subway', 'mountains', 'file-arrow-up', 'caret-down', 'caret-left', 'stack', 'arrow-line-up', 'arrow-up', 'arrow-down', 'arrow-line-down', 'selection-all', 'dots-six-vertical', 'caret-up', 'eye-slash', 'lock-simple', 'lock-simple-open', 'list-numbers', 'chart-line-up', 'arrows-down-up'];
 const ic = {};
 for (const n of ICONS) {

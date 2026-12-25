@@ -193,8 +193,8 @@ function centerOf(e, kind) {
   if (kind === 'walls') return [(e.from[0] + e.to[0]) / 2, (e.from[1] + e.to[1]) / 2];
   return e.pos ? [e.pos[0], e.pos[e.pos.length - 1]] : [0, 0];
 }
-export function paste() {
-  const C = ed.clip; if (!C) return;
+export function paste(C = ed.clip) {
+  if (!C) return;
   const L = (C.items || [{ kind: C.kind, json: C.json }]).map(({ kind, json }) => { const e = JSON.parse(json); e._id = newId(); reidParts(e); return { e, kind }; });
   const at = ed.lastGround || rig.target; let cx = 0, cz = 0;
   for (const { e, kind } of L) { const c = centerOf(e, kind); cx += c[0] / L.length; cz += c[1] / L.length; }
