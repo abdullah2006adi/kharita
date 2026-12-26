@@ -4,6 +4,7 @@
 // آثار الإطارات في الرمل مجرى غائر بلون الرمل، وعلى الإسفلت أثر مطاط أسود عند التفحيط فقط.
 // يستعمله المحرّر في «جرّب الخريطة»، واللعبتان حين تُربطان بالخرائط.
 import * as THREE from 'three';
+import { hyp, hyp3 } from './util.js';
 import { GROUNDS } from './format.js';
 import { invTone, DECAL_UNITS, INV_GLSL } from './materials.js';
 import { FX_DUST, FX_SPLASH, FX_SPLASH_AR } from './fx.gen.js';
@@ -321,7 +322,7 @@ export class GroundFx {
    */
   wheel(slot, key, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0, hex = null, drift = 0) {
     if (!this.loose(key) || power <= 0.02) return;
-    const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), c = this._color(key, hex), v = Math.min(45, Math.hypot(cvx, cvz));
+    const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), c = this._color(key, hex), v = Math.min(45, hyp(cvx, cvz));
     const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]), sx = bz, sz = -bx, slip = 1 - 0.5 * Math.min(1, v / 25);
     this._cx = cvx; this._cz = cvz;
     // 1) الحبيبات: دقيقة وسريعة، تُرى خطوطاً قصيرة
@@ -361,7 +362,7 @@ export class GroundFx {
    */
   splash(slot, x, y, z, bx, bz, power, cvx, cvz, dt, ox = 0, oz = 0, small = false) {
     if (power <= 0.02) return;
-    const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), v = Math.min(45, Math.hypot(cvx, cvz)), c = WATER_C;
+    const q = this._q(), p = Math.min(2, power), pp = Math.min(1.3, p), v = Math.min(45, hyp(cvx, cvz)), c = WATER_C;
     const A = this.acc[slot] || (this.acc[slot] = [0, 0, 0]);
     this._cx = cvx; this._cz = cvz;
     // 1) هيجان الماء تحت العجلة: ماء أبيض مخضوض يحيط بها ويبقى قربها (لا قطرات بيضاء متطايرة)
@@ -439,7 +440,7 @@ export class GroundFx {
     if (!on) { this.last[slot] = null; this._noLive(slot); return; }
     if (L && L.kind !== kind) L = null;                     // تغيّر السطح: يبدأ أثر جديد
     if (!L) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; this._noLive(slot); return; }
-    const dx = x - L.x, dz = z - L.z, d = Math.hypot(dx, dz);
+    const dx = x - L.x, dz = z - L.z, d = hyp(dx, dz);
     if (d > 6) { this.last[slot] = { x, y, z, l: null, r: null, v: 0, kind }; this._noLive(slot); return; }
     if (d < 0.02) return;
     const mx = dx / d, mz = dz / d, co = Math.abs(mx * fxh + mz * fzh), si = Math.sqrt(Math.max(0, 1 - co * co));
@@ -447,7 +448,7 @@ export class GroundFx {
     // فوق التلال والمنحدرات: كل طرف من الأثر يأخذ ارتفاع الأرض تحته (opts.heightAt)، فيلتصق الأثر بالسفح ولا يغوص فيه ولا يطفو
     let px = mz * w / 2, pz = -mx * w / 2; const hA = this.opts.heightAt, up = 0.03, y0 = L.y === undefined ? y : L.y;
     // العرض يُقاس على السطح لا في مسقطه: على سفحٍ جانبيّ حادّ يتمدّد العرض الأفقي على طول السفح أضعافاً، فيُقصَّر حتى يبقى الأثر بعرض الإطار
-    if (hA) { const dh = hA(x + px, z + pz, y) - hA(x - px, z - pz, y), sc = w / Math.hypot(w, dh); px *= sc; pz *= sc; }
+    if (hA) { const dh = hA(x + px, z + pz, y) - hA(x - px, z - pz, y), sc = w / hyp(w, dh); px *= sc; pz *= sc; }
     const l1 = [x + px, (hA ? hA(x + px, z + pz, y) : y) + up, z + pz], r1 = [x - px, (hA ? hA(x - px, z - pz, y) : y) + up, z - pz];
     const l0 = L.l || [L.x + px, (hA ? hA(L.x + px, L.z + pz, y0) : y0) + up, L.z + pz], r0 = L.r || [L.x - px, (hA ? hA(L.x - px, L.z - pz, y0) : y0) + up, L.z - pz];
     const k = kind ? Math.min(1, Math.max(0.15, power)) * Math.min(1, Math.max(0.5, 0.25 / w)) : sm(0.55, 0.95, co), ax = -2 * px, az = -2 * pz;   // اتجاه العرض مضروباً في العرض
@@ -467,7 +468,7 @@ export class GroundFx {
     this.tAc.array.set([ax, az, ax, az, ax, az, ax, az], i * 8);
     this.tCol.array.set([c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]], i * 12);
     const ux = r0[0] - l0[0], uy = r0[1] - l0[1], uz = r0[2] - l0[2], vx = l1[0] - l0[0], vy = l1[1] - l0[1], vz = l1[2] - l0[2];
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const n = Math.hypot(nx, ny, nz) || 1;
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const n = hyp3(nx, ny, nz) || 1;
     if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
     this.tNor.array.set([nx / n, ny / n, nz / n, nx / n, ny / n, nz / n, nx / n, ny / n, nz / n, nx / n, ny / n, nz / n], i * 12);
   }

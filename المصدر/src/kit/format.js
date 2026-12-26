@@ -1,6 +1,6 @@
 // صيغة ملف الخريطة «kharita»: القراءة، القيم الافتراضية، والكتابة المقروءة
 // الوحدة متر · y للأعلى · الزوايا بالدرجات (0 باتجاه +z، 90 باتجاه +x)
-import { r2, num } from './util.js';
+import { r2, num, hyp } from './util.js';
 /** مواد الأجسام (أسماؤها وأوزانها في materials-obj.js) */
 const MAT_IDS = ['plastic', 'wood', 'metal', 'stone', 'rubber', 'glass', 'cardboard'];
 
@@ -145,7 +145,7 @@ function mergeLegacy(m) {
   for (const rd of (m.roads || []).filter((r) => r.merge)) {
     let host = null; const P = rd.points;
     for (let i = 0; i < P.length; i++) {                                  // على طول محوره كل 8 م تقريباً، لا عند نقاط التحكّم وحدها
-      const q = P[Math.min(P.length - 1, i + 1)], n = Math.max(1, Math.ceil(Math.hypot(q[0] - P[i][0], q[2] - P[i][2]) / 8));
+      const q = P[Math.min(P.length - 1, i + 1)], n = Math.max(1, Math.ceil(hyp(q[0] - P[i][0], q[2] - P[i][2]) / 8));
       for (let k = 0; k < n; k++) { const x = P[i][0] + (q[0] - P[i][0]) * k / n, z = P[i][2] + (q[2] - P[i][2]) * k / n; for (const A of m.areas) if (A.type !== 'water' && inAreaXZ(A, x, z) && (!host || zOf(A) >= zOf(host))) host = A; }
     }
     if (!host) continue;
@@ -355,8 +355,8 @@ export function contentBounds(m) {
   let b = null;
   const P = (x, z, r = 0) => { if (!b) b = { x0: x - r, z0: z - r, x1: x + r, z1: z + r }; else { b.x0 = Math.min(b.x0, x - r); b.z0 = Math.min(b.z0, z - r); b.x1 = Math.max(b.x1, x + r); b.z1 = Math.max(b.z1, z + r); } };
   for (const r of m.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2);
-  for (const a of m.areas || []) { P(a.pos[0], a.pos[1], Math.hypot(a.size[0], a.size[1]) / 2); if (a.parts) { for (const q of a.parts.areas || []) P(q.pos[0], q.pos[1], Math.hypot(q.size[0], q.size[1]) / 2); for (const r of a.parts.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2); } }
-  for (const o of m.buildings || []) P(o.pos[0], o.pos[o.pos.length - 1], Math.hypot(o.size[0], o.size[2]) / 2);
+  for (const a of m.areas || []) { P(a.pos[0], a.pos[1], hyp(a.size[0], a.size[1]) / 2); if (a.parts) { for (const q of a.parts.areas || []) P(q.pos[0], q.pos[1], hyp(q.size[0], q.size[1]) / 2); for (const r of a.parts.roads || []) for (const p of r.points) P(p[0], p[2], (r.width || 12) / 2 + 2); } }
+  for (const o of m.buildings || []) P(o.pos[0], o.pos[o.pos.length - 1], hyp(o.size[0], o.size[2]) / 2);
   for (const w of m.walls || []) { const r = w.tunnel ? w.thick / 2 : 0; P(w.from[0], w.from[1], r); P(w.to[0], w.to[1], r); if (w.tunnel && w.points) for (const p of w.points) P(p[0], p[2], r); }
   for (const o of m.objects || []) P(o.pos[0], o.pos[o.pos.length - 1], 3);
   for (const k of m.markers || []) { if (k.points) for (const p of k.points) P(p[0], p[2]); else if (k.pos) P(k.pos[0], k.pos[k.pos.length - 1], 3); }

@@ -2,7 +2,7 @@
 // إن كان سالباً)، وتعود إلى مستوى الأرض عند أطرافها بميلٍ صفر فلا حافة ظاهرة.
 // الدوالّ هنا هي المرجع الوحيد لشكل التلّ: منها يُبنى مجسّمه، ومنها يُجاب «ما ارتفاع الأرض هنا؟» للقيادة والمشي ووضع الأجسام.
 import * as THREE from 'three';
-import { DEG } from './util.js';
+import { DEG, hyp, hyp3 } from './util.js';
 
 /** حدّ الارتفاع والعمق: لا حدّ عملياً (يختار المستخدم ما يشاء صعوداً ونزولاً) — الرقم حارسٌ من القيم الفاسدة فقط */
 export const HILL_LIMIT = 100000;
@@ -54,7 +54,7 @@ export function hillMeshAt(a, x, z) {
     return l1 * ha + l2 * hb + (1 - l1 - l2) * hc;
   };
   if (a.shape === 'circle') {
-    const u = lx / hw, v = lz / hd, rho = Math.hypot(u, v); if (rho >= 1) return 0;
+    const u = lx / hw, v = lz / hd, rho = hyp(u, v); if (rho >= 1) return 0;
     const [nr, ns] = hillRes(a), th = ((Math.atan2(u, v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), j = Math.min(ns - 1, Math.floor(th / (Math.PI * 2) * ns)), k = Math.min(nr - 1, Math.floor(ringT(rho) * nr));
     const V = (kk, jj) => { const an = (jj % ns) / ns * Math.PI * 2, r = ringR(kk / nr); return [Math.sin(an) * hw * r, Math.cos(an) * hd * r]; };
     if (k === 0) { const A = V(1, j), B = V(1, j + 1); return tri(A[0], A[1], B[0], B[1], 0, 0); }
@@ -72,7 +72,7 @@ export function hillMeshAt(a, x, z) {
 export function hillGeometry(a, t) {
   const H = hillH(a), hw = a.size[0] / 2, hd = a.size[1] / 2, P = [], N = [], U = [], I = [];
   const put = (lx, lz) => {
-    const s = slopeLocal(a, lx, lz, H), l = Math.hypot(s[0], 1, s[1]);
+    const s = slopeLocal(a, lx, lz, H), l = hyp3(s[0], 1, s[1]);
     P.push(lx, hillLocal(a, lx, lz, H), lz); N.push(-s[0] / l, 1 / l, -s[1] / l); U.push(lx / t, lz / t);
   };
   if (a.shape === 'circle') {
@@ -149,7 +149,7 @@ const _va = [0, 0], _vb = [0, 0], _vc = [0, 0];
 export function gridLocate(g, lx, lz, out) {
   let i0, i1, i2;
   if (g.circ) {
-    const u = lx / g.ew, v = lz / g.ed, rho = Math.hypot(u, v); if (rho >= 1) return false;
+    const u = lx / g.ew, v = lz / g.ed, rho = hyp(u, v); if (rho >= 1) return false;
     const nr = g.n0, ns = g.n1, th = ((Math.atan2(u, v) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), j = Math.min(ns - 1, Math.floor(th / (Math.PI * 2) * ns)), at = (k, jj) => 1 + (k - 1) * ns + (jj % ns);
     // الحلقة: بين مضلّعَي الحلقتين k و k+1 (المضلّع داخل الدائرة: الحلقة تُحسب من الوتر لا من القوس)
     const a0 = j / ns * Math.PI * 2, a1 = (j + 1) / ns * Math.PI * 2, ex = Math.sin(a1) - Math.sin(a0), ez = Math.cos(a1) - Math.cos(a0);
@@ -208,7 +208,7 @@ function smoothP(g, hy, a, b) {
  */
 export function gridSmoothY(g, hy, lx, lz) {
   if (g.circ) {
-    const u = lx / g.ew, v = lz / g.ed, rho = Math.hypot(u, v); if (rho >= 1) return null;
+    const u = lx / g.ew, v = lz / g.ed, rho = hyp(u, v); if (rho >= 1) return null;
     const th = ((Math.atan2(u, v) % TAU) + TAU) % TAU;
     return smoothP(g, hy, th / TAU * g.n1, ringT(rho) * g.n0);
   }
@@ -271,7 +271,7 @@ export function gridGeometry(g, hy, t, tol = MESH_TOL) {
       const ax = P[i0 * 3], ay = P[i0 * 3 + 1], az = P[i0 * 3 + 2], ux = P[i1 * 3] - ax, uy = P[i1 * 3 + 1] - ay, uz = P[i1 * 3 + 2] - az, wx = P[i2 * 3] - ax, wy = P[i2 * 3 + 1] - ay, wz = P[i2 * 3 + 2] - az;
       const ny = uz * wx - ux * wz; if (Math.abs(ny) < 1e-12) return null;
       const nx = uy * wz - uz * wy, nz = ux * wy - uy * wx;
-      q[0] = ay - (nx * (x - ax) + nz * (z - az)) / ny; q[1] = Math.abs(ny) / Math.hypot(nx, ny, nz); return q;
+      q[0] = ay - (nx * (x - ax) + nz * (z - az)) / ny; q[1] = Math.abs(ny) / hyp3(nx, ny, nz); return q;
     };
     // فرزٌ سريع: الخلية التي ارتفاعات جوارها على استقامة واحدة (فروقها الثانية والتواؤها دون الحدّ بكثير) مستويةٌ لا تُقاس
     const Hc = circ ? (a, b) => (b <= 0 ? hy[0] : hy[V(a, Math.min(NB, b))]) : (a, b) => hy[V(Math.max(0, Math.min(NA, a)), Math.max(0, Math.min(NB, b)))];
@@ -408,7 +408,7 @@ export function waterBank(hw, soft) { return soft ? Math.min(hw * 0.9, Math.max(
 export function waterDepthAt(a, x, z) {
   const dx = x - a.pos[0], dz = z - a.pos[1], rot = (a.rot || 0) * Math.PI / 180, c = Math.cos(rot), s = Math.sin(rot);
   const lx = dx * c - dz * s, lz = dx * s + dz * c, hw = a.size[0] / 2, hd = a.size[1] / 2;
-  const e = a.shape === 'circle' ? (1 - Math.hypot(lx / (hw || 1), lz / (hd || 1))) * Math.min(hw, hd) : Math.min(hw - Math.abs(lx), hd - Math.abs(lz));
+  const e = a.shape === 'circle' ? (1 - hyp(lx / (hw || 1), lz / (hd || 1))) * Math.min(hw, hd) : Math.min(hw - Math.abs(lx), hd - Math.abs(lz));
   if (e <= 0) return e * WATER_OUT;
   const t = Math.min(1, e / waterBeach(a)); return waterMax(a) * t * t * (3 - 2 * t);
 }

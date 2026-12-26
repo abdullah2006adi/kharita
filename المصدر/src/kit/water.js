@@ -2,6 +2,7 @@
 // (فيروزياً في الضحل ثم أزرق كلما عمق)، وعلى القاع شبكة ضوء متحركة، وعلى السطح تموّجات وبريق شمس، وعند الشاطئ يرقّ حتى تُرى
 // الأرض المجاورة من تحته (تداخل طبيعي) وزبد خفيف. ومع «أمواج الشاطئ» يتقدّم الماء على اليابسة ثم ينحسر ويترك الرمل مبتلّاً.
 import * as THREE from 'three';
+import { hyp } from './util.js';
 import { SKY_GLSL } from './skyglsl.js';
 import { INV_GLSL, layerOffset, eraseUniforms, ERASE_GLSL } from './materials.js';
 import { WATER_OUT, WAVE_AMP } from './terrain.js';
@@ -16,7 +17,7 @@ export const WATER_U = {
 // خامة الماء (256×256 تتكرر بلا فواصل): R،G ميل السطح · B الارتفاع (ضجيج ناعم) · A شبكة الضوء على القاع
 function makeWaterTex() {
   const N = 256, H = new Float32Array(N * N); let s = 20261; const R = () => (s = (s * 16807) % 2147483647) / 2147483647, comps = [];
-  for (let i = 0; i < 30; i++) { let kx, ky, k; do { kx = Math.round((R() * 2 - 1) * 13); ky = Math.round((R() * 2 - 1) * 13); k = Math.hypot(kx, ky); } while (k < 2.5 || k > 13.5); comps.push([kx, ky, R() * 6.2832, 1 / Math.pow(k, 1.1)]); }
+  for (let i = 0; i < 30; i++) { let kx, ky, k; do { kx = Math.round((R() * 2 - 1) * 13); ky = Math.round((R() * 2 - 1) * 13); k = hyp(kx, ky); } while (k < 2.5 || k > 13.5); comps.push([kx, ky, R() * 6.2832, 1 / Math.pow(k, 1.1)]); }
   let mx = 0;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let h = 0; for (const c of comps) h += c[3] * Math.sin((c[0] * x + c[1] * y) * 6.2832 / N + c[2]); H[y * N + x] = h; mx = Math.max(mx, Math.abs(h)); }
   const at = (x, y) => H[((y + N) % N) * N + ((x + N) % N)], SX = new Float32Array(N * N), SY = new Float32Array(N * N); let ms = 0;
@@ -57,7 +58,7 @@ function makeFoamTex() {
   for (let i = 0; i < 900; i++) {                                   // فقاعات: دوائر صغيرة بحافة بيضاء
     const cx = R() * N, cy = R() * N, r = 0.8 + R() * R() * 3.2;
     for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
-      const k = Math.abs(Math.hypot(x - cx, y - cy) - r * 0.75), a = Math.max(0, 1 - k / Math.max(0.7, r * 0.35)), j = ((((y % N) + N) % N) * N + (((x % N) + N) % N)) * 4 + 3;
+      const k = Math.abs(hyp(x - cx, y - cy) - r * 0.75), a = Math.max(0, 1 - k / Math.max(0.7, r * 0.35)), j = ((((y % N) + N) % N) * N + (((x % N) + N) % N)) * 4 + 3;
       d[j] = Math.min(255, d[j] + a * 230);
     }
   }

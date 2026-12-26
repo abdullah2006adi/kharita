@@ -2,7 +2,7 @@
 // تدفعه السيارة (أو الماشي) بدفعة تحفظ الزخم بين الكتلتين: الخفيف يطير ويدور، والثقيل يتزحزح قليلاً وتخسر السيارة من سرعتها بقدره.
 // ثم يسقط بالجاذبية ويرتدّ وينزلق ويتدحرج على الأرض بزواياه الثماني حتى يستقرّ على أحد وجوهه، وتصدّه الجدران والمباني
 import * as THREE from 'three';
-import { clamp, objMass } from '../kit/index.js';
+import { clamp, objMass, hyp, hyp3 } from '../kit/index.js';
 
 const GR = 9.81;            // الجاذبية الأرضية
 const SUB = 4;              // خطوات فرعية في كل إطار (دقّة الارتطام والتدحرج)
@@ -37,7 +37,7 @@ export class Bodies {
       cx: (b0.min.x + b0.max.x) / 2 * s.x, cy: (b0.min.y + b0.max.y) / 2 * s.y, cz: (b0.min.z + b0.max.z) / 2 * s.z,   // مركز الكتلة من أصل الجسم
       q: obj.quaternion.clone(), R: new Float64Array(9), p: [0, 0, 0], v: [0, 0, 0], w: [0, 0, 0],
       iI: [3 / (m * (hy * hy + hz * hz)), 3 / (m * (hx * hx + hz * hz)), 3 / (m * (hx * hx + hy * hy))],   // صندوق مصمت: I = m(b²+c²)/12
-      r: Math.hypot(hx, hy, hz), A: 4 * Math.max(hx * hy, hx * hz, hy * hz), awake: false, still: 0,
+      r: hyp3(hx, hy, hz), A: 4 * Math.max(hx * hy, hx * hz, hy * hz), awake: false, still: 0,
       C: new Float64Array(24), hull: [], y0: 0, y1: 0,
     };
     this._mat(b);
@@ -112,19 +112,19 @@ export class Bodies {
         let vx = v[0] + (w[1] * rz - w[2] * ry), vy = v[1] + (w[2] * rx - w[0] * rz), vz = v[2] + (w[0] * ry - w[1] * rx);
         const kn = this._k(b, rx, ry, rz, 0, 1, 0), acc = Math.max(0, aN[c] + (tg[c] - vy) / kn), dj = acc - aN[c]; aN[c] = acc;
         if (dj) { this._imp(b, rx, ry, rz, 0, dj, 0); vx = v[0] + (w[1] * rz - w[2] * ry); vz = v[2] + (w[0] * ry - w[1] * rx); }
-        const vt = Math.hypot(vx, vz);
+        const vt = hyp(vx, vz);
         if (vt > 1e-5) {
           const tx = -vx / vt, tz = -vz / vt, kt = this._k(b, rx, ry, rz, tx, 0, tz), jt = Math.min(vt / kt, Math.max(0, MU * aN[c] - aT[c]));
           if (jt > 0) { aT[c] += jt; this._imp(b, rx, ry, rz, tx * jt, 0, tz * jt); }
         }
       }
       // مقاومة الهواء (تبطئ الخفيف الطائر)، ومقاومة التدحرج على الأرض
-      const sp = Math.hypot(v[0], v[1], v[2]), kd = 0.6 * b.A / b.m * sp * h;
+      const sp = hyp3(v[0], v[1], v[2]), kd = 0.6 * b.A / b.m * sp * h;
       if (kd > 0) { v[0] /= 1 + kd; v[1] /= 1 + kd; v[2] /= 1 + kd; }
       const f = Math.exp(-(n ? 2.5 : 0.25) * h); w[0] *= f; w[1] *= f; w[2] *= f;     // يتباطأ دورانه: قليلاً في الهواء، وكثيراً وهو يحتكّ بالأرض
       // الحركة والدوران
       p[0] += v[0] * h; p[1] += v[1] * h; p[2] += v[2] * h;
-      const wl = Math.hypot(w[0], w[1], w[2]);
+      const wl = hyp3(w[0], w[1], w[2]);
       if (wl > 1e-7) { _ax.set(w[0] / wl, w[1] / wl, w[2] / wl); _dq.setFromAxisAngle(_ax, wl * h); b.q.premultiply(_dq).normalize(); }
     }
     // الجدران والمباني والأجسام الثابتة: تصدّه وترتدّ سرعته عنها
@@ -137,7 +137,7 @@ export class Bodies {
     }
     // يهدأ ويستقرّ: يتوقف حسابه حتى يُصدم من جديد
     const v = b.v, w = b.w;
-    if (touching && Math.hypot(v[0], v[1], v[2]) < 0.06 && Math.hypot(w[0], w[1], w[2]) < 0.15) {
+    if (touching && hyp3(v[0], v[1], v[2]) < 0.06 && hyp3(w[0], w[1], w[2]) < 0.15) {
       b.still += dt;
       if (b.still > 0.5) {                                   // استقرّ: يُنزَل حتى تلمس أدنى زواياه الأرض تماماً (لا يبقى معلّقاً بسنتيمتر)
         b.awake = false; v.fill(0); w.fill(0);
@@ -204,10 +204,10 @@ export class Bodies {
         const lift = 0.35 * clamp(1 - b.m / 250, 0, 1) * (b.y1 - a.y0 < 1.3 ? 1 : 0.3) * (0.75 + 0.5 * Math.random());
         let jx = -nx * J, jz = -nz * J; const jy = lift * J;
         // الاحتكاك في الصدمة المائلة: السيارة تجرّ الجسم معها جانباً
-        const tvx = (a.vx - bvx) - vn * nx, tvz = (a.vz - bvz) - vn * nz, tv = Math.hypot(tvx, tvz);
+        const tvx = (a.vx - bvx) - vn * nx, tvz = (a.vz - bvz) - vn * nz, tv = hyp(tvx, tvz);
         if (tv > 1e-4) { const kt = 1 / M + this._k(b, rx, ry, rz, tvx / tv, 0, tvz / tv, AN), jt = Math.min(tv / kt, MU_HIT * J); jx += tvx / tv * jt; jz += tvz / tv * jt; }
         this._imp(b, rx, ry, rz, jx, jy, jz, AN);
-        const wl = Math.hypot(w[0], w[1], w[2]); if (wl > 22) { w[0] *= 22 / wl; w[1] *= 22 / wl; w[2] *= 22 / wl; }   // أقصى دوران بعد الصدمة: 3.5 دورات في الثانية
+        const wl = hyp3(w[0], w[1], w[2]); if (wl > 22) { w[0] *= 22 / wl; w[1] *= 22 / wl; w[2] *= 22 / wl; }   // أقصى دوران بعد الصدمة: 3.5 دورات في الثانية
         r.jx = -jx; r.jz = -jz;                                             // الدفعة المعاكسة على السيارة
         r.hits = [{ e: b.e, J, vn: -vn, m: b.m, x: cpx, y: cy, z: cpz, dv: J / M }];   // الصدمة نفسها: قوّتها وسرعة الاقتراب، لصوتها وأثرها بحسب مادّة الجسم
       }

@@ -1,6 +1,6 @@
 // المباني والجدران والمساحات الأرضية
 import * as THREE from 'three';
-import { MeshBuilder, DEG, color, shade } from './util.js';
+import { MeshBuilder, DEG, color, shade, hyp } from './util.js';
 import { GROUNDS, ROAD_PRESETS, ROAD_TYPES } from './format.js';
 import { straightMarks } from './road.js';
 import { surfaceMat, groundOpts, layerY, layerOrder, areaFeather } from './materials.js';
@@ -43,7 +43,7 @@ export function buildBuilding(b) {
       else mb.tri(p0, p1, [0, h, 0], null, ROOF_UV);
     }
   } else if (b.shape === 'ramp') {
-    const sl = Math.hypot(d, h), t = TILE[st] || 4;
+    const sl = hyp(d, h), t = TILE[st] || 4;
     mb.material(0);
     mb.quad([-hw, h, hd], [hw, h, hd], [hw, 0, -hd], [-hw, 0, -hd], null, [[0, sl / t], [w / t, sl / t], [w / t, 0], [0, 0]]);
     mb.quad([-hw, 0, hd], [hw, 0, hd], [hw, h, hd], [-hw, h, hd], null, wallUV(st === 'windows' ? 'plain' : st, w, h));
@@ -87,7 +87,7 @@ export function buildBuilding(b) {
 
 /** جدار من نقطة إلى نقطة. rel: ارتفاع قاعدته على طوله (من from إلى to، عيّنات متساوية البعد) حين يتبع أرضاً مائلة؛ وبلا rel قاعدته مستوية */
 export function buildWall(wl, rel) {
-  const dx = wl.to[0] - wl.from[0], dz = wl.to[1] - wl.from[1], len = Math.max(0.05, Math.hypot(dx, dz));
+  const dx = wl.to[0] - wl.from[0], dz = wl.to[1] - wl.from[1], len = Math.max(0.05, hyp(dx, dz));
   const h = wl.height, t = wl.thick, hl = len / 2, ht = t / 2, st = wl.style || 'plain';
   const mb = new MeshBuilder();
   const uvT = wallUV(st === 'windows' || st === 'glass' ? 'plain' : st, t, h);
@@ -108,7 +108,7 @@ export function buildWall(wl, rel) {
 }
 export function wallFrame(wl) {
   const dx = wl.to[0] - wl.from[0], dz = wl.to[1] - wl.from[1];
-  return { cx: (wl.from[0] + wl.to[0]) / 2, cz: (wl.from[1] + wl.to[1]) / 2, len: Math.max(0.05, Math.hypot(dx, dz)), ang: Math.atan2(-dz, dx) };
+  return { cx: (wl.from[0] + wl.to[0]) / 2, cz: (wl.from[1] + wl.to[1]) / 2, len: Math.max(0.05, hyp(dx, dz)), ang: Math.atan2(-dz, dx) };
 }
 
 /** مساحة ماء: سطح شفاف يمتد قليلاً خارج حدودها (لتداخل الشاطئ، ولتصعد عليه أمواج الشاطئ إن فُعّلت) */

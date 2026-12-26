@@ -1,6 +1,6 @@
 import { pathY, pathAt, ringPoint, keepRanges, SKIRT } from './tunnel.js';
 // الاصطدام والأرضية: يُبنى من الخريطة مرة واحدة ثم تسأله اللعبة كل إطار
-import { Grid, clamp, DEG } from './util.js';
+import { Grid, clamp, DEG, hyp, hyp3 } from './util.js';
 import { getPrefab, prefabInfo } from './prefabs.js';
 import { isBody } from './materials-obj.js';
 import { getModel, modelSurface } from './models.js';
@@ -37,12 +37,21 @@ function tunnelQuad(ref, T, sa, sb, yLo, X, Z, r0, r1) {
   if (!sgn) return null;
   const gx = (X[0] + X[1] + X[2] + X[3]) / 4, gz = (Z[0] + Z[1] + Z[2] + Z[3]) / 4, E = [], N = [], L = [];
   for (let e = 0; e < 4; e++) {
-    const b = (e + 1) & 3; let ex = X[b] - X[e], ez = Z[b] - Z[e]; const l = Math.hypot(ex, ez);
+    const b = (e + 1) & 3; let ex = X[b] - X[e], ez = Z[b] - Z[e]; const l = hyp(ex, ez);
     if (l < 1e-6 && (e === 0 || e === 2)) return null;
     ex /= l || 1; ez /= l || 1; let nx = ez, nz = -ex; if ((gx - X[e]) * nx + (gz - Z[e]) * nz > 0) { nx = -nx; nz = -nz; }
     E.push(ex, ez); N.push(nx, nz); L.push(l);
   }
   return { t: 'tq', ref, tun: true, T, sa, sb, yLo, X, Z, E, N, L, r0, r1, pv: null, nx: null };
+}
+
+// ما تصدمه الدائرة من جانب طريق أو حاجزه: كائنان ثابتان (لا يُحجز واحد لكل صدمة)
+const RAIL_HIT = Object.freeze({ rail: true }), ROAD_HIT = Object.freeze({ road: true });
+/** أقوى صدمة حتى الآن: كائن واحد للنداء كله يُحدَّث إن جاء أقوى منه */
+function strike(hit, nx, nz, depth, item) {
+  if (!hit) return { nx, nz, depth, item };
+  if (depth > hit.depth) { hit.nx = nx; hit.nz = nz; hit.depth = depth; hit.item = item; }
+  return hit;
 }
 
 export class Physics {
@@ -186,7 +195,7 @@ export class Physics {
   /** عمودي المثلّث t في العالم (بدوران المجسّم ومقياسه) */
   _wn(it, t, out) {
     const N = it.H.N, nx = N[t * 3] / it.sx, ny = N[t * 3 + 1] / it.sy, nz = N[t * 3 + 2] / it.sz;
-    const wx = nx * it.c + nz * it.s, wz = -nx * it.s + nz * it.c, l = Math.hypot(wx, ny, wz) || 1;
+    const wx = nx * it.c + nz * it.s, wz = -nx * it.s + nz * it.c, l = hyp3(wx, ny, wz) || 1;
     out[0] = wx / l; out[1] = ny / l; out[2] = wz / l; return out;
   }
   /**
@@ -203,7 +212,7 @@ export class Physics {
       this._wn(it, ft, w); const f = w[1] < 0 ? -1 : 1, ny = w[1] * f;
       if (ny > 0.05) { gx = clamp(-w[0] * f / ny, -4, 4); gz = clamp(-w[2] * f / ny, -4, 4); }
     }
-    const G = Math.hypot(gx, gz) * a.r, lo = base - G + a.step, hi = base + G + a.h;
+    const G = hyp(gx, gz) * a.r, lo = base - G + a.step, hi = base + G + a.h;
     const dx = a.x - it.cx, dz = a.z - it.cz, lx = (dx * c - dz * s) / sx, lz = (dx * s + dz * c) / sz, rl = a.r / Math.min(sx, sz);
     const i0 = Math.max(0, Math.floor((lx - rl - H.x0) / H.bs)), i1 = Math.min(H.bnx - 1, Math.floor((lx + rl - H.x0) / H.bs));
     const j0 = Math.max(0, Math.floor((lz - rl - H.z0) / H.bs)), j1 = Math.min(H.bnz - 1, Math.floor((lz + rl - H.z0) / H.bs));
@@ -240,8 +249,8 @@ export class Physics {
         if (sg === 0 || Math.abs(area) < 1e-6) inside = false;                          // مسقط بلا مساحة (جدار قائم تماماً): المسافة إليه وحدها
         const d = Math.sqrt(bd); if (!inside && d >= a.r) continue;
         let nx, nz, pen;
-        if (inside) { pen = Math.min(a.r + d, a.r + 0.6); if (d > 1e-6) { nx = (qx - a.x) / d; nz = (qz - a.z) / d; } else { const h = Math.hypot(w[0], w[2]) || 1; nx = w[0] / h; nz = w[2] / h; } }
-        else { pen = a.r - d; if (d > 1e-6) { nx = (a.x - qx) / d; nz = (a.z - qz) / d; } else { const h = Math.hypot(w[0], w[2]) || 1; nx = w[0] / h; nz = w[2] / h; } }
+        if (inside) { pen = Math.min(a.r + d, a.r + 0.6); if (d > 1e-6) { nx = (qx - a.x) / d; nz = (qz - a.z) / d; } else { const h = hyp(w[0], w[2]) || 1; nx = w[0] / h; nz = w[2] / h; } }
+        else { pen = a.r - d; if (d > 1e-6) { nx = (a.x - qx) / d; nz = (a.z - qz) / d; } else { const h = hyp(w[0], w[2]) || 1; nx = w[0] / h; nz = w[2] / h; } }
         if (!best || pen > best.push) best = { nx, nz, push: pen };
         if (this.dbg) this.dbg.push({ t, pen: +pen.toFixed(3), base: +base.toFixed(2), g: [+gx.toFixed(2), +gz.toFixed(2)], at: [+a.x.toFixed(2), +a.z.toFixed(2), +a.y.toFixed(2)] });
       }
@@ -281,106 +290,127 @@ export class Physics {
    * يعيد أقوى صدمة: { nx, nz, depth, item } أو null. onPush(item) يُنادى عند صدم جسم خفيف بسيارة.
    */
   collide(a, onPush) {
+    // تُنادى مراتٍ في كل صورة: لا تحجز من الذاكرة شيئاً إلا كائن الصدمة نفسه إن وقعت (لا دوالّ مؤقتة، ولا كائن لكل قطعة مرشّحة)
     let hit = null;
-    const note = (nx, nz, depth, item) => { if (!hit || depth > hit.depth) hit = { nx, nz, depth, item }; };
+    const G = this.grid, gc = G.cell, gm = G.m;
+    // خصائص الجسم في متغيّرات (انظر _roads): يُكتب الموضع في الكائن عند كل دفعة، فمن يقرؤه منه (_tqPush و_surfPush و_roads) يجده محدَّثاً
+    let ax = a.x, az = a.z; const ay = a.y, ar = a.r, ah = a.h, astep = a.step, acar = a.car, askip = a.skipTun;
     for (let pass = 0; pass < 3; pass++) {
       let moved = false, tops = null;
-      this.grid.each(a.x - a.r, a.z - a.r, a.x + a.r, a.z + a.r, (it) => {
-        if (it.gone || it._p === this._stamp) return; it._p = this._stamp;
-        if (it.t === 'tq') { const r = this._tqPush(it, a); if (r) { a.x += r.nx * r.push; a.z += r.nz * r.push; moved = true; note(r.nx, r.nz, r.push, it); } return; }
+      const gi0 = Math.floor((ax - ar) / gc), gi1 = Math.floor((ax + ar) / gc), gj0 = Math.floor((az - ar) / gc), gj1 = Math.floor((az + ar) / gc);
+      for (let gi = gi0; gi <= gi1; gi++) for (let gj = gj0; gj <= gj1; gj++) {
+        const gcell = gm.get(G._k(gi, gj)); if (!gcell) continue;
+        items: for (let gq = 0; gq < gcell.length; gq++) {
+        const it = gcell[gq];
+        if (it.gone || it._p === this._stamp) continue; it._p = this._stamp;
+        if (it.t === 'tq') { const r = this._tqPush(it, a); if (r) { ax += r.nx * r.push; az += r.nz * r.push; a.x = ax; a.z = az; moved = true; hit = strike(hit, r.nx, r.nz, r.push, it); } continue items; }
         if (it.tun && it.ref && !it.portal) {
           // أرضيّة النفق وسقفه (بلاطتان مدرّجتان على المنحدر) لا تصدّان من في جوفه — وفي الملتقى قد يكون في جوف نفقين معاً
-          const sk = a.skipTun; if (sk && (typeof sk === 'string' ? it.ref._id === sk : sk.has(it.ref._id))) return;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
+          const sk = askip; if (sk && (typeof sk === 'string' ? it.ref._id === sk : sk.has(it.ref._id))) continue items;   // في جوف هذا النفق: حدُّه مسارُه نفسه (tunnelPush) لا صناديقه — فلا ركنٌ ولا منحدرٌ يصنع جداراً في الهواء
           // ومن يقف على ظهر النفق: سطحُه الناعم (من مساره) أرضُه، وصناديقه — وهي مدرّجةٌ على المنحدر، يعلو كلٌّ منها عن السطح عند طرفه الأدنى — لا تصدّه
-          if (!tops) tops = this.world.tunnelTops(a.x, a.z, this._tops || (this._tops = []));
-          for (let k = 0; k < tops.length; k++) if (tops[k].id === it.ref._id && a.y >= tops[k].top - a.step - 0.1) return;
+          if (!tops) tops = this.world.tunnelTops(ax, az, this._tops || (this._tops = []));
+          for (let k = 0; k < tops.length; k++) if (tops[k].id === it.ref._id && ay >= tops[k].top - astep - 0.1) continue items;
         }
-        if (a.y + a.h <= it.y0 || a.y >= it.y1) return;
-        if (it.roof && a.y < it.y0) return;                             // من تحت سقف النفق لا يدفعه السقف جانباً (يحدّه ceilY من فوق)
+        if (ay + ah <= it.y0 || ay >= it.y1) continue items;
+        if (it.roof && ay < it.y0) continue items;                             // من تحت سقف النفق لا يدفعه السقف جانباً (يحدّه ceilY من فوق)
         // من يقف على سطح الجسر لا تصدمه أعمدته ولا عوارضها التي تحته: على المنحدر الحادّ تعلو العارضةُ (صندوقها أفقي) سطحَ الطريق من جهتها المنخفضة،
         // وكان الشرط «ارتفاعه فوق 1 م» يُسقط الاستثناء عن الجسر القائم في وادٍ (ارتفاعاته سالبة) فتصطدم السيارة بعارضةٍ لا تراها وهي على الطريق
-        if (it.under) { const hr = it.under.heightAt(a.x, a.z, a.y + 2.2); if (hr !== null && a.y >= hr - 1.3) return; }
-        const dx = a.x - it.cx, dz = a.z - it.cz;
+        if (it.under) { const hr = it.under.heightAt(ax, az, ay + 2.2); if (hr !== null && ay >= hr - 1.3) continue items; }
+        const dx = ax - it.cx, dz = az - it.cz;
         let nx, nz, push;
-        if (it.t === 'surf') { const r = this._surfPush(it, a); if (!r) return; nx = r.nx; nz = r.nz; push = r.push; }
+        if (it.t === 'surf') { const r = this._surfPush(it, a); if (!r) continue items; nx = r.nx; nz = r.nz; push = r.push; }
         else if (it.t === 'circle') {
-          const d = Math.hypot(dx, dz), R = a.r + it.r; if (d >= R) return;
-          if (it.y1 <= a.y + a.step) return;
+          const d = hyp(dx, dz), R = ar + it.r; if (d >= R) continue items;
+          if (it.y1 <= ay + astep) continue items;
           if (d > 1e-6) { nx = dx / d; nz = dz / d; } else { nx = 1; nz = 0; } push = R - d;
         } else {
           const lx = dx * it.c - dz * it.s, lz = dx * it.s + dz * it.c;
           const qx = clamp(lx, -it.hw, it.hw), qz = clamp(lz, -it.hd, it.hd), ex = lx - qx, ez = lz - qz, d2 = ex * ex + ez * ez;
-          if (d2 >= a.r * a.r) return;
+          if (d2 >= ar * ar) continue items;
           const top = it.top === 'wedge' ? it.y0 + clamp((qz + it.hd) / (2 * it.hd), 0, 1) * (it.y1 - it.y0) : it.y1;
-          if (top <= a.y + a.step) return;
+          if (top <= ay + astep) continue items;
           let lnx, lnz;
-          if (d2 > 1e-9) { const d = Math.sqrt(d2); lnx = ex / d; lnz = ez / d; push = a.r - d; }
-          else { const px = it.hw - Math.abs(lx), pz = it.hd - Math.abs(lz); if (px < pz) { lnx = lx < 0 ? -1 : 1; lnz = 0; push = px + a.r; } else { lnx = 0; lnz = lz < 0 ? -1 : 1; push = pz + a.r; } }
+          if (d2 > 1e-9) { const d = Math.sqrt(d2); lnx = ex / d; lnz = ez / d; push = ar - d; }
+          else { const px = it.hw - Math.abs(lx), pz = it.hd - Math.abs(lz); if (px < pz) { lnx = lx < 0 ? -1 : 1; lnz = 0; push = px + ar; } else { lnx = 0; lnz = lz < 0 ? -1 : 1; push = pz + ar; } }
           nx = lnx * it.c + lnz * it.s; nz = -lnx * it.s + lnz * it.c;
         }
-        if (it.push && a.car) { it.gone = true; if (onPush) onPush(it); note(nx, nz, 0.01, it); return; }
-        a.x += nx * push; a.z += nz * push; moved = true; note(nx, nz, push, it);
-      });
-      this._stamp++;
-      // الطرق المرتفعة: الردم يصدّ من الجانب، والحاجز يمنع السقوط
-      for (const sh of this.shapes) {
-        const b = sh.box; if (a.x < b.x0 - a.r || a.x > b.x1 + a.r || a.z < b.z0 - a.r || a.z > b.z1 + a.r) continue;
-        const cell = sh.grid.at(a.x, a.z); if (!cell) continue;
-        const { x, z, y, N, closed, segs, hw } = sh;
-        let best = null, bd = Infinity;
-        for (let q = 0; q < cell.length; q++) {
-          const i = cell[q], j = (i + 1) % N, ex = x[j] - x[i], ez = z[j] - z[i], L = Math.hypot(ex, ez) || 1e-6;
-          const tx = ex / L, tz = ez / L, along = (a.x - x[i]) * tx + (a.z - z[i]) * tz, lat = (a.x - x[i]) * tz - (a.z - z[i]) * tx;
-          const t = clamp(along / L, 0, 1), g = sh.tg ? sh.tg[i] + (sh.tg[j] - sh.tg[i]) * t : 0;
-          const gd = sh.td ? sh.td[i] + (sh.td[j] - sh.td[i]) * t : g;
-          let ry = y[i] + (y[j] - y[i]) * t; if (sh.drape && ry - gd < 0.08) ry += sh.drape(a.x, a.z) - gd;   // المطبوع على الأرض يتبعها بعرضه
-          let beyond = 0, end = 0;
-          if (!closed && i === 0 && along < 0) { beyond = -along; end = -1; } else if (!closed && i === segs - 1 && along > L) { beyond = along - L; end = 1; }
-          const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : Math.hypot(a.x - cxp, a.z - czp);
-          // مع الطرق متعدّدة الطوابق نختار القطعة الأقرب عمودياً إلى مستوى الجسم
-          const score = d + Math.abs(ry - a.y) * 0.02;
-          if (score < bd) { bd = score; best = { tx, tz, lat, ry, g, beyond, end, d, sl: (y[j] - y[i]) / L, i, j, cx: cxp, cz: czp }; }
-        }
-        if (!best) continue;
-        // جوف النفق فراغ: ما مرّ فيه من طريقٍ (عند فوهته أو في جوفه) لا يُرسم ولا يُصطدم به — كالأرض التي يشقّها النفق. وإلا صدّ السيارةَ
-        // في النفق ردمُ طريقٍ يمرّ فوق أرضيّته أو بطنُه، ولا يُرى من تحته («اصطدام بالهواء»)
-        if (this.world.tunnelAt(best.cx, best.cz, best.ry + 0.05)) continue;
-        const top = best.ry + sh.lift, sgn = best.lat >= 0 ? 1 : -1, nx = best.tz * sgn, nz = -best.tx * sgn, al = Math.abs(best.lat);
-        const along = a.on === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
-        if (top <= a.y + a.step || along) {
-          const rl = best.lat >= 0 ? sh.railL : sh.railR;               // الحاجز مقطوعٌ حيث يلاصق الطريقَ طريقٌ آخر على مستواه (وصلة لا حافّة)
-          if (sh.rails && best.ry - best.g >= RAIL_MIN && a.y < top + RAIL_H - 0.05 && a.y > top - 1.5 && !best.end && (!rl || (rl[best.i] && rl[best.j]))) {
-            const lim = hw - RAIL_T - a.r;
-            if (al < hw && al > lim && lim > 0) { const p = al - lim; a.x -= nx * p; a.z -= nz * p; moved = true; note(-nx, -nz, p, { rail: true }); }
-            else if (al >= hw && al < hw + a.r) { const p = hw + a.r - al; a.x += nx * p; a.z += nz * p; moved = true; note(nx, nz, p, { rail: true }); }
-          }
-          continue;
-        }
-        // الطريق الواطئ: ردمٌ من الأرض إلى سطحه — لا يمتدّ تحت الأرض. كان «كل ما تحت سطحه» صلباً بلا قاع، فإن مرّ نفقٌ تحت الطريق
-        // (أو عبر جوفَه طريقٌ) صدّت السيارةَ في جوف النفق كتلةٌ لا تُرى بعرض الطريق كله («اصطدام بالهواء»)
-        const fillLo = Math.min(best.g, best.ry) - FILL_DEEP;
-        const solid = best.ry - best.g < DECK_H ? (a.y < top && a.y + a.h > fillLo) : (a.y + a.h > best.ry - DECK_T && a.y < top);
-        // تحت الجسر (الجسم في عرض الطريق): الدائرة كلها لا مركزها — طرفها الأدنى على طول الطريق يلقى وجهَ الردم أو بطنَ البلاطة قبل المركز
-        // بنصف قطرها، فيقف الجسم ومقدّمته عند الجدار لا غائصةً فيه
-        const asl = Math.abs(best.sl), ryE = al < hw && asl > 0.02 && !best.end ? best.ry - asl * a.r : best.ry;
-        const solidE = ryE - best.g < DECK_H ? (a.y < ryE + sh.lift && a.y + a.h > fillLo) : (a.y + a.h > ryE - DECK_T && a.y < ryE + sh.lift);
-        if (!solid && !solidE) continue;
-        if (best.end) {
-          if (solid && al < hw + a.r * 0.5 && best.beyond < a.r) { const p = a.r - best.beyond; a.x += best.tx * best.end * p; a.z += best.tz * best.end * p; moved = true; note(best.tx * best.end, best.tz * best.end, p, { road: true }); }
-        } else if (al < hw + a.r) {
-          let p = hw + a.r - al, ux = nx, uz = nz;
-          // يصدّه بطن البلاطة أو وجه الردم الذي تحت طرفه المنخفض كما يصدّ الجدارُ: يرجع على طول الطريق حتى يبلغ طرفُه الأدنى
-          // حيث يعلو البطنُ رأسَه (ولا ردم: الجسر على أعمدة من DECK_H كما في رسم الطريق)، إن كان ذلك أقرب من الخروج إلى جانب الطريق
-          if (al < hw && asl > 0.02) {
-            const need = Math.max(best.g + DECK_H, a.y + a.h + DECK_T - sh.lift) + 0.02 - ryE;
-            if (need > 0) { const q = need / asl; if (q < p) { p = q; const sgl = best.sl > 0 ? 1 : -1; ux = best.tx * sgl; uz = best.tz * sgl; } }
-          }
-          a.x += ux * p; a.z += uz * p; moved = true; note(ux, uz, p, { road: true });
+        if (it.push && acar) { it.gone = true; if (onPush) onPush(it); hit = strike(hit, nx, nz, 0.01, it); continue items; }
+        ax += nx * push; az += nz * push; a.x = ax; a.z = az; moved = true; hit = strike(hit, nx, nz, push, it);
         }
       }
+      this._stamp++;
+      this._h = hit; if (this._roads(a)) { moved = true; ax = a.x; az = a.z; } hit = this._h;
       if (!moved) break;
     }
     return hit;
+  }
+
+  /**
+   * الطرق المرتفعة: الردم يصدّ من الجانب، والحاجز يمنع السقوط. يعيد هل دُفع الجسم، وأقوى صدمة في this._h.
+   * (دالة مستقلة عن collide عمداً: في الدالة الواحدة الكبيرة كان المتصفح يحجز ذاكرة لأرقام هذه الحلقة في كل نداء — نحو 3 كيلوبايت — وهي هنا بلا حجز)
+   */
+  _roads(a) {
+    let moved = false, hit = this._h; const shapes = this.shapes;
+    // خصائص الجسم تُقرأ هنا مرة واحدة: المنادون يعطون كائنات مختلفة الأشكال، فكل قراءةٍ لرقمٍ منها في الحلقة كانت تحجز ذاكرة
+    let ax = a.x, az = a.z; const ay = a.y, ar = a.r, ah = a.h, astep = a.step, aon = a.on;
+    for (let si = 0; si < shapes.length; si++) {
+      const sh = shapes[si];
+      const b = sh.box; if (ax < b.x0 - ar || ax > b.x1 + ar || az < b.z0 - ar || az > b.z1 + ar) continue;
+      const cell = sh.grid.at(ax, az); if (!cell) continue;
+      const { x, z, y, N, closed, segs, hw } = sh;
+      let dH = null;                                               // ارتفاع الأرض تحت الجسم: يُحسب مرة واحدة للطريق إن لزم (كان يُعاد لكل قطعة في الخلية)
+      let has = false, bd = Infinity, bTx = 0, bTz = 0, bLat = 0, bRy = 0, bG = 0, bBeyond = 0, bEnd = 0, bSl = 0, bI = 0, bJ = 0, bCx = 0, bCz = 0;
+      for (let q = 0; q < cell.length; q++) {
+        const i = cell[q], j = (i + 1) % N, ex = x[j] - x[i], ez = z[j] - z[i], L = hyp(ex, ez) || 1e-6;
+        const tx = ex / L, tz = ez / L, along = (ax - x[i]) * tx + (az - z[i]) * tz, lat = (ax - x[i]) * tz - (az - z[i]) * tx;
+        const t = clamp(along / L, 0, 1), g = sh.tg ? sh.tg[i] + (sh.tg[j] - sh.tg[i]) * t : 0;
+        const gd = sh.td ? sh.td[i] + (sh.td[j] - sh.td[i]) * t : g;
+        let ry = y[i] + (y[j] - y[i]) * t; if (sh.drape && ry - gd < 0.08) { if (dH === null) dH = sh.drape(ax, az); ry += dH - gd; }   // المطبوع على الأرض يتبعها بعرضه
+        let beyond = 0, end = 0;
+        if (!closed && i === 0 && along < 0) { beyond = -along; end = -1; } else if (!closed && i === segs - 1 && along > L) { beyond = along - L; end = 1; }
+        const cxp = x[i] + ex * t, czp = z[i] + ez * t, d = end ? Math.max(Math.abs(lat), beyond) : hyp(ax - cxp, az - czp);
+        // مع الطرق متعدّدة الطوابق نختار القطعة الأقرب عمودياً إلى مستوى الجسم
+        const score = d + Math.abs(ry - ay) * 0.02;
+        if (score < bd) { bd = score; has = true; bTx = tx; bTz = tz; bLat = lat; bRy = ry; bG = g; bBeyond = beyond; bEnd = end; bSl = (y[j] - y[i]) / L; bI = i; bJ = j; bCx = cxp; bCz = czp; }
+      }
+      if (!has) continue;
+      // جوف النفق فراغ: ما مرّ فيه من طريقٍ (عند فوهته أو في جوفه) لا يُرسم ولا يُصطدم به — كالأرض التي يشقّها النفق. وإلا صدّ السيارةَ
+      // في النفق ردمُ طريقٍ يمرّ فوق أرضيّته أو بطنُه، ولا يُرى من تحته («اصطدام بالهواء»)
+      if (this.world.tunnelAt(bCx, bCz, bRy + 0.05)) continue;
+      const top = bRy + sh.lift, sgn = bLat >= 0 ? 1 : -1, nx = bTz * sgn, nz = -bTx * sgn, al = Math.abs(bLat);
+      const along = aon === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
+      if (top <= ay + astep || along) {
+        const rl = bLat >= 0 ? sh.railL : sh.railR;               // الحاجز مقطوعٌ حيث يلاصق الطريقَ طريقٌ آخر على مستواه (وصلة لا حافّة)
+        if (sh.rails && bRy - bG >= RAIL_MIN && ay < top + RAIL_H - 0.05 && ay > top - 1.5 && !bEnd && (!rl || (rl[bI] && rl[bJ]))) {
+          const lim = hw - RAIL_T - ar;
+          if (al < hw && al > lim && lim > 0) { const p = al - lim; ax -= nx * p; az -= nz * p; a.x = ax; a.z = az; moved = true; hit = strike(hit, -nx, -nz, p, RAIL_HIT); }
+          else if (al >= hw && al < hw + ar) { const p = hw + ar - al; ax += nx * p; az += nz * p; a.x = ax; a.z = az; moved = true; hit = strike(hit, nx, nz, p, RAIL_HIT); }
+        }
+        continue;
+      }
+      // الطريق الواطئ: ردمٌ من الأرض إلى سطحه — لا يمتدّ تحت الأرض. كان «كل ما تحت سطحه» صلباً بلا قاع، فإن مرّ نفقٌ تحت الطريق
+      // (أو عبر جوفَه طريقٌ) صدّت السيارةَ في جوف النفق كتلةٌ لا تُرى بعرض الطريق كله («اصطدام بالهواء»)
+      const fillLo = Math.min(bG, bRy) - FILL_DEEP;
+      const solid = bRy - bG < DECK_H ? (ay < top && ay + ah > fillLo) : (ay + ah > bRy - DECK_T && ay < top);
+      // تحت الجسر (الجسم في عرض الطريق): الدائرة كلها لا مركزها — طرفها الأدنى على طول الطريق يلقى وجهَ الردم أو بطنَ البلاطة قبل المركز
+      // بنصف قطرها، فيقف الجسم ومقدّمته عند الجدار لا غائصةً فيه
+      const asl = Math.abs(bSl), ryE = al < hw && asl > 0.02 && !bEnd ? bRy - asl * ar : bRy;
+      const solidE = ryE - bG < DECK_H ? (ay < ryE + sh.lift && ay + ah > fillLo) : (ay + ah > ryE - DECK_T && ay < ryE + sh.lift);
+      if (!solid && !solidE) continue;
+      if (bEnd) {
+        if (solid && al < hw + ar * 0.5 && bBeyond < ar) { const p = ar - bBeyond; ax += bTx * bEnd * p; az += bTz * bEnd * p; a.x = ax; a.z = az; moved = true; hit = strike(hit, bTx * bEnd, bTz * bEnd, p, ROAD_HIT); }
+      } else if (al < hw + ar) {
+        let p = hw + ar - al, ux = nx, uz = nz;
+        // يصدّه بطن البلاطة أو وجه الردم الذي تحت طرفه المنخفض كما يصدّ الجدارُ: يرجع على طول الطريق حتى يبلغ طرفُه الأدنى
+        // حيث يعلو البطنُ رأسَه (ولا ردم: الجسر على أعمدة من DECK_H كما في رسم الطريق)، إن كان ذلك أقرب من الخروج إلى جانب الطريق
+        if (al < hw && asl > 0.02) {
+          const need = Math.max(bG + DECK_H, ay + ah + DECK_T - sh.lift) + 0.02 - ryE;
+          if (need > 0) { const q = need / asl; if (q < p) { p = q; const sgl = bSl > 0 ? 1 : -1; ux = bTx * sgl; uz = bTz * sgl; } }
+        }
+        ax += ux * p; az += uz * p; a.x = ax; a.z = az; moved = true; hit = strike(hit, ux, uz, p, ROAD_HIT);
+      }
+    }
+    this._h = hit; return moved;
   }
 
   /** يعيد الأجسام الخفيفة المصدومة إلى أماكنها */

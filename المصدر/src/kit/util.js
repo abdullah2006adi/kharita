@@ -3,6 +3,9 @@ import * as THREE from 'three';
 
 export const DEG = Math.PI / 180;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+/** طول المتجه. تُستعمل بدل Math.hypot في كل العدّة: تلك تحجز ذاكرة في كل نداء (قائمة أرقامها ونتيجتها)، وتُنادى آلاف المرات في كل صورة؛ وهذه تُدمج في موضعها فلا نداء ولا حجز */
+export const hyp = (a, b) => Math.sqrt(a * a + b * b);
+export const hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const r2 = (v) => Math.round(v * 100) / 100;
 export const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
@@ -45,10 +48,10 @@ export class MeshBuilder {
     let ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
     let vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    let l = Math.hypot(nx, ny, nz);
+    let l = hyp3(nx, ny, nz);
     if (l < 1e-9) { // a,b,c على خط واحد: جرّب d
       vx = d[0] - a[0]; vy = d[1] - a[1]; vz = d[2] - a[2];
-      nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx; l = Math.hypot(nx, ny, nz) || 1;
+      nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx; l = hyp3(nx, ny, nz) || 1;
     }
     nx /= l; ny /= l; nz /= l;
     const U = uvs || [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -62,7 +65,7 @@ export class MeshBuilder {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
     const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    const l = hyp3(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     const U = uvs || [[0, 0], [1, 0], [0.5, 1]];
     const i0 = this.vert(a[0], a[1], a[2], nx, ny, nz, U[0][0], U[0][1], col);
     const i1 = this.vert(b[0], b[1], b[2], nx, ny, nz, U[1][0], U[1][1], col);

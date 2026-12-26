@@ -11,7 +11,7 @@ import { LIBRARY } from './library.js';
 import { buildModel } from './models.js';
 import { buildMarker } from './markers.js';
 import { Env } from './env.js';
-import { DEG, disposeObject } from './util.js';
+import { DEG, disposeObject, hyp } from './util.js';
 import { hillH, gridLocate, gridSmoothY, gridGeometry, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
 import { CUT_U, CUT_MAX, TUN_MAX, TUNS_MAX, TUN_DATA, areaFeather, setLayerDepths } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
@@ -21,11 +21,11 @@ registerPrefabs(LIBRARY, true);
 
 /** هل (x,z) في ركنٍ مستدير من أركان فم الفرع: داخل المثلث (رأس الزاوية X، ونقطتا التماسّ) وخارج دائرة القوس */
 function inCorner(f, x, z) {
-  const [ax, az] = f.X, [bx, bz] = f.T1, [cx, cz] = f.T2;
+  const ax = f.X[0], az = f.X[1], bx = f.T1[0], bz = f.T1[1], cx = f.T2[0], cz = f.T2[1];     // (بلا تفكيك مصفوفات: يُنادى كثيراً في كل صورة)
   if (x < Math.min(ax, bx, cx) - 0.01 || x > Math.max(ax, bx, cx) + 0.01 || z < Math.min(az, bz, cz) - 0.01 || z > Math.max(az, bz, cz) + 0.01) return false;
   const d1 = (x - bx) * (az - bz) - (ax - bx) * (z - bz), d2 = (x - cx) * (bz - cz) - (bx - cx) * (z - cz), d3 = (x - ax) * (cz - az) - (cx - ax) * (z - az);
   if ((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)) return false;
-  return Math.hypot(x - f.O[0], z - f.O[1]) >= f.R;
+  return hyp(x - f.O[0], z - f.O[1]) >= f.R;
 }
 export class World {
   /** opts.markers: أظهِر علامات اللعب (في المحرّر فقط) */
@@ -109,7 +109,7 @@ export class World {
         for (const p of e.points) { const x = p[0], z = p[p.length - 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
         const g = (e.width || 10) / 2 + 15; return [x0 - g, z0 - g, x1 + g, z1 + g];
       }
-      if (e.pos && e.size) { const g = Math.hypot(e.size[0], e.size[1]) / 2 + 3; return [e.pos[0] - g, e.pos[1] - g, e.pos[0] + g, e.pos[1] + g]; }
+      if (e.pos && e.size) { const g = hyp(e.size[0], e.size[1]) / 2 + 3; return [e.pos[0] - g, e.pos[1] - g, e.pos[0] + g, e.pos[1] + g]; }
       return null;
     };
     const B = [], D = new Map();
@@ -264,10 +264,10 @@ export class World {
       const CUT = p.cut, hwMax = D.ho - 0.04, cLow = -0.3, cTop = (D.Hi + D.H) / 2, PT = CUT.map((c) => [p.xzAt(c.sa), p.xzAt(c.sb)]);
       for (let k = 0; k < CUT.length; k++) {
         const c = CUT[k], A = PT[k][0], B = PT[k][1], dv = Math.min(CUT_TOL, c.dev || 0), hw0 = Math.min(hwMax - dv, D.hi + dv + 0.05);
-        const dx = B[0] - A[0], dz = B[1] - A[1], len = Math.max(0.01, Math.hypot(dx, dz)), ux = dx / len, uz = dz / len;
+        const dx = B[0] - A[0], dz = B[1] - A[1], len = Math.max(0.01, hyp(dx, dz)), ux = dx / len, uz = dz / len;
         const prev = k > 0 ? [A[0] - PT[k - 1][0][0], A[1] - PT[k - 1][0][1]] : null, next = k + 1 < CUT.length ? [PT[k + 1][1][0] - B[0], PT[k + 1][1][1] - B[1]] : null;
         // امتداد الركن: إلى نقطة الشطف لا أبعد، ولا يخرج ركن الصندوق عن غلاف النفق المشطوف (وإلا انفتحت الأرض حيث لا جسم يسدّها)
-        const bend = (v) => { if (!v) return 0; const l = Math.hypot(v[0], v[1]) || 1, cc = Math.max(-1, Math.min(1, (v[0] * ux + v[1] * uz) / l)); const ch = Math.sqrt(Math.max(0.02, (1 + cc) / 2)), e = hw0 * Math.sqrt(Math.max(0, 1 - cc * cc)) / Math.max(0.35, 1 + cc); return Math.min(e, Math.sqrt(Math.max(0, (D.ho / ch) * (D.ho / ch) - hw0 * hw0))); };
+        const bend = (v) => { if (!v) return 0; const l = hyp(v[0], v[1]) || 1, cc = Math.max(-1, Math.min(1, (v[0] * ux + v[1] * uz) / l)); const ch = Math.sqrt(Math.max(0.02, (1 + cc) / 2)), e = hw0 * Math.sqrt(Math.max(0, 1 - cc * cc)) / Math.max(0.35, 1 + cc); return Math.min(e, Math.sqrt(Math.max(0, (D.ho / ch) * (D.ho / ch) - hw0 * hw0))); };
         const e0 = bend(prev), e1 = bend(next), ya = p.yLin(c.sa), yb = p.yLin(c.sb), sl = (yb - ya) / len;
         T.cuts.push({ ax: A[0] - ux * e0, az: A[1] - uz * e0, ya: y0 + ya - sl * e0 + cLow, bx: B[0] + ux * e1, bz: B[1] + uz * e1, yb: y0 + yb + sl * e1 + cLow, hw: hw0, top: cTop - cLow, sa: c.sa, sb: c.sb });
       }
@@ -316,8 +316,8 @@ export class World {
         for (const [a, b, atStart] of [[P[0], P[1], true], [P[P.length - 1], P[P.length - 2], false]]) {
           const dx = a[0] - p.X[vi], dz = a[2] - p.Z[vi], al = dx * ux + dz * uz, ac = dz * ux - dx * uz;
           if (al < -4 || al > 3 || Math.abs(ac) > T.D.hi) continue;
-          const rx = a[0] - b[0], rz = a[2] - b[2], rl = Math.hypot(rx, rz) || 1; if ((rx * ux + rz * uz) / rl < 0.64) continue;
-          let len = 0; for (let k = 1; k < P.length; k++) len += Math.hypot(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
+          const rx = a[0] - b[0], rz = a[2] - b[2], rl = hyp(rx, rz) || 1; if ((rx * ux + rz * uz) / rl < 0.64) continue;
+          let len = 0; for (let k = 1; k < P.length; k++) len += hyp(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
           // استمرار تقطيع الخطوط: الطريق ينتهي عند بداية النفق فيكمل عدّه فيه
           const ph = !atStart && !end ? Math.round((len % 9) * 100) / 100 : 0;
           return { id: r._id, end, w: r.width, lanes: r.lanes || 1, center: r.center || 'dash', type: r.type || 'asphalt', ground: r.ground || '', color: r.color || '', off: Math.round((end ? ac : -ac) * 100) / 100, ph };
@@ -335,7 +335,7 @@ export class World {
           if ((a1 > 0) === (a2 > 0)) continue;
           const t = a1 / (a1 - a2), cx = x[i] + (x[j] - x[i]) * t, cz = z[i] + (z[j] - z[i]) * t, cy = y[i] + (y[j] - y[i]) * t;
           const ac = (cz - p.Z[vi]) * ux - (cx - p.X[vi]) * uz; if (Math.abs(ac) > T.D.hi || Math.abs(cy - fy) > 1) continue;
-          const dx = x[j] - x[i], dz = z[j] - z[i], dl = Math.hypot(dx, dz) || 1; if (Math.abs(dx * ux + dz * uz) / dl < 0.64) continue;
+          const dx = x[j] - x[i], dz = z[j] - z[i], dl = hyp(dx, dz) || 1; if (Math.abs(dx * ux + dz * uz) / dl < 0.64) continue;
           const sc = S[i] + ((j > i ? S[j] : sh.total) - S[i]) * t, fwd = a2 > a1;              // fwd: الطريق بترتيب نقاطه يدخل النفق
           const ph = fwd && !end ? Math.round((sc % 9) * 100) / 100 : 0;
           return { id: r._id, end, w: r.width, lanes: r.lanes || 1, center: r.center || 'dash', type: r.type || 'asphalt', ground: r.ground || '', color: r.color || '', off: Math.round((end ? ac : -ac) * 100) / 100, ph, pass: 1 };
@@ -362,11 +362,11 @@ export class World {
       for (const B of L) {
         if (B === A) continue; const lastB = B.segs.length - 1, eb = ends(B), ea = ends(A), R = Math.max(A.D.ho, B.D.ho) + 1;
         // فوهةُ B التي تقابل فوهةً لـ A (التحام طرفٍ بطرف): لا تُمدّ — المدّ لفوهةٍ تخترق جنب نفق آخر
-        const m2m = eb.map((b) => ea.some((a) => Math.hypot(a[0] - b[0], a[1] - b[1]) < R));
+        const m2m = eb.map((b) => ea.some((a) => hyp(a[0] - b[0], a[1] - b[1]) < R));
         // فوهةٌ تلاقي فوهةً (التحام طرفٍ بطرف، ولو بزاوية): ملتحمتان كلتاهما — فلا يُرسم إطارُ إحداهما داخل جوف الأخرى
         for (const end of [0, 1]) for (const bend of [0, 1]) {
           const vi = end ? n - 1 : 0, vb = bend ? B.p.n - 1 : 0;
-          if (Math.hypot(ea[end][0] - eb[bend][0], ea[end][1] - eb[bend][1]) < R && Math.abs(A.y0 + p.Y[vi] - (B.y0 + B.p.Y[vb])) < 1.5) A.G.joined[end] = true;
+          if (hyp(ea[end][0] - eb[bend][0], ea[end][1] - eb[bend][1]) < R && Math.abs(A.y0 + p.Y[vi] - (B.y0 + B.p.Y[vb])) < 1.5) A.G.joined[end] = true;
         }
         // أيّهما «الداخل» وأيّهما «المضيف»: فوهةُ A في جسم B ⇒ A داخلٌ فيه (تنتهي جدرانه عند وجه جدار B الخارجيّ، ولا أوجه أطرافٍ له هناك)،
         // وB مضيفٌ (يُفتح جداره على قدّ جوف A على كلّ وجهٍ من وجهيه، فحافّتا فتحته على مستوى جدارَي A تماماً مهما مال)
@@ -460,7 +460,7 @@ export class World {
       // من الأدنى رتبةً إلى الأعلى: التلّ والوادي تضاريس، والمسطّحة التي تحتها تضاريس تُفرش عليها فتصير جزءاً من سطح الأرض (الماء سطحٌ لا أرض)
       const A = this.A.slice().sort((p, q) => this.rankOf(p) - this.rankOf(q));
       for (const a of A) {
-        const R = Math.hypot(a.size[0], a.size[1]) / 2, x0 = a.pos[0] - R, x1 = a.pos[0] + R, z0 = a.pos[1] - R, z1 = a.pos[1] + R, hill = hillH(a) !== 0;
+        const R = hyp(a.size[0], a.size[1]) / 2, x0 = a.pos[0] - R, x1 = a.pos[0] + R, z0 = a.pos[1] - R, z1 = a.pos[1] + R, hill = hillH(a) !== 0;
         if (!hill) { if (a.type === 'water' && !a.road) continue; let on = false; for (const q of L) if (q.x0 <= x1 + 8 && q.x1 >= x0 - 8 && q.z0 <= z1 + 8 && q.z1 >= z0 - 8) { on = true; break; } if (!on) continue; }
         const rot = (a.rot || 0) * DEG;
         L.push({ a, v: this.views.get(a._id), er: a.height < 0 ? null : this._er.get(a._id) || null, hill, rank: this.rankOf(a), px: a.pos[0], pz: a.pos[1], c: Math.cos(rot), s: Math.sin(rot), x0, x1, z0, z1 });
@@ -530,7 +530,7 @@ export class World {
   terrainUnder(x, z, rank) { return this._rel.length ? this._terrain(x, z, rank) : 0; }
   /** هل تحت هذه المساحة (في ترتيب الطبقات) تضاريس تتقاطع معها؟ */
   _reliefUnder(e, rank) {
-    const R = Math.hypot(e.size[0], e.size[1]) / 2 + 8, x0 = e.pos[0] - R, x1 = e.pos[0] + R, z0 = e.pos[1] - R, z1 = e.pos[1] + R;
+    const R = hyp(e.size[0], e.size[1]) / 2 + 8, x0 = e.pos[0] - R, x1 = e.pos[0] + R, z0 = e.pos[1] - R, z1 = e.pos[1] + R;
     for (const q of this._rel) if (q.rank < rank && q.a !== e && q.x0 <= x1 && q.x1 >= x0 && q.z0 <= z1 && q.z1 >= z0) return true;
     return false;
   }
@@ -754,7 +754,7 @@ export class World {
     if (!pavedRoad(C.road) || !pavedRoad(P.road)) return null;           // (والطريق ذو الأطراف الناعمة أيضاً: تُحدّ أطرافه عند الفم — road.js)
     if (C.y[k] - (C.tg ? C.tg[k] : 0) >= 0.08) return null;                // على الأرض فقط (لا جسر)
     const ex = C.x[k], ez = C.z[k], L = Math.max(2, Math.min(8, C.total / 3)), q = C.pointAt(k === 0 ? L : C.total - L);
-    let ux = q.x - ex, uz = q.z - ez; const ul = Math.hypot(ux, uz); if (ul < 1e-6) return null; ux /= ul; uz /= ul;
+    let ux = q.x - ex, uz = q.z - ez; const ul = hyp(ux, uz); if (ul < 1e-6) return null; ux /= ul; uz /= ul;
     const lo = P.locate(ex, ez, P.hw + 1); if (!lo) return null;
     const pp = P.pointAt(lo.s), tx = pp.tx, tz = pp.tz, pnx = tz, pnz = -tx, cn = ux * pnx + uz * pnz;
     if (Math.abs(cn) < 0.25) return null;                                  // يكاد يوازيه: اندماج لا فم
@@ -779,7 +779,7 @@ export class World {
       if (!(t > -C.hw && t < Math.max(C.hw, P.hw) * 4) || !onEdge(X[0], X[1]) || !onEdge(T2[0], T2[1]) || (Array.isArray(C.road.noCorner) && C.road.noCorner.includes(key))) {
         skips.push({ k, side: k === 0 ? -sg : sg, len: Math.max(0, Math.min(t, C.hw * 3)) }); continue;
       }
-      let bxs = ux + dpx, bzs = uz + dpz; const bl = Math.hypot(bxs, bzs) || 1; bxs /= bl; bzs /= bl;
+      let bxs = ux + dpx, bzs = uz + dpz; const bl = hyp(bxs, bzs) || 1; bxs /= bl; bzs /= bl;
       const oc = R / Math.sin(F / 2), O = [X[0] + bxs * oc, X[1] + bzs * oc];
       let a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]), a2 = Math.atan2(T2[1] - O[1], T2[0] - O[0]), da = a2 - a1; da = Math.atan2(Math.sin(da), Math.cos(da));
       fillets.push({ X, T1, T2, O, R, a1, da, side, tile: 0, key, road: C.road });
@@ -906,16 +906,16 @@ export class World {
   }
   /** الطبقات التي فوق تلٍّ أو وادٍ تغيّر (أو حُذف) وتتقاطع معه تُعاد من الأدنى إلى الأعلى: كلٌّ تجلس على سطحه الجديد */
   _areasOver(e, old) {
-    const R = Math.hypot(e.size[0], e.size[1]) / 2 + 8, b = [e.pos[0] - R, e.pos[1] - R, e.pos[0] + R, e.pos[1] + R], r0 = this.rankOf(e);
+    const R = hyp(e.size[0], e.size[1]) / 2 + 8, b = [e.pos[0] - R, e.pos[1] - R, e.pos[0] + R, e.pos[1] + R], r0 = this.rankOf(e);
     if (old) { b[0] = Math.min(b[0], old[0]); b[1] = Math.min(b[1], old[1]); b[2] = Math.max(b[2], old[2]); b[3] = Math.max(b[3], old[3]); }
-    const L = this.A.filter((a) => { if (a === e || !(this.rankOf(a) > r0) || this._host.get(a._id) === e) return false; const q = Math.hypot(a.size[0], a.size[1]) / 2 + 8; return a.pos[0] - q <= b[2] && a.pos[0] + q >= b[0] && a.pos[1] - q <= b[3] && a.pos[1] + q >= b[1]; });
+    const L = this.A.filter((a) => { if (a === e || !(this.rankOf(a) > r0) || this._host.get(a._id) === e) return false; const q = hyp(a.size[0], a.size[1]) / 2 + 8; return a.pos[0] - q <= b[2] && a.pos[0] + q >= b[0] && a.pos[1] - q <= b[3] && a.pos[1] + q >= b[1]; });
     L.sort((p, q) => this.rankOf(p) - this.rankOf(q));
     for (const a of L) { const v = this.views.get(a._id); if (v && (v.hill || v.under || this._reliefUnder(a, this.rankOf(a)))) this._build('areas', a); }
   }
   /** المساحات التي فوق نهرٍ تغيّر (في الترتيب) وتتقاطع معه تُعاد: تُفرش على مجراه الجديد */
   _overRiver(r) {
     const rk = this.rankOf(r), sh = this.shapeOf(r), b = sh && sh.box; if (!b) return;
-    const L = this.A.filter((a) => { if (!(this.rankOf(a) > rk)) return false; const q = Math.hypot(a.size[0], a.size[1]) / 2 + 8; return a.pos[0] - q <= b.x1 && a.pos[0] + q >= b.x0 && a.pos[1] - q <= b.z1 && a.pos[1] + q >= b.z0; }).sort((p, q) => this.rankOf(p) - this.rankOf(q));
+    const L = this.A.filter((a) => { if (!(this.rankOf(a) > rk)) return false; const q = hyp(a.size[0], a.size[1]) / 2 + 8; return a.pos[0] - q <= b.x1 && a.pos[0] + q >= b.x0 && a.pos[1] - q <= b.z1 && a.pos[1] + q >= b.z0; }).sort((p, q) => this.rankOf(p) - this.rankOf(q));
     for (const a of L) this._build('areas', a);
   }
   /** الأنفاق التي تغيّرت فتحاتها (لأن نفقاً آخر قطعها أو ابتعد عنها) يُعاد بناؤها */
@@ -940,7 +940,7 @@ export class World {
         this._parts(e);
         const relP = !!(e.parts && (e.parts.areas || []).some((q) => q.height)); this.views.get(e._id).relParts = relP;
         lay = true; if (e.height || relP || (v && (v.hill || v.relParts))) { hill = true; this._areasOver(e, ob); }
-        if (final) { const R = Math.hypot(e.size[0], e.size[1]) / 2 + 6, w = this.views.get(e._id); if (w) w.box2 = [e.pos[0] - R, e.pos[1] - R, e.pos[0] + R, e.pos[1] + R]; }
+        if (final) { const R = hyp(e.size[0], e.size[1]) / 2 + 6, w = this.views.get(e._id); if (w) w.box2 = [e.pos[0] - R, e.pos[1] - R, e.pos[0] + R, e.pos[1] + R]; }
       }
     }
     if (final && lay) this.refreshAllRoads(); else if (lay || hill) this.restick();
@@ -972,7 +972,7 @@ export class World {
   }
   /** الطرق ذات الأطراف التلقائية قرب مساحة تغيّرت (أو حُذفت) تُعاد، لتذوب حوافها حيث صار رمل */
   _roadsNear(a, old) {
-    const R = Math.hypot(a.size[0], a.size[1]) / 2 + 6, b = [a.pos[0] - R, a.pos[1] - R, a.pos[0] + R, a.pos[1] + R];
+    const R = hyp(a.size[0], a.size[1]) / 2 + 6, b = [a.pos[0] - R, a.pos[1] - R, a.pos[0] + R, a.pos[1] + R];
     if (old) { b[0] = Math.min(b[0], old[0]); b[1] = Math.min(b[1], old[1]); b[2] = Math.max(b[2], old[2]); b[3] = Math.max(b[3], old[3]); }
     const v0 = this.views.get(a._id); if (v0) v0.box2 = [a.pos[0] - R, a.pos[1] - R, a.pos[0] + R, a.pos[1] + R];
     for (const r of this.R) {

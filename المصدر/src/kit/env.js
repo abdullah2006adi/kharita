@@ -1,6 +1,6 @@
 // البيئة: الأرض، ما خلف الحدود، السور، السماء، الإضاءة والضباب
 import * as THREE from 'three';
-import { MeshBuilder, color } from './util.js';
+import { MeshBuilder, color, hyp3 } from './util.js';
 import { GROUNDS } from './format.js';
 import { surfaceMat, groundOpts } from './materials.js';
 import { getTexture, photoReady } from './textures.js';
@@ -164,7 +164,7 @@ export class Env {
     const src = this.starPos, dst = this.stars.geometry.attributes.position.array, D = st.cloudData; let k = 0;
     for (let i = 0; i < src.length; i += 3) {
       const x = src[i], y = src[i + 1], z = src[i + 2];
-      if (D) { const r = Math.hypot(x, y, z), uu = (((Math.atan2(z, x) / (2 * Math.PI) + u.uRot.value) % 1) + 1) % 1, vv = Math.asin(Math.max(0, y / r)) / (Math.PI / 2); if (D[((Math.min(127, Math.floor((1 - vv) * 128)) * 512) + Math.min(511, Math.floor(uu * 512))) * 4] / 255 * u.uCop.value > 0.22) continue; }
+      if (D) { const r = hyp3(x, y, z), uu = (((Math.atan2(z, x) / (2 * Math.PI) + u.uRot.value) % 1) + 1) % 1, vv = Math.asin(Math.max(0, y / r)) / (Math.PI / 2); if (D[((Math.min(127, Math.floor((1 - vv) * 128)) * 512) + Math.min(511, Math.floor(uu * 512))) * 4] / 255 * u.uCop.value > 0.22) continue; }
       dst[k++] = x; dst[k++] = y; dst[k++] = z;
     }
     this.stars.geometry.setDrawRange(0, k / 3); this.stars.geometry.attributes.position.needsUpdate = true;

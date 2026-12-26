@@ -2,7 +2,7 @@
 // ويصعد وينزل)، أرضيته بستايل يُختار (لا تتأثر بما حوله من رمل أو غيره)، جداران وسقف بإنارة، وإطار خرساني عند كل فوهة.
 // يُدفن في تلّ أو يُنزل تحت الأرض وتبقى فوهتاه ظاهرتين. وحيث يلتقي نفقٌ بنفق أو يقطعه تنفتح الجدران المتقاطعة تلقائياً.
 import * as THREE from 'three';
-import { MeshBuilder, color } from './util.js';
+import { MeshBuilder, color, hyp } from './util.js';
 import { GROUNDS, TUNNEL, tunnelFloor, ROAD_TYPES } from './format.js';
 import { surfaceMat, structMat, glowMat, groundOpts, lineMat } from './materials.js';
 import { RoadShape } from './road.js';
@@ -13,7 +13,7 @@ export function tunnelDims(t) { const ho = t.thick / 2, hi = Math.max(1, ho - TU
 export function tunnelPoints(t) { return Array.isArray(t.points) && t.points.length >= 2 ? t.points : [[t.from[0], 0, t.from[1]], [t.to[0], 0, t.to[1]]]; }
 /** (للتوافق) إطار الخط الواصل بين فوهتَي النفق */
 export function tunnelFrame(t) {
-  const dx = t.to[0] - t.from[0], dz = t.to[1] - t.from[1], len = Math.max(0.5, Math.hypot(dx, dz)), D = tunnelDims(t);
+  const dx = t.to[0] - t.from[0], dz = t.to[1] - t.from[1], len = Math.max(0.5, hyp(dx, dz)), D = tunnelDims(t);
   return { cx: (t.from[0] + t.to[0]) / 2, cz: (t.from[1] + t.to[1]) / 2, len, hl: len / 2, ang: Math.atan2(-dz, dx), ux: dx / len, uz: dz / len, ...D };
 }
 
@@ -74,14 +74,14 @@ export function tunnelPath(t) {
   }
   const n = X.length, seg = [], S = [0], mx = new Float64Array(n), mz = new Float64Array(n), mk = new Float64Array(n), th = new Float64Array(n);
   for (let i = 0; i < n - 1; i++) {
-    const dx = X[i + 1] - X[i], dz = Z[i + 1] - Z[i], len = Math.max(1e-4, Math.hypot(dx, dz)), ux = dx / len, uz = dz / len;
+    const dx = X[i + 1] - X[i], dz = Z[i + 1] - Z[i], len = Math.max(1e-4, hyp(dx, dz)), ux = dx / len, uz = dz / len;
     seg.push({ i, ax: X[i], az: Z[i], bx: X[i + 1], bz: Z[i + 1], ya: Y[i], yb: Y[i + 1], ux, uz, len, ang: Math.atan2(-uz, ux), s0: S[i] }); S.push(S[i] + len);
   }
   // العمودي الأيسر عند كل رأس: منصّف الزاوية بين القطعتين، ممدوداً (mk) ليبقى عرض النفق ثابتاً على طول القطعتين.
   // th = ظلّ نصف زاوية الانعطاف، موجباً إن كان الانعطاف إلى اليسار: منه يُعرف أيّ الجدارين هو الخارجيّ عند الزاوية (يطول) وأيّهما الداخليّ (يقصر)
   for (let i = 0; i < n; i++) {
     const a = seg[Math.max(0, i - 1)], b = seg[Math.min(n - 2, i)];
-    let tx = a.ux + b.ux, tz = a.uz + b.uz; const l = Math.hypot(tx, tz);
+    let tx = a.ux + b.ux, tz = a.uz + b.uz; const l = hyp(tx, tz);
     if (l < 1e-6) { tx = b.ux; tz = b.uz; } else { tx /= l; tz /= l; }
     const cs = Math.max(0.4, tx * b.ux + tz * b.uz);                // جيب تمام نصف الانعطاف
     const lf = b.ux * a.uz - b.uz * a.ux;                           // > 0: انعطاف إلى اليسار
@@ -139,7 +139,7 @@ export function tunnelPath(t) {
       const dx = PX[e] - PX[a], dz = PZ[e] - PZ[a], dy = PY[e] - PY[a], L2 = dx * dx + dz * dz || 1e-9; let mh = 0, mv = 0;
       for (let k = a + 1; k < e; k++) {
         const u = ((PX[k] - PX[a]) * dx + (PZ[k] - PZ[a]) * dz) / L2, ex = PX[k] - PX[a] - dx * u, ez = PZ[k] - PZ[a] - dz * u;
-        mh = Math.max(mh, Math.hypot(ex, ez)); mv = Math.max(mv, Math.abs(PY[a] + dy * u - PY[k]));
+        mh = Math.max(mh, hyp(ex, ez)); mv = Math.max(mv, Math.abs(PY[a] + dy * u - PY[k]));
       }
       return [mh, mv, L2];
     };
@@ -212,7 +212,7 @@ export function buildTunnel(t, G = null) {
   // وفي الفتحات (حيث يقطعه نفق آخر أو يلتحم به) لا جدار — إلا ما علا فتحةَ نفقٍ أوطأ منه
   // كل فتحة: [s0, s1, أعلاها, أسفلها, مداها على الوجه الداخليّ i0, i1، وعلى الخارجيّ o0, o1، داخل؟] — فحافّتاها مائلتان على مستوى جدارَي النفق الداخل مهما مال
   const gIn = (g) => [g[4] !== undefined ? g[4] : g[0], g[5] !== undefined ? g[5] : g[1]], gOut = (g) => [g[6] !== undefined ? g[6] : g[0], g[7] !== undefined ? g[7] : g[1]];
-  const tan = (sv) => { const a = sweepPoint(p, Math.max(0, sv - 0.05), 0, 0), b = sweepPoint(p, Math.min(total, sv + 0.05), 0, 0), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; return [(b[0] - a[0]) / l, 0, (b[2] - a[2]) / l]; };
+  const tan = (sv) => { const a = sweepPoint(p, Math.max(0, sv - 0.05), 0, 0), b = sweepPoint(p, Math.min(total, sv + 0.05), 0, 0), l = hyp(b[0] - a[0], b[2] - a[2]) || 1; return [(b[0] - a[0]) / l, 0, (b[2] - a[2]) / l]; };
   const face = (a, b, c, d, col, want) => {                          // رباعيّ وجهُه إلى want
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;

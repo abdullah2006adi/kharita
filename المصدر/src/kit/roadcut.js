@@ -2,7 +2,7 @@
 // ويبقى ما قبله وما بعده طريقين مستقلّين بنقاطٍ على منحناه نفسه. وما مُسح من الطرق قديماً «مسحَ لونٍ» (قناع erase يخفي السطح وحده ويبقى
 // اصطدامه وحواجزه وأعمدته — فكانت السيارة تصطدم بطريقٍ لا تراه) يُحوَّل عند فتح الخريطة إلى قصٍّ حقيقي بالقاعدة نفسها (bakeRoadErase)
 import { RoadShape } from './road.js';
-import { r2 } from './util.js';
+import { r2, hyp3 } from './util.js';
 import { newId } from './format.js';
 
 /** يدمج المدى المتداخلة [[a,b]…] */
@@ -46,7 +46,7 @@ function dense(sh, s0, s1) {
     const A = P(u0), B = P(u1), dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z, L2 = dx * dx + dy * dy + dz * dz || 1e-9; let m = 0;
     for (let u = u0 + 1; u < u1; u += 1) {
       const Q = P(u), t = Math.max(0, Math.min(1, ((Q.x - A.x) * dx + (Q.y - A.y) * dy + (Q.z - A.z) * dz) / L2));
-      m = Math.max(m, Math.hypot(Q.x - A.x - dx * t, Q.y - A.y - dy * t, Q.z - A.z - dz * t)); if (m > 0.15) return m;
+      m = Math.max(m, hyp3(Q.x - A.x - dx * t, Q.y - A.y - dy * t, Q.z - A.z - dz * t)); if (m > 0.15) return m;
     }
     return m;
   };

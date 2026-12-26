@@ -1,5 +1,6 @@
 // المجسّمات المستوردة (GLB): تحميلها وضبط حجمها وإنشاء نسخ منها
 import * as THREE from 'three';
+import { hyp3 } from './util.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -138,7 +139,7 @@ function buildSurface(root) {
   for (let t = 0; t < n; t++) {
     const o = t * 9, ax = V[o], ay = V[o + 1], az = V[o + 2], bx = V[o + 3], by = V[o + 4], bz = V[o + 5], cx = V[o + 6], cy = V[o + 7], cz = V[o + 8];
     const ux = bx - ax, uy = by - ay, uz = bz - az, wx = cx - ax, wy = cy - ay, wz = cz - az;
-    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz);
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = hyp3(nx, ny, nz);
     if (!(l > 1e-12)) { F[o] = NaN; Y[t * 2] = Infinity; Y[t * 2 + 1] = -Infinity; continue; }   // مثلّث بلا مساحة (رؤوسه على خطّ): لا أرض فيه ولا جدار
     nx /= l; ny /= l; nz /= l;
     N[t * 3] = nx; N[t * 3 + 1] = ny; N[t * 3 + 2] = nz; Y[t * 2] = Math.min(ay, by, cy); Y[t * 2 + 1] = Math.max(ay, by, cy);
