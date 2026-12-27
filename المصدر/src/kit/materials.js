@@ -254,25 +254,28 @@ export const areaFeather = (hw, hd) => Math.min(4.5, Math.max(1.2, Math.min(hw, 
  * والتلّ (لا يمتدّ مجسّمه) يختلط داخل حدّه فقط
  */
 function areaSoftLook(m, p) {
-  const [hw, hd, circ, hill] = p, F = areaFeather(hw, hd), f = (v) => Number(v).toFixed(3);   // hill: 1 تلّ (يختلط داخل حدّه)، 2 وادٍ (يختلط خارج حدّه: فما تحته مفتوحٌ لقاعه لا يبقى منه شيء شفاف)
+  const [hw, hd, circ, hill] = p, F = areaFeather(hw, hd);   // hill: 1 تلّ (يختلط داخل حدّه)، 2 وادٍ (يختلط خارج حدّه: فما تحته مفتوحٌ لقاعه لا يبقى منه شيء شفاف)
   m.transparent = true;
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
-  m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-asoft' + p.join(',');
+  // المقاسات قيمٌ تُعطى للوصفة عند الرسم (uAS) لا نصٌّ فيها: فكل المساحات المختلطة من شكلٍ واحد (مستطيلة أو دائرة؛ مسطّحة أو تلّ أو وادٍ) وصفةٌ واحدة
+  // مهما اختلفت مقاساتها (كان لكل مقاسٍ وصفته: تُجهَّز كلٌّ منها عند فتح الخريطة)
+  m.customProgramCacheKey = () => (key ? key.call(m) : '') + '-asoft' + (circ ? 'c' : 'r') + (hill || 0);
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
+    sh.uniforms.uAS = { value: new THREE.Vector4(hw, hd, F, Math.min(hw, hd)) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vAL; varying vec2 vAW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAL = position.xz; vAW = (modelMatrix * vec4(position, 1.0)).xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vAL; varying vec2 vAW;
+varying vec2 vAL; varying vec2 vAW; uniform vec4 uAS;
 float aH(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5453); }
 float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(aH(i), aH(i + vec2(1.0, 0.0)), f.x), mix(aH(i + vec2(0.0, 1.0)), aH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
       .replace(sh.fragmentShader.includes('/*KSOFT*/') ? '/*KSOFT*/' : '#include <map_fragment>', `${sh.fragmentShader.includes('/*KSOFT*/') ? '' : '#include <map_fragment>'}
 {
-  float F = ${f(F)};
+  float F = uAS.z;
   vec2 W = vAW, L = vAL;
   // البعد عن الحدّ إلى الداخل (سالب خارجه)
-  float d = ${circ ? `(1.0 - length(L / vec2(${f(hw)}, ${f(hd)}))) * ${f(Math.min(hw, hd))}` : `min(${f(hw)} - abs(L.x), ${f(hd)} - abs(L.y))`};
+  float d = ${circ ? `(1.0 - length(L / uAS.xy)) * uAS.w` : `min(uAS.x - abs(L.x), uAS.y - abs(L.y))`};
   float px = max(length(fwidth(W)), 1e-4), k1 = 1.0 - smoothstep(0.12, 0.5, px), k2 = 1.0 - smoothstep(0.03, 0.12, px), k3 = 1.0 - smoothstep(0.012, 0.045, px);
   float wob = (aN(W * 0.16 + 7.0) - 0.5) * F * 1.25 + (aN(W * 0.9 + 11.0) - 0.5) * F * 0.55 * k1;
   float e = d ${hill === 2 ? `+ F * 1.1` : hill ? `- F * 1.1` : ''} + wob;
@@ -351,16 +354,20 @@ export function basicMat(hex, opts = {}) {
  * القوائم مشتركة بين كل الخامات (يملؤها العالم كلما تغيّرت المساحات والأنفاق):
  * الوادي [x، z، جيب تمام الدوران، جيبه] و[نصف العرض، نصف العمق، دائرة؟] · جوف النفق [x0، y أرضيته، z0، نصف عرضه من الداخل] و[x1، y، z1، ارتفاعه من الداخل]
  */
-export const CUT_MAX = 12, TUN_MAX = 2048, TUNS_MAX = 96;
+export const CUT_MAX = 12, TUN_MAX = 2048, TUNS_MAX = 96, MOU_MAX = 32;
 // أجواف الأنفاق في صورة بيانات (لا مصفوفة ثوابت محدودة — كانت 112 قطعة، فالخريطة ذات الأنفاق الكثيرة يبقى آخرُ أنفاقها بلا فتحٍ في الأرض فتظهر فيه أرضٌ وهمية):
 // أولاً لكل نفق [صندوقه x0 z0 x1 z1] و[أول قطعه، عددها]، ثم لكل قطعة [x0 y z0 نصف العرض] و[x1 y z1 الارتفاع]
-export const TUN_TW = TUNS_MAX * 2 + TUN_MAX * 2;
+// ثم الفوهات المفتوحة (من MOU_AT): لكل فوهة [x، y أرضيتها، z، نصف عرضها من الداخل] و[اتجاهها إلى داخل النفق x، z، ارتفاعها من الداخل، 0]
+export const MOU_AT = TUNS_MAX * 2 + TUN_MAX * 2;
+export const TUN_TW = MOU_AT + MOU_MAX * 2;
 export const TUN_DATA = new Float32Array(TUN_TW * 4);
 const TUN_TEX = new THREE.DataTexture(TUN_DATA, TUN_TW, 1, THREE.RGBAFormat, THREE.FloatType);
 TUN_TEX.magFilter = TUN_TEX.minFilter = THREE.NearestFilter; TUN_TEX.generateMipmaps = false; TUN_TEX.needsUpdate = true;
 const V4 = (n) => ({ value: Array.from({ length: n }, () => new THREE.Vector4()) });
 // ومجاري الأنهار: صورةٌ واحدة بإحداثيات العالم (uChan) تغطّي مجرى كل نهر؛ تنفتح لها كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (uChanRank)
-export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunTex: { value: TUN_TEX }, uTunBox: { value: new THREE.Vector4(1, 1, -1, -1) }, uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 } };
+export const CUT_U = { uCutN: { value: 0 }, uCutA: V4(CUT_MAX), uCutB: V4(CUT_MAX), uTunN: { value: 0 }, uTunTex: { value: TUN_TEX }, uTunBox: { value: new THREE.Vector4(1, 1, -1, -1) }, uChan: { value: null }, uChanO: { value: new THREE.Vector4(0, 0, 0, 0) }, uChanRank: { value: 1e9 },
+  // العين في جوف نفق (uEye.w = 1)، وعدد الفوهات المفتوحة (بياناتها في صورة الأنفاق نفسها)
+  uEye: { value: new THREE.Vector4(0, 0, 0, 0) }, uMouN: { value: 0 } };
 function cutLook(m, valleys, rank = -1) {
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey;
   m.customProgramCacheKey = () => (key ? key.call(m) : '') + (valleys ? '-cut' : '-tcut');
@@ -370,7 +377,7 @@ function cutLook(m, valleys, rank = -1) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCutW;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform highp sampler2D uTunTex; uniform vec4 uTunBox; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank;`)
+varying vec3 vCutW; uniform float uCutRank; uniform int uCutN; uniform vec4 uCutA[${CUT_MAX}]; uniform vec4 uCutB[${CUT_MAX}]; uniform int uTunN; uniform highp sampler2D uTunTex; uniform vec4 uTunBox; uniform sampler2D uChan; uniform vec4 uChanO; uniform float uChanRank; uniform vec4 uEye; uniform int uMouN;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (i >= uCutN) break;
@@ -379,6 +386,21 @@ ${valleys ? `for (int i = 0; i < ${CUT_MAX}; i++) {
   if (uCutB[i].z > 0.5 ? dot(l, l) < 1.0 : max(abs(l.x), abs(l.y)) < 1.0) discard;
 }
 if (uChanO.z > 0.0 && uCutRank < uChanRank) { vec2 cu = (vCutW.xz - uChanO.xy) * uChanO.zw; if (cu.x > 0.0 && cu.y > 0.0 && cu.x < 1.0 && cu.y < 1.0 && texture2D(uChan, cu).r > 0.5) discard; }` : ''}
+// من في جوف نفق لا يرى من أرض الخارج إلا ما يمرّ خطّ نظره إليه بفوهةٍ مفتوحة؛ وما سواها خلف جدار أو سقف. والطبقات تُرسم بإزاحة عمقٍ تكبر
+// كلما مال السطح عن النظر: فأرضُ الخارج التي في مستوى العين كانت تُسحب إلى أمام الجدار فتُرسم فوقه خطّاً (على الأرضيّة والجدار والسقف عند المدخل).
+// فلا يُرسم منها لمن في الجوف إلا ما يُرى من فوهة.
+if (uEye.w > 0.5) {
+  bool seen = false; vec3 ed = vCutW - uEye.xyz;
+  for (int k = 0; k < ${MOU_MAX}; k++) {
+    if (k >= uMouN) break;
+    vec4 MA = texelFetch(uTunTex, ivec2(${MOU_AT} + k * 2, 0), 0), MB = texelFetch(uTunTex, ivec2(${MOU_AT} + k * 2 + 1, 0), 0); float den = ed.x * MB.x + ed.z * MB.y; if (den > -1e-5) continue;
+    float sv = ((MA.x - uEye.x) * MB.x + (MA.z - uEye.z) * MB.y) / den; if (sv <= 0.0 || sv >= 1.0) continue;
+    vec3 q = uEye.xyz + ed * sv; if (abs((q.x - MA.x) * MB.y - (q.z - MA.z) * MB.x) > MA.w + 0.35) continue;
+    if (q.y < MA.y - 0.6 || q.y > MA.y + MB.z + 0.6) continue;
+    seen = true; break;
+  }
+  if (!seen) discard;
+}
 // أكثر الأرض بعيدٌ عن كل نفق: صندوقٌ واحد يحيط بها جميعاً يُعفي تلك النقاط من الدوران على الأنفاق
 if (vCutW.x > uTunBox.x && vCutW.x < uTunBox.z && vCutW.z > uTunBox.y && vCutW.z < uTunBox.w) for (int k = 0; k < ${TUNS_MAX}; k++) {
   if (k >= uTunN) break;

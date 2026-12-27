@@ -104,6 +104,7 @@ export function initView(host) {
     if (!ed.playing) ed.world.env.update(adt, ed.camera, rig.target, clamp(rig.dist * 0.9, 50, 420));
     ed.emit('render', dt);
     renderer.toneMappingExposure = ed.world.env.exposure;
+    if (ed.world.eyeAt) ed.world.eyeAt(ed.camera.position);          // في جوف نفق: لا تُرسم أرض الخارج إلا ما يُرى من فوهة (خطوط الفوهات)
     renderer.render(scene, ed.camera);
     // حارس الأداء: إن بطؤ الرسم نخفّف الظلال ثم الدقة
     if (raw < 200 && !ed.noGuard) { if (raw > 36) slow++; else fast++; }

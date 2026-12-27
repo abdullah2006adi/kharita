@@ -13,7 +13,7 @@ import { buildMarker } from './markers.js';
 import { Env } from './env.js';
 import { DEG, disposeObject, hyp } from './util.js';
 import { hillH, gridLocate, gridSmoothY, gridGeometry, waterDepthAt, WATER_DEPTH, waterBank, RIVER_LIP } from './terrain.js';
-import { CUT_U, CUT_MAX, TUN_MAX, TUNS_MAX, TUN_DATA, areaFeather, setLayerDepths } from './materials.js';
+import { CUT_U, CUT_MAX, TUN_MAX, TUNS_MAX, MOU_MAX, MOU_AT, TUN_DATA, areaFeather, setLayerDepths, layerY } from './materials.js';
 import { EraseMask, strokesWorld } from './erase.js';
 import { ROAD_PRESETS } from './format.js';
 
@@ -227,9 +227,20 @@ export class World {
       const o = nt * 2 * 4; D[o] = x0; D[o + 1] = z0; D[o + 2] = x1; D[o + 3] = z1; D[o + 4] = s0; D[o + 5] = t - s0; nt++;
       if (bx1 < bx0) { bx0 = x0; bz0 = z0; bx1 = x1; bz1 = z1; } else { bx0 = Math.min(bx0, x0); bz0 = Math.min(bz0, z0); bx1 = Math.max(bx1, x1); bz1 = Math.max(bz1, z1); }
     }
-    CUT_U.uTunTex.value.needsUpdate = true; t = nt;
+    t = nt;
     CUT_U.uTunN.value = t; CUT_U.uTunBox.value.set(bx0, bz0, bx1, bz1);
+    // الفوهات المفتوحة (لقاعدة «من في الجوف لا يرى أرض الخارج إلا من فوهة»): طرفا كل نفقٍ غير الملتحمَين بنفقٍ آخر. إن زادت على MOU_MAX عُطّلت القاعدة
+    let mn = 0, over = false;
+    for (const T of this.tunList) for (let e = 0; e < 2; e++) {
+      if (T.G && T.G.joined && T.G.joined[e]) continue; if (mn >= MOU_MAX) { over = true; break; }
+      const q = e ? T.segs[T.segs.length - 1] : T.segs[0]; if (!q) continue;
+      const o = (MOU_AT + mn * 2) * 4; D[o] = e ? q.bx : q.ax; D[o + 1] = e ? q.yb : q.ya; D[o + 2] = e ? q.bz : q.az; D[o + 3] = T.D.hi; D[o + 4] = e ? -q.ux : q.ux; D[o + 5] = e ? -q.uz : q.uz; D[o + 6] = T.D.Hi; D[o + 7] = 0; mn++;
+    }
+    CUT_U.uMouN.value = over ? -1 : mn; if (over) CUT_U.uEye.value.w = 0;
+    CUT_U.uTunTex.value.needsUpdate = true;
   }
+  /** موضع العين (الكاميرا) في كل صورة: إن كانت في جوف نفق لم يُرسم لها من أرض الخارج إلا ما يُرى من فوهةٍ مفتوحة (انظر cutLook في materials.js) */
+  eyeAt(p) { const u = CUT_U.uEye.value, inn = CUT_U.uMouN.value >= 0 && this.tuns.length > 0 && !!this.tunnelAt(p.x, p.z, p.y - 0.05); u.set(p.x, p.y, p.z, inn ? 1 : 0); return inn; }
   /** قناع مجاري الأنهار: تنفتح له كل أرضٍ رتبتها دون أدنى الأنهار رتبةً (فيُرى المجرى المنخفض وضفّتاه) */
   _channels() {
     const S = []; let low = 1e9;
@@ -258,12 +269,13 @@ export class World {
       const p = tunnelPath(e), D = tunnelDims(e), y0 = (e.y || 0) + this.footY('walls', e), T = { e, p, y0, D, segs: [], cuts: [], G: { L: [], R: [], roof: [], joined: [false, false], lift: 0 } };
       for (const q of p.seg) { const r = { e, T, ax: q.ax, az: q.az, bx: q.bx, bz: q.bz, ya: y0 + q.ya, yb: y0 + q.yb, ux: q.ux, uz: q.uz, len: q.len, ang: q.ang, s0: q.s0, th0: p.th[q.i], th1: p.th[q.i + 1], ho: D.ho, hi: D.hi, H: D.H, Hi: D.Hi }; T.segs.push(r); S.push(r); }
       // صناديق فتح الأرض، من أوتار المسار (p.cut). القاعدة: الفتحة تحتوي جوف النفق ولا تخرج عن جسمه من أيّ جهة —
-      //  · عرضاً: جوفه + زيغ الوتر، ولا تتجاوز الجدار الخارجيّ ناقصاً الزيغ (الزيغ يزيح الصندوق: يتّسع بقدره من جهة ويضيق من الأخرى)
+      //  · عرضاً: جوفه وسمك جداره كلّه إلا 4 سم قبل وجهه الخارجيّ، ناقصاً زيغ الوتر (الزيغ يزيح الصندوق: يتّسع بقدره من جهة ويضيق من الأخرى).
+      //    (كانت تقف على 5 سم خلف الوجه الداخليّ، فتبقى أرض الخارج في سمك الجدار ملاصقةً لوجهه؛ وإزاحة عمق الطبقات تسحبها إلى أمامه خطوطاً عند الفوهات)
       //  · سُفلاً: تبدأ تحت قاعدة النفق بـ0.3 م (داخل أساسه العميق SKIRT)، فلا تنفتح أرضٌ تحت نفقٍ مرفوع
       //  · عُلواً: تنتهي في وسط سمك السقف، فلا تنفتح أرضٌ فوق نفقٍ مدفون
       const CUT = p.cut, hwMax = D.ho - 0.04, cLow = -0.3, cTop = (D.Hi + D.H) / 2, PT = CUT.map((c) => [p.xzAt(c.sa), p.xzAt(c.sb)]);
       for (let k = 0; k < CUT.length; k++) {
-        const c = CUT[k], A = PT[k][0], B = PT[k][1], dv = Math.min(CUT_TOL, c.dev || 0), hw0 = Math.min(hwMax - dv, D.hi + dv + 0.05);
+        const c = CUT[k], A = PT[k][0], B = PT[k][1], dv = Math.min(CUT_TOL, c.dev || 0), hw0 = hwMax - dv;   // حتى قرب الوجه الخارجيّ للجدار: لا أرض في سمك الجدار خلف وجهه الداخليّ
         const dx = B[0] - A[0], dz = B[1] - A[1], len = Math.max(0.01, hyp(dx, dz)), ux = dx / len, uz = dz / len;
         const prev = k > 0 ? [A[0] - PT[k - 1][0][0], A[1] - PT[k - 1][0][1]] : null, next = k + 1 < CUT.length ? [PT[k + 1][1][0] - B[0], PT[k + 1][1][1] - B[1]] : null;
         // امتداد الركن: إلى نقطة الشطف لا أبعد، ولا يخرج ركن الصندوق عن غلاف النفق المشطوف (وإلا انفتحت الأرض حيث لا جسم يسدّها)
@@ -676,8 +688,11 @@ export class World {
     return a ? { kind: 'areas', e: a } : null;
   }
   surfaceAt(x, z, y = 0, info) {                          // info (اختياري): يُملأ info.color بلون التلوين الخاص لذلك السطح إن وُجد
-    const m = this.map; if (info) info.color = null; if (!m) return 'none';
+    const m = this.map; if (info) { info.color = null; info.lift = 0; } if (!m) return 'none';
     const t = this.topAt(x, z, y);
+    // كم يعلو السطح المرسوم هنا عن أرض الحركة: الطبقات (الطرق والمساحات) تُرسم مرفوعةً بحسب رتبتها لئلا تتنازع على العمق (layerY: 1.2 سم ثم 2 مم
+    // لكل رتبة — 5.5 سم لطريقٍ رتبته 22)، وأرضيّة النفق وأرض العالم بلا رفع. من يرسم سيارةً على الأرض يرفعها بهذا المقدار، فلا تغوص عجلاتها في السطح
+    if (info && t && t.kind !== 'tunnel') info.lift = layerY(this.rankOf(t.e));
     if (t && t.kind === 'tunnel') { if (info) info.color = t.e.floorColor || null; return tunnelFloor(t.e.floor); }
     if (t && t.kind === 'roads') {
       const r = t.e;

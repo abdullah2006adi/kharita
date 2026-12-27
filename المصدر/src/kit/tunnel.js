@@ -113,21 +113,39 @@ export function tunnelPath(t) {
     }
     PS.push(S[i + 1]); PY.push(Y[i + 1]);
   }
-  { let k = 0; for (const q of seg) { while (PS[k] < q.s0 - 1e-6) k++; q.k0 = k; } }
-  const NP = PS.length, PM = new Float64Array(NP);             // ميل كل محطّة (PCHIP): متّصل، ولا يتجاوز المنحنى طرفَي كل فترة
-  for (let k = 0; k < NP; k++) {
-    const h0 = k > 0 ? PS[k] - PS[k - 1] : 0, h1 = k < NP - 1 ? PS[k + 1] - PS[k] : 0;
-    const d0 = h0 > 0 ? (PY[k] - PY[k - 1]) / h0 : 0, d1 = h1 > 0 ? (PY[k + 1] - PY[k]) / h1 : 0;
-    PM[k] = k === 0 ? d1 : k === NP - 1 ? d0 : (d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1));
+  // ميل كل محطّة (PCHIP): متّصل، ولا يتجاوز المنحنى طرفَي كل فترة
+  const slopes = () => {
+    const N = PS.length, M = new Float64Array(N);
+    for (let k = 0; k < N; k++) {
+      const h0 = k > 0 ? PS[k] - PS[k - 1] : 0, h1 = k < N - 1 ? PS[k + 1] - PS[k] : 0;
+      const d0 = h0 > 0 ? (PY[k] - PY[k - 1]) / h0 : 0, d1 = h1 > 0 ? (PY[k + 1] - PY[k]) / h1 : 0;
+      M[k] = k === 0 ? d1 : k === N - 1 ? d0 : (d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1));
+    }
+    return M;
+  };
+  const cubic = (M, k, sv) => { const h = PS[k + 1] - PS[k] || 1, t = (sv - PS[k]) / h, t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * PY[k] + (t3 - 2 * t2 + t) * M[k] * h + (-2 * t3 + 3 * t2) * PY[k + 1] + (t3 - t2) * M[k + 1] * h; };
+  // ما يُرسم هو ما يُقاد عليه: المنحنى الذي تسير عليه السيارة يمرّ بالمحطّات بميلٍ متّصل، فيبتعد عن الخطّ المرسوم بين محطّتين متباعدتين
+  // بسهم قوسه — وبين محطّتين على 60 متراً من منحدرٍ ينكسر ميله بلغ السهم 36 سم: فغاصت العجلات في أرضيّة النفق المرسومة (أو طفت فوقها)،
+  // ومعها اللوحات وآثار الإطارات. فتُزاد محطّاتٌ على المنحنى نفسه حيث يزيد السهم على سنتيمتر، حتى يتبع المجسّمُ (أرضيّةً وجداراً وسقفاً) المنحنى
+  // الذي تُقاد عليه السيارة. القيادة كما هي (المنحنى لا يتغيّر إلا بأجزاء من المليمتر)، والنفق المستوي أو ذو الميل الثابت لا يزيد شيئاً.
+  for (let pass = 0; pass < 3; pass++) {
+    const M = slopes(), RS = [PS[0]], RY = [PY[0]]; let add = 0;
+    for (let k = 0; k < PS.length - 1; k++) {
+      const h = PS[k + 1] - PS[k]; let dev = 0;
+      for (let j = 1; j < 8; j++) dev = Math.max(dev, Math.abs(cubic(M, k, PS[k] + h * j / 8) - (PY[k] + (PY[k + 1] - PY[k]) * j / 8)));
+      const m = dev > 0.008 ? Math.max(1, Math.min(24, Math.ceil(Math.sqrt(dev / 0.008)), Math.floor(h / 0.75))) : 1;
+      for (let j = 1; j < m; j++) { const sv = PS[k] + h * j / m; RS.push(sv); RY.push(cubic(M, k, sv)); add++; }
+      RS.push(PS[k + 1]); RY.push(PY[k + 1]);
+    }
+    if (!add) break; PS.length = 0; PY.length = 0; for (let k = 0; k < RS.length; k++) { PS.push(RS[k]); PY.push(RY[k]); }
   }
+  { let k = 0; for (const q of seg) { while (PS[k] < q.s0 - 1e-6) k++; q.k0 = k; } }
+  const NP = PS.length, PM = slopes();
   const find = (sv) => { let lo = 0, hi = NP - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (PS[m] <= sv) lo = m; else hi = m - 1; } return lo; };
   /** ارتفاع الأرضيّة كما يُرسم (خطّ بين المحطّات) */
   const yLin = (sv) => { sv = Math.max(0, Math.min(PS[NP - 1], sv)); const k = find(sv), h = PS[k + 1] - PS[k] || 1; return PY[k] + (PY[k + 1] - PY[k]) * (sv - PS[k]) / h; };
-  /** ارتفاع الأرضيّة كما يُقاد عليه (منحنى متّصل الميل يمرّ بالمحطّات نفسها؛ لا يبتعد عن المرسوم إلا بسهم القوس بين محطّتين متجاورتين) */
-  const yAt = (sv) => {
-    sv = Math.max(0, Math.min(PS[NP - 1], sv)); const k = find(sv), h = PS[k + 1] - PS[k] || 1, t = (sv - PS[k]) / h, t2 = t * t, t3 = t2 * t;
-    return (2 * t3 - 3 * t2 + 1) * PY[k] + (t3 - 2 * t2 + t) * PM[k] * h + (-2 * t3 + 3 * t2) * PY[k + 1] + (t3 - t2) * PM[k + 1] * h;
-  };
+  /** ارتفاع الأرضيّة كما يُقاد عليه (منحنى متّصل الميل يمرّ بالمحطّات نفسها؛ لا يبتعد عن المرسوم أكثر من سنتيمتر) */
+  const yAt = (sv) => { sv = Math.max(0, Math.min(PS[NP - 1], sv)); return cubic(PM, find(sv), sv); };
   /** موضع المحور الأفقيّ عند المحطّة sv → [x, z] */
   const xzAt = (sv) => { sv = Math.max(0, Math.min(S[n - 1], sv)); let i = 0; while (i < n - 2 && sv > S[i + 1]) i++; const q = seg[i], al = sv - S[i]; return [q.ax + q.ux * al, q.az + q.uz * al]; };
   // أوتار فتح الأرض في الظلّ: كل وتر يُكلّف في كل نقطة من الأرض تُرسم، فتُدمج المحطّات المتقاربة في وتر واحد ما دام لا يزيغ عن النفق
@@ -189,7 +207,11 @@ export function buildTunnel(t, G = null) {
   const p = tunnelPath(t), { ho, hi, H, Hi } = tunnelDims(t), FL = TUNNEL.floor, total = p.total;
   const grp = new THREE.Group(), mb = new MeshBuilder(), glow = new MeshBuilder();
   /** شريط من المقطع بين المسافتين sa و sb: من (o0, h0) إلى (o1, h1). وجهه بحسب اتجاه الحافة (يسار ← أعلى، صعود ← يمين) */
-  const strip = (B, sa, sb, o0, h0, o1, h1, col, uv) => {
+  // fine: سطحٌ تسير عليه السيارة (أرضيّة النفق وظهره). بين حلقتين مشطوفتين غير متوازيتين (منعطفان مختلفان عند طرفَي القطعة) السطحُ الذي
+  // تُقاد عليه السيارة مسطّرٌ ملتوٍ (ارتفاعه بنسبة الموضع بين الحلقتين)، والرباعيّ الواحد يُرسم مثلّثين مستويين: يبتعدان عنه في وسطه بـ
+  // «الميل × مجموع شطفَي الطرفين × العرض ÷ 4» — إلى 78 سم في نفقٍ عرضه 71 م ميله 13% (فغاصت العجلات في أرضيّته المرسومة نصفها، وطفت في مواضع أخرى).
+  // فيُقسَّم ذلك الرباعيّ شبكةً (طولاً وعرضاً) حتى لا يبتعد المرسوم عن المقود عليه أكثر من سنتيمتر. والنفق الضيّق أو المستوي أو المستقيم لا يزيد شيئاً.
+  const strip = (B, sa, sb, o0, h0, o1, h1, col, uv, fine) => {
     if (sb - sa < 1e-4) return;
     const A = pathAt(p, sa), Z = pathAt(p, sb);
     for (let i = A.i; i <= Z.i; i++) {
@@ -198,8 +220,22 @@ export function buildTunnel(t, G = null) {
       let u = s0, k = p.seg[i].k0; while (k < PS.length && PS[k] <= u + 1e-5) k++;
       for (;;) {
         const v = k < PS.length && PS[k] < s1 - 1e-5 ? PS[k] : s1;
-        const a0 = sweepSeg(i, u, o0, h0), b0 = sweepSeg(i, v, o0, h0), b1 = sweepSeg(i, v, o1, h1), a1 = sweepSeg(i, u, o1, h1);
-        B.quad(a0, b0, b1, a1, col, uv ? uv(u, v) : undefined);
+        let nA = 1, nO = 1;
+        if (fine) {
+          const Ls = Math.max(1e-6, p.S[i + 1] - p.S[i]), err = Math.abs(p.yLin(v) - p.yLin(u)) / Ls * Math.abs((p.th[i + 1] || 0) + (p.th[i] || 0)) * Math.abs(o1 - o0) / 4;   // (شطفا الطرفين يميلان متعاكسين في إطار القطعة: فرقهما مجموعُ th)
+          if (err > 0.01) { const N = err / 0.01; nO = Math.min(12, Math.ceil(Math.sqrt(N))); nA = Math.min(12, Math.ceil(N / nO)); }
+        }
+        if (nA === 1 && nO === 1) {
+          const a0 = sweepSeg(i, u, o0, h0), b0 = sweepSeg(i, v, o0, h0), b1 = sweepSeg(i, v, o1, h1), a1 = sweepSeg(i, u, o1, h1);
+          B.quad(a0, b0, b1, a1, col, uv ? uv(u, v) : undefined);
+        } else {
+          const Q = uv ? uv(u, v) : null, mix = (A, C, f) => [A[0] + (C[0] - A[0]) * f, A[1] + (C[1] - A[1]) * f], at = (fa, fo) => mix(mix(Q[0], Q[1], fa), mix(Q[3], Q[2], fa), fo);
+          for (let ia = 0; ia < nA; ia++) for (let io = 0; io < nO; io++) {
+            const fa0 = ia / nA, fa1 = (ia + 1) / nA, fo0 = io / nO, fo1 = (io + 1) / nO, ua = u + (v - u) * fa0, ub = u + (v - u) * fa1;
+            const oa = o0 + (o1 - o0) * fo0, ob = o0 + (o1 - o0) * fo1, ha = h0 + (h1 - h0) * fo0, hb = h0 + (h1 - h0) * fo1;
+            B.quad(sweepSeg(i, ua, oa, ha), sweepSeg(i, ub, oa, ha), sweepSeg(i, ub, ob, hb), sweepSeg(i, ua, ob, hb), col, Q ? [at(fa0, fo0), at(fa1, fo0), at(fa1, fo1), at(fa0, fo1)] : undefined);
+          }
+        }
         if (v >= s1) break; u = v; k++;
       }
     }
@@ -248,7 +284,7 @@ export function buildTunnel(t, G = null) {
     }
   }
   // السقف من الداخل والسطح من الخارج (لا يُبنيان حيث يمرّ النفق داخل نفق أعلى منه: يُرى هناك سقف الأعلى)
-  for (const [a, b] of keepRanges(total, gT)) { strip(mb, a, b, hi, Hi, -hi, Hi, C_CEIL); strip(mb, a, b, -ho, H, ho, H, C_TOP); }
+  for (const [a, b] of keepRanges(total, gT)) { strip(mb, a, b, hi, Hi, -hi, Hi, C_CEIL); strip(mb, a, b, -ho, H, ho, H, C_TOP, undefined, true); }
   // بطن النفق (أسفل أساسه): يُغلق الجسم من تحت، فالنفق المرفوع عن الأرض لا يُرى جوفه من أسفله. ووجها بلاطة الأرضيّة عند الفوهتين.
   const FR = keepRanges(total, (G && G.cut) || []);                    // مدى الأرضيّة: لا تبرز في جوف نفقٍ أوسع دخلته فوهتُه من وسط جداره
   for (const [a, b] of FR) strip(mb, a, b, ho, -SKIRT, -ho, -SKIRT, C_OUT);
@@ -288,7 +324,7 @@ export function buildTunnel(t, G = null) {
   // الطريق الملتصق بالفوهة (G.road): يصير وشارعُ النفق طريقاً واحداً — أرضيّة النفق بسطحه، وخطوطه هو (حافّتاه على عرضه، ووسطه، ومساراته) على امتداده
   const RD = G && G.road, RG = RD && RD.ground && GROUNDS[RD.ground], RT = RD && (ROAD_TYPES[RD.type] || ROAD_TYPES.asphalt);
   const key = tunnelFloor(t.floor), GR = RG || (RT && RT.tex && !t.floor ? { tex: RT.tex, color: RD.color || RT.color, tile: RT.tile } : GROUNDS[key]), tl = GR.tile || 4, fb = new MeshBuilder(), fy = FL + ((G && G.lift) || 0);
-  for (const [fa0, fa1] of FR) strip(fb, fa0, fa1, -hi, fy, hi, fy, null, (s0, s1) => [[s0 / tl, -hi / tl], [s1 / tl, -hi / tl], [s1 / tl, hi / tl], [s0 / tl, hi / tl]]);
+  for (const [fa0, fa1] of FR) strip(fb, fa0, fa1, -hi, fy, hi, fy, null, (s0, s1) => [[s0 / tl, -hi / tl], [s1 / tl, -hi / tl], [s1 / tl, hi / tl], [s0 / tl, hi / tl]], true);
   const hex = '#' + color(t.floorColor || (RD && RD.color) || GR.color).clone().multiplyScalar(0.8).getHexString();
   const floor = new THREE.Mesh(fb.geometry(), surfaceMat(GR.tex, hex, 0, GROUNDS[key] === GR || RG ? groundOpts(GR, true) : undefined));
   floor.receiveShadow = true; floor.userData.part = 'floor'; grp.add(floor);
