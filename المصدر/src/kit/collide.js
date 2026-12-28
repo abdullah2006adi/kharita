@@ -376,8 +376,10 @@ export class Physics {
       if (!has) continue;
       // جوف النفق فراغ: ما مرّ فيه من طريقٍ (عند فوهته أو في جوفه) لا يُرسم ولا يُصطدم به — كالأرض التي يشقّها النفق. وإلا صدّ السيارةَ
       // في النفق ردمُ طريقٍ يمرّ فوق أرضيّته أو بطنُه، ولا يُرى من تحته («اصطدام بالهواء»)
-      if (this.world.tunnelAt(bCx, bCz, bRy + 0.05)) continue;
-      const top = bRy + sh.lift, sgn = bLat >= 0 ? 1 : -1, nx = bTz * sgn, nz = -bTx * sgn, al = Math.abs(bLat);
+      // (والسؤال عن موضع الجسم نفسه من الطريق، لا عن محور الطريق: طريقٌ عرضه 60 متراً محورُه خارج النفق وحافّته فوق فوهته كان يصدّ الداخلَ إليها)
+      const sgn = bLat >= 0 ? 1 : -1, nx = bTz * sgn, nz = -bTx * sgn, al = Math.abs(bLat), qw = Math.min(al, hw - 0.05);
+      if (this.world.tunnelAt(bCx + nx * qw, bCz + nz * qw, bRy + 0.05)) continue;
+      const top = bRy + sh.lift;
       const along = aon === sh && al < hw + 0.05;     // الجسم يسير على هذا الطريق نفسه: منحدره الصاعد أمامه طريقٌ لا جدار (والحاجز وحده يمنع السقوط)
       if (top <= ay + astep || along) {
         const rl = bLat >= 0 ? sh.railL : sh.railR;               // الحاجز مقطوعٌ حيث يلاصق الطريقَ طريقٌ آخر على مستواه (وصلة لا حافّة)
