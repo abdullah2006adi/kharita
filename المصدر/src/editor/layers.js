@@ -28,7 +28,7 @@ function solids() {
     out.push({ items: L, kind: 'objects', name: nm + ' ×' + L.length, icon: 'tree-palm', kd: 'مجموعة', group: t,
       kids: L.map((o, i) => ({ items: [o], kind: 'objects', name: nm + ' ' + (i + 1), icon: 'tree-palm', kd: 'نسخة', sub: true })) });
   }
-  m.markers.forEach((k) => { const T = MARKERS[k.type] || {}; out.push({ items: [k], kind: 'markers', name: T.name || 'علامة', icon: 'flag', kd: 'علامة' }); });
+  m.markers.forEach((k) => { const T = MARKERS[k.type] || {}; out.push({ items: [k], kind: 'markers', name: T.name || 'علامة', icon: T.ring ? 'bounding-box' : 'flag', kd: 'علامة' }); });
   return out;
 }
 /** اسم الطبقة وصورتها ونوعها */

@@ -210,6 +210,15 @@ function rayBox(ray, f, pad) {
   return t1 < 0 ? null : Math.max(t0, 0);
 }
 
+/** خط حدود الخريطة تحت المؤشّر: على بُعد 7 بكسلات منه، وركنه على 13 (index). L: نقاط الخط على الأرض */
+const _ra = new THREE.Vector3(), _rb = new THREE.Vector3(), _rp = new THREE.Vector3();
+function ringHit(ray, e, L) {
+  const px = 2 * Math.tan(ed.camera.fov * Math.PI / 360) / Math.max(200, ed.canvas.clientHeight) * (ed.touch ? 2 : 1), n = L.length; let best = null, ci = -1, cd = 13 * px;
+  for (let i = 0; i < n; i++) { const d2 = ray.distanceSqToSegment(_ra.fromArray(L[i]), _rb.fromArray(L[(i + 1) % n]), _rp), t = _rp.distanceTo(ray.origin); if (t > 0.5 && d2 < (7 * px * t) ** 2 && (!best || t < best.t)) best = { t }; }
+  if (!best) return null;
+  e.points.forEach((p, i) => { _ra.set(p[0], ed.world.terrainY(p[0], p[2]) + 0.3, p[2]); const t = _rb.copy(_ra).sub(ray.origin).dot(ray.direction), d = Math.sqrt(ray.distanceSqToPoint(_ra)) / Math.max(1, t); if (t > 0 && d < cd) { cd = d; ci = i; } });
+  if (ci >= 0) best.index = ci; return best;
+}
 /** أقرب عنصر تحت الشعاع: { kind, e, t, point, index? } */
 export function pick(ray, opts = {}) {
   const m = ed.map, w = ed.world; let best = null;
@@ -225,6 +234,7 @@ export function pick(ray, opts = {}) {
     if (opts.only && !opts.only.includes(kind)) continue;
     for (const e of m[kind]) {
       if (opts.skip === e || off(e)) continue;
+      if (kind === 'markers' && e.type === 'bounds') { const v = w.viewOf(e), h = v && v.obj && v.obj.userData.line && ringHit(ray, e, v.obj.userData.line); if (h) take(kind, e, h.t, h.index); continue; }
       if (kind === 'markers' && e.points) {
         e.points.forEach((p, i) => { const tt = _v.set(p[0], p[1], p[2]).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(_v.set(p[0], p[1], p[2])) < 2.6) take(kind, e, tt, i); });
         if (!best || best.e !== e) { const cv = pathCurve(e.points, e.loop); for (let q = 0; q <= 40; q++) { const p = cv.getPoint(q / 40); const tt = _v.copy(p).sub(ray.origin).dot(ray.direction); if (tt > 0 && ray.distanceSqToPoint(p) < 0.9) { take(kind, e, tt); break; } } }

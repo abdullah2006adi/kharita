@@ -18,6 +18,7 @@ function nameOf(items) {
   if (kind === 'roads') return e.tunnel ? 'النفق' : 'الشارع';
   if (kind === 'areas') return e.height > 0 ? 'التلّ' : e.height < 0 ? 'الوادي' : 'المساحة';
   if (kind === 'walls') return e.tunnel ? 'النفق' : 'الجدار';
+  if (kind === 'markers' && e.type === 'bounds') return 'حدود الخريطة';
   return { buildings: 'المبنى', objects: 'الجسم', markers: 'العلامة' }[kind] || 'العنصر';
 }
 /** ما يحتاجه المنسوخ من خارج الخريطة: وصفات الأجسام المخصّصة، والمجسّمات المستوردة */
@@ -82,7 +83,7 @@ export async function doPaste(text) {
   }
   // من خريطة أخرى: يوضع فوق طبقات هذه الخريطة (لا يأخذ رقم طبقته من تلك)
   if (c.from !== ed.mapId) items = items.map((g) => { const e = JSON.parse(g.json); delete e.z; return { kind: g.kind, json: JSON.stringify(e) }; });
-  paste({ items });
+  if (paste({ items }) === false) return false;
   toast('لُصق ' + nameOf(items) + ' عند المؤشّر' + (missing.length ? ' — لكن مجسّماً مستورداً لم يُنسخ معه (' + missing.join('، ') + '): استورده في هذا المتصفّح من زرّ «أضف مجسّماً»' : ''));
   return true;
 }

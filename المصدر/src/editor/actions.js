@@ -141,8 +141,9 @@ export function deleteSelection() {
   const e = ed.sel, kind = ed.selKind; if (!e) return;
   // نقطة محدّدة (أو عدّة نقاط) في طريق أو نفق أو مسار: تُحذف النقاط وحدها ما دام يبقى نقطتان
   const P = selPts();
-  if (P.length && e.points && e.points.length > 2) {
-    if (e.points.length - P.length < 2) { toast('لا بدّ أن تبقى نقطتان على الأقل — حدِّد نقاطاً أقلّ، أو احذفه كله بعد إلغاء تحديد النقاط'); return; }
+  const least = kind === 'markers' && e.type === 'bounds' ? 3 : 2;                 // حدود الخريطة: ثلاثة أركان على الأقل
+  if (P.length && e.points && e.points.length > least) {
+    if (e.points.length - P.length < least) { toast((least > 2 ? 'لا بدّ أن تبقى ثلاثة أركان' : 'لا بدّ أن تبقى نقطتان') + ' على الأقل — حدِّد نقاطاً أقلّ، أو احذفه كله بعد إلغاء تحديد النقاط'); return; }
     for (const i of P.slice().reverse()) e.points.splice(i, 1);
     if (e.closed && e.points.length < 3) e.closed = false;
     ed.selPoint = -1; ed.selPts = []; touch(e, kind); commit(); ed.emit('select');
@@ -172,14 +173,17 @@ export function cloneEntity(e, kind, dx, dz, batch = false) {
   if (kind === 'roads' && !batch) ed.world.refreshAllRoads();
   return c;
 }
+/** ما يُنسخ من المحدَّد: كله إلا حدود الخريطة (واحدة في كل خريطة) */
+export const copyable = (L) => L.filter((g) => g.e.type !== 'bounds' || g.kind !== 'markers');
 export function duplicateSelection() {
   if (ed.group.length) {
     const b = groupBounds(), off = b ? Math.max(2, snap(b.x1 - b.x0 + 2)) : 12;
-    const L = ed.group.map(({ e, kind }) => ({ e: cloneEntity(e, kind, off, 0, true), kind }));
+    const L = copyable(ed.group).map(({ e, kind }) => ({ e: cloneEntity(e, kind, off, 0, true), kind }));
     if (L.some((g) => g.kind === 'roads' || g.kind === 'areas')) ed.world.refreshAllRoads();
     setGroup(L); commit(); toast('نسخة من ' + countAr(L.length) + ' بجانبها'); return;
   }
   const e = ed.sel, kind = ed.selKind; if (!e) return;
+  if (!copyable(picked()).length) { toast('حدود الخريطة واحدة في كل خريطة: لا تُنسخ فيها'); return; }
   const f = ed.world.frame(e), off = f ? Math.max(2, snap(Math.max(f.w, 1) + 1)) : 12;
   const c = cloneEntity(e, kind, off, 0); select(c, kind); commit();
 }
@@ -195,7 +199,9 @@ function centerOf(e, kind) {
 }
 export function paste(C = ed.clip) {
   if (!C) return;
-  const L = (C.items || [{ kind: C.kind, json: C.json }]).map(({ kind, json }) => { const e = JSON.parse(json); e._id = newId(); reidParts(e); return { e, kind }; });
+  let L = (C.items || [{ kind: C.kind, json: C.json }]).map(({ kind, json }) => { const e = JSON.parse(json); e._id = newId(); reidParts(e); return { e, kind }; });
+  if (ed.map.markers.some((k) => k.type === 'bounds')) L = copyable(L);          // للخريطة حدودها: لا تُلصق فيها حدودٌ أخرى
+  if (!L.length) { toast('لهذه الخريطة حدودها، ولا يكون لها إلا حدود واحدة'); return false; }
   const at = ed.lastGround || rig.target; let cx = 0, cz = 0;
   for (const { e, kind } of L) { const c = centerOf(e, kind); cx += c[0] / L.length; cz += c[1] / L.length; }
   const dx = snap(at.x - cx), dz = snap(at.z - cz), many = L.length > 1;

@@ -89,6 +89,7 @@ export const MARKERS = {
   plane: { name: 'مسار طائرة', color: '#0ea5e9', path: true, height: 30, hint: 'خط تطير عليه الطائرة التي تحمل اللوحات' },
   car: { name: 'سيارة واقفة', color: '#8b5cf6', dir: true, hint: 'مكان سيارة أخرى واقفة يمكن التبديل إليها' },
   enemy: { name: 'خصم', color: '#ef4444', dir: true, hint: 'مكان يظهر فيه خصم في لعبة التصويب' },
+  bounds: { name: 'حدود الخريطة', color: '#ff2d55', dir: false, ring: true, hint: 'خط مغلق حول الخريطة (واحد في كل خريطة): لا تضع اللعبة لوحة إجابة ولا قطعة ولا سيارة خارجه' },
 };
 
 export const DEFAULTS = {
@@ -254,6 +255,10 @@ export function normalizeMap(raw) {
   for (const k of raw.markers || []) {
     if (!k || typeof k.type !== 'string') continue;
     const e = { ...k, _id: newId() };
+    if (k.type === 'bounds') {                                             // حدود الخريطة: مضلّع واحد من ثلاثة أركان فأكثر، بلا ارتفاع
+      e.points = (Array.isArray(k.points) ? k.points : []).map(p3).filter(Boolean).map((p) => [p[0], 0, p[2]]); if (e.points.length < 3 || m.markers.some((q) => q.type === 'bounds')) continue;
+      m.markers.push(e); continue;
+    }
     if (Array.isArray(k.points)) { e.points = k.points.map(p3).filter(Boolean); if (e.points.length < 2) continue; delete e.pos; }
     else { e.pos = pos(k.pos); e.dir = num(k.dir, 0); }
     m.markers.push(e);

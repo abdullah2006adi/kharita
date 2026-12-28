@@ -4,7 +4,7 @@ import { rig, surfaceHit, rayAt, buildGrid } from './view.js';
 import { FLY_MIN, FLY_MAX, flyLevel, setFlyLevel } from './input.js';
 import { $, el, icon, clear, toast } from './dom.js';
 import { TOOLS, setTool } from './tools.js';
-import { select, deselect, touch, touchGroup, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, countAr, layerList, turnParts, selPts, TOOL_KIND, toolItems } from './actions.js';
+import { select, deselect, touch, touchGroup, add, deleteSelection, duplicateSelection, copySelection, paste, commit, selectAll, groupBounds, boundsOf, countAr, layerList, turnParts, selPts, TOOL_KIND, toolItems } from './actions.js';
 import { doCopy, pasteButton } from './clip.js';
 const COPY_T = 'انسخه (Ctrl+C) لتلصقه بـ Ctrl+V هنا أو في خريطة أخرى';
 import { refreshView } from './layers.js';
@@ -18,6 +18,7 @@ import { startPlay } from './play.js';
 import { guessMass } from './bodies.js';
 import { partCount, splitObject } from './split.js';
 import { ERASE_MIN, ERASE_MAX, onlyName, erasable } from './erase.js';
+import { theBounds, sizeText, holdsStart, stateText, fromWall } from './bounds.js';
 
 /** أقل عرض مريح لعدد المسارات (3.5 م للمسار + كتفان) */
 const laneWidth = (n) => (n <= 1 ? 8 : n * 7 + 2);
@@ -311,6 +312,18 @@ function selSpecs(e = ed.sel, k = ed.selKind) {
       { label: 'x', get: () => e.pos[0], set: (v) => { e.pos[0] = v; } }, { label: 'z', get: () => e.pos[e.pos.length - 1], set: (v) => { e.pos[e.pos.length - 1] = v; } },
       { label: 'الارتفاع y', blank: true, placeholder: 'على السطح', get: () => (e.pos.length === 3 ? e.pos[1] : null), set: (v) => setY(e, v === null ? null : Math.max(0, v)) },
       { label: 'الحجم', step: 0.05, get: () => (uni ? e.scale || 1 : e.scale[0]), set: (v) => { e.scale = Math.max(0.02, v); } }] });
+  } else if (k === 'markers' && e.type === 'bounds') {
+    S.push({ t: 'label', icon: 'bounding-box', text: 'حدود الخريطة: ' + sizeText(e) });
+    if (!holdsStart(e)) S.push({ t: 'label', icon: 'warning-circle', text: 'تنبيه: بداية اللاعب خارجها' });
+    S.push({ t: 'btn', icon: 'wall', label: 'طابقها مع الجدار المحيط', title: 'تصير الحدود على الجدار الذي يحيط بمكان بداية اللاعب تماماً، بأركانه كلها', fn: fromWall });
+    const p = e.points[ed.selPoint];
+    if (p && e.points.length > 3) S.push({ t: 'btn', icon: 'minus', label: 'حذف الركن', fn: deleteSelection });
+    S.push({ t: 'sep' }, { t: 'btn', icon: 'trash', label: 'حذف الحدود', cls: 'danger', title: 'تعود اللعبة إلى الجدار المحيط، أو إلى الأرض كلها إن لم يكن جدار', fn: () => { ed.selPoint = -1; ed.selPts = []; deleteSelection(); } }, { t: 'toggle', icon: 'hash', label: 'أرقام', get: () => showNums, set: (v) => { showNums = v; } });
+    if (showNums) {                                        // حدود مستطيلة: أطرافها الأربعة بالأرقام؛ وركنٌ محدَّد: موضعه
+      if (p) S.push({ t: 'nums', fields: [{ label: 'الركن x', get: () => p[0], set: (v) => { p[0] = v; } }, { label: 'الركن z', get: () => p[2], set: (v) => { p[2] = v; } }] });
+      else { const b = () => boundsOf(e, 'markers'), edge = (i, a, o) => ({ get: () => b()[i], set: (v) => { const q = b(), lo = q[a], hi = q[a + 2], l = i === a ? v : lo, h = i === a ? hi : v; if (h - l < 20) return; for (const w of e.points) w[o] = r2(l + (w[o] - lo) * (h - l) / (hi - lo)); } });
+        S.push({ t: 'nums', fields: [{ label: 'من x', ...edge(0, 0, 0) }, { label: 'إلى x', ...edge(2, 0, 0) }, { label: 'من z', ...edge(1, 1, 2) }, { label: 'إلى z', ...edge(3, 1, 2) }] }); }
+    }
   } else if (k === 'markers') {
     const T = MARKERS[e.type] || { name: e.type };
     S.push({ t: 'label', text: T.name });
@@ -384,6 +397,9 @@ function toolSpecs0() {
   if (t === 'relief') return [{ t: 'chips', label: 'الشكل', options: C.ash, get: () => D.relief.shape, set: (v) => { D.relief.shape = v; } },
     { t: 'num', label: 'الارتفاع عند الضغط دون سحب', unit: 'م', step: 0.5, min: -hillMax(), max: hillMax(), title: 'موجب لتلّ، سالب لوادٍ', note: 'وبالسحب: حدّد الجزء ثم حرّك الماوس للأعلى أو للأسفل', get: () => D.relief.height, set: (v) => { D.relief.height = v; } }];
   if (t === 'marker') return [{ t: 'chips', label: 'العلامة', options: Object.keys(MARKERS).map((id) => ({ id, name: MARKERS[id].name, color: MARKERS[id].color })), get: () => D.marker.type, set: (v) => { D.marker.type = v; } }];
+  if (t === 'bounds') { const b = theBounds();
+    return b ? [{ t: 'label', icon: 'bounding-box', text: 'حدود الخريطة: ' + sizeText(b) }, { t: 'btn', icon: 'hand-pointing', label: 'عدّلها', title: 'أظهر أركان الحدود وأضلاعها لتسحبها', fn: () => select(b, 'markers') }]
+      : [{ t: 'label', icon: 'bounding-box', text: stateText() }, { t: 'btn', icon: 'wall', label: 'خذها من الجدار المحيط', title: 'ترسم الحدود على الجدار الذي يحيط بمكان بداية اللاعب تماماً، بأركانه كلها', fn: fromWall }]; }
   if (t === 'paint') return [{ t: 'colors', label: 'اللون', get: () => D.paint, set: (v) => { D.paint = v; } }];
   if (t === 'erase') {
     const L = ed.tools.erase.only, S = [];

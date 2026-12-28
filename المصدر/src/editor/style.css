@@ -52,7 +52,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-o
 .tool.on{background:var(--acc);color:#fff!important}
 .tool.on span{color:#fff!important}
 #tool-select span{color:#1f6fe0}#tool-road span{color:#3b3f45}#tool-building span{color:#7b3fe4}#tool-wall span{color:#b5654a}#tool-area span{color:#16a34a}
-#tool-object span{color:#0f9d74}#tool-marker span{color:#e23b3b}#tool-paint span{color:#e85d9c}#tool-erase span{color:#d99a16}#tool-world span{color:#2f8fd0}
+#tool-object span{color:#0f9d74}#tool-marker span{color:#e23b3b}#tool-paint span{color:#e85d9c}#tool-erase span{color:#d99a16}#tool-world span{color:#2f8fd0}#tool-bounds span{color:#ff2d55}
 .gap{flex:1;min-height:4px}
 
 /* ---------- اللوحة الجانبية ---------- */
@@ -197,8 +197,10 @@ body.playing #top,body.playing #tools,body.playing #panel,body.playing #bottom,b
 @media(hover:none),(pointer:coarse),(max-width:760px){.ppos{bottom:auto;top:72px;right:12px;font-size:12.5px;padding:4px 10px}}
 
 /* ---------- شاشات صغيرة ---------- */
-@media(max-height:820px){.tool{height:56px;font-size:19px}.tool b{font-size:12px}}
-@media(max-height:700px){.tool{height:49px;font-size:17px}.tool b{font-size:11px;line-height:1.15}#tools{gap:5px}}
+/* الأزرار الاثنا عشر تتّسع لها الشاشة كلها بلا تمرير: ارتفاع الزر من ارتفاع الشاشة */
+@media(max-height:940px){.tool{height:clamp(40px,calc((100vh - 94px)/12 - 6px),64px)}}
+@media(max-height:820px){.tool{font-size:19px}.tool b{font-size:12px}}
+@media(max-height:700px){.tool{font-size:16px;border-radius:13px}.tool b{font-size:11px;line-height:1.1}}
 @media(max-width:980px){.tbtn.wide b{display:none}.mapname{width:130px}#bottom{max-width:calc(100% - 200px)}}
 @media(max-width:720px){
   #tools{width:62px}.tool{width:62px;height:56px}.tool b{font-size:11px}

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { ed, snap, snapAngle } from './core.js';
 import { rig, planeHit, verticalHit, toScreen, placeBox } from './view.js';
 import { mkEvent } from './input.js';
-import { touch, commit, poseOf, setPose, shift, rotateFrom, groupBounds, touchGroup, turnParts, layerHidden, selPts } from './actions.js';
+import { touch, commit, poseOf, setPose, shift, rotateFrom, groupBounds, boundsOf, touchGroup, turnParts, layerHidden, selPts } from './actions.js';
 import { icon, el, tip, toast } from './dom.js';
 import { DEG, clamp, r2, MARKERS, ROAD_TYPES, wallFrame, setY, pathCurve, hillH, hillMax, tunnelPoints, sweepPoint } from '../kit/index.js';
 import { tunnelSnap, mergeTunnels, absHeights, rebase, tunnelBase, mouthSnap } from './tunnels.js';
@@ -90,6 +90,8 @@ function place() {
     h.el.style.display = ''; h.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; h._sx = x; h._sy = y;
   }
   // قاعدة: مقبض «إضافة نقطة» لا يقع فوق نقطةٍ ولا فوق مقبض إضافةٍ آخر على الشاشة (نقطتان متقاربتان، أو منظرٌ من فوق) — يُخفى، فالنقطة تُمسك هي لا هو
+  // (وضلعٌ قصير على الشاشة: بلا مقبض له ولا «+» — أركانه تكفي)
+  for (const h of list) if (h.edge && (h.kind === 'side' || !(active && active.h === h))) { const [a, b] = h.edge.map((p) => toScreen(p[0], ed.world.terrainY(p[0], p[2]), p[2])); if (a.behind || b.behind) continue; if (Math.hypot(a.x - b.x, a.y - b.y) < 110) h.el.style.display = 'none'; else if (h.kind === 'side' && h.el.firstElementChild) h.el.firstElementChild.style.transform = `rotate(${(Math.atan2(b.y - a.y, b.x - a.x) / DEG + 90).toFixed(0)}deg)`; }   // (وسهماه إلى جهتَي حركته)
   const shown = list.filter((h) => h.el.style.display !== 'none'), pts = shown.filter((h) => h.kind === 'pt'), adds = [];
   for (const h of shown) {
     if (h.kind !== 'add' || (active && active.h === h)) continue;
@@ -435,6 +437,37 @@ function pathHandles(m) {
   moveAll(m, 'markers');
 }
 
+/** حدود الخريطة: ركنٌ يُسحب، وضلعٌ يُسحب كله إلى الداخل أو الخارج، و«+» عند ربع الضلع يضيف ركناً */
+function boundsHandles(m) {
+  const P = m.points, SP = selPts(), at = (x, z) => [x, ed.world.terrainY(x, z) + 0.3, z], gy = (p) => ed.world.terrainY(p[0], p[2]), upd = () => touch(m, 'markers', true), n = P.length;
+  const size = () => { const b = boundsOf(m, 'markers'); return 'حدود الخريطة ' + Math.round(b[2] - b[0]) + ' × ' + Math.round(b[3] - b[1]) + ' م'; };
+  const put = (p, q) => { const s = wallSnap(q.x, q.z, null); p[0] = s ? s[0] : snap(q.x); p[2] = s ? s[1] : snap(q.z); };
+  P.forEach((p, i) => {
+    let pk = null, y = 0;
+    H('pt', () => at(p[0], p[2]), { index: i, sel: SP.includes(i), title: 'ركن من حدود الخريطة: اسحبه (وقرّبه من طرف جدار ليلتصق به) · ومفتاح Delete يحذفه',
+      start(ev) { pk = pickPoint(i, ev, P); y = gy(p); },
+      drag(ev) {
+        if (pk && pk.toggle) return; const q = planeHit(ev.ray, y); if (!q) return;
+        if (pk && pk.group) { const o = pk.group.find((g) => g[0] === i), dx = snap(q.x) - o[1], dz = snap(q.z) - o[2]; for (const [k, x0, z0] of pk.group) { P[k][0] = r2(x0 + dx); P[k][2] = r2(z0 + dz); } } else put(p, q);
+        upd();
+      },
+      end(ev) { settlePoint(i, ev, pk); if (ev.moved) touch(m, 'markers'); }, tip: size });
+  });
+  for (let k = 0; k < n; k++) {
+    const a = P[k], b = P[(k + 1) % n], edge = [a, b]; let g0 = null, base = null, u = null, np = null, y = 0;
+    H('side', () => at((a[0] + b[0]) / 2, (a[2] + b[2]) / 2), { icon: 'arrows-horizontal', edge, title: 'اسحب الضلع كله إلى الداخل أو إلى الخارج',
+      start(ev) { const mid = at((a[0] + b[0]) / 2, (a[2] + b[2]) / 2), l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; y = mid[1]; g0 = planeHit(ev.ray, y); u = [-(b[2] - a[2]) / l, (b[0] - a[0]) / l]; base = [a[0], a[2], b[0], b[2]]; },
+      drag(ev) { const q = planeHit(ev.ray, y); if (!q || !g0) return; const d = snap((q.x - g0.x) * u[0] + (q.z - g0.z) * u[1]); a[0] = r2(base[0] + u[0] * d); a[2] = r2(base[1] + u[1] * d); b[0] = r2(base[2] + u[0] * d); b[2] = r2(base[3] + u[1] * d); upd(); },
+      end(ev) { if (ev.moved) touch(m, 'markers'); }, tip: size });
+    const q0 = [a[0] + (b[0] - a[0]) / 4, a[2] + (b[2] - a[2]) / 4];
+    H('add', () => (np ? at(np[0], np[2]) : at(q0[0], q0[1])), { text: '+', edge, title: 'أضف ركناً هنا، ثم اسحبه',
+      start() { np = [r2(q0[0]), 0, r2(q0[1])]; y = gy(np); P.splice(k + 1, 0, np); ed.selPoint = k + 1; ed.selPts = [k + 1]; upd(); },
+      drag(ev) { const q = planeHit(ev.ray, y); if (!q) return; put(np, q); upd(); },
+      end() { touch(m, 'markers'); }, tip: size });
+  }
+  moveAll(m, 'markers');
+}
+
 /** إطار يحيط بالطريق كله */
 function roadFrame(r) {
   const sh = ed.world.shapeOf(r); if (!sh) return null;
@@ -453,7 +486,7 @@ function rebuild() {
   gStale = true;
   if (ed.group.length && !ed.playing) { groupHandles(); for (const h of list) mount(h); }
   else if (e && !ed.playing && ed.tool !== 'erase' && !layerHidden(e)) {   // المقفلة: مقابضها تظهر كغيرها، لكنها لا تُسحب (انظر mount)   // الممحاة المقيَّدة بالمحدَّد: بلا مقابض (تحجب الفرشاة وتلتقط الضغط)؛ والطبقة المقفلة أو المخفيّة لا تُحرَّك
-    if (kind === 'roads') roadHandles(e); else if (kind === 'markers' && e.points) pathHandles(e);
+    if (kind === 'roads') roadHandles(e); else if (kind === 'markers' && e.type === 'bounds') boundsHandles(e); else if (kind === 'markers' && e.points) pathHandles(e);
     else if (kind === 'buildings') buildingHandles(e); else if (kind === 'walls') wallHandles(e);
     else if (kind === 'areas') areaHandles(e); else if (kind === 'objects') objectHandles(e); else if (kind === 'markers') markerHandles(e);
     for (const h of list) mount(h);

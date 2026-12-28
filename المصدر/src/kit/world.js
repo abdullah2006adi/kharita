@@ -868,7 +868,7 @@ export class World {
       if (Array.isArray(e.scale)) o.scale.set(e.scale[0], e.scale[1], e.scale[2]); else o.scale.setScalar(e.scale || 1);
     } else if (kind === 'markers') {
       if (!this.opts.markers) { v.sig = JSON.stringify(e); return v; }
-      o = buildMarker(e, this.groundY);
+      o = buildMarker(e, e.type === 'bounds' ? (x, z) => this.terrainY(x, z) : this.groundY);   // (خط الحدود على الأرض نفسها، لا على جسر يمرّ فوقها)
     }
     if (o) { o.userData.id = e._id; o.userData.kind = kind; this.layers[kind].add(o); v.obj = o; if (this.hideFn && this.hideFn(e, kind)) o.visible = false; if (this.partFn) this._partVis(v); }
     v.sig = JSON.stringify(e);

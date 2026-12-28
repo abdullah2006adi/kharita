@@ -67,9 +67,48 @@ export function pathCurve(points, loop) {
   return new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])), !!loop && points.length > 2, 'centripetal');
 }
 
+// ---------- خط حدود الخريطة ----------
+// خطٌّ عرضه ثابت على الشاشة مهما بعدت الكاميرا (يُرى فوق كل شيء)، وستارة شفافة تقوم عليه (يحجبها ما أمامها فيُعرف موضعه)
+const _res = new THREE.Vector2();
+const LINE = new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, uniforms: { uRes: { value: _res }, uW: { value: 4 } },
+  vertexShader: `attribute vec3 other; attribute vec2 side; uniform vec2 uRes; uniform float uW; varying float vS;
+    void main() {
+      vec4 a = modelViewMatrix * vec4(position, 1.0), b = modelViewMatrix * vec4(other, 1.0); const float N = -0.25;
+      if (a.z > N && b.z < N) a = mix(a, b, (a.z - N) / (a.z - b.z)); else if (b.z > N && a.z < N) b = mix(b, a, (b.z - N) / (b.z - a.z));
+      vec4 p = projectionMatrix * a, q = projectionMatrix * b; vec2 d = (q.xy / q.w - p.xy / p.w) * uRes; float l = length(d); d = l > 1e-3 ? d / l : vec2(1.0, 0.0);
+      p.xy += (vec2(-d.y, d.x) * side.x - d * 0.5) * uW / uRes * p.w; vS = side.y; gl_Position = p;
+    }`,
+  fragmentShader: `varying float vS; void main() { float s = abs(vS); gl_FragColor = vec4(mix(vec3(1.0, 0.18, 0.33), vec3(1.0), smoothstep(0.5, 0.68, s)), 1.0 - smoothstep(0.84, 1.0, s)); }` });
+const VEIL = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: 'attribute float up; varying float vU; void main() { vU = up; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying float vU; void main() { gl_FragColor = vec4(1.0, 0.18, 0.33, 0.34 * (1.0 - vU)); }' });
+/** نقاط الخط على الأرض: كل ضلع مقسوم حتى يتبع التلال */
+function ringLine(points, groundY) {
+  const n = points.length, L = points.map((p, i) => { const q = points[(i + 1) % n]; return Math.hypot(q[0] - p[0], q[2] - p[2]); }), step = Math.max(4, L.reduce((a, b) => a + b, 0) / 700), out = [];
+  points.forEach((p, i) => { const q = points[(i + 1) % n], k = Math.max(1, Math.ceil(L[i] / step)); for (let j = 0; j < k; j++) { const x = p[0] + (q[0] - p[0]) * j / k, z = p[2] + (q[2] - p[2]) * j / k; out.push([x, (groundY ? groundY(x, z) : 0) + 0.3, z]); } });
+  return out;
+}
+function buildRing(mk, groundY) {
+  const g = new THREE.Group(), P = ringLine(mk.points, groundY), n = P.length, H = 5; g.userData.marker = true;
+  const a = [], o = [], s = [], ix = [], v = [], u = [], vx = [];
+  for (let i = 0; i < n; i++) {
+    const p = P[i], q = P[(i + 1) % n], k = i * 4;
+    a.push(...p, ...p, ...q, ...q); o.push(...q, ...q, ...p, ...p); s.push(1, 1, -1, -1, -1, 1, 1, -1); ix.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);      // (side: جهة الإزاحة — معكوسة في الطرف الثاني، فاتجاهه إلى الأول — ثم الجهة نفسها على الخط)
+    v.push(p[0], p[1], p[2], p[0], p[1] + H, p[2]); u.push(0, 1); const c = i * 2, d = ((i + 1) % n) * 2; vx.push(c, d, c + 1, c + 1, d, d + 1);
+  }
+  const F = (arr, k) => new THREE.Float32BufferAttribute(arr, k), G = new THREE.BufferGeometry(); G.setAttribute('position', F(a, 3)); G.setAttribute('other', F(o, 3)); G.setAttribute('side', F(s, 2)); G.setIndex(ix);
+  const line = new THREE.Mesh(G, LINE); line.frustumCulled = false; line.renderOrder = 46;
+  line.onBeforeRender = (r) => { r.getDrawingBufferSize(_res); LINE.uniforms.uW.value = 4.4 * r.getPixelRatio(); LINE.uniformsNeedUpdate = true; };
+  const V = new THREE.BufferGeometry(); V.setAttribute('position', F(v, 3)); V.setAttribute('up', F(u, 1)); V.setIndex(vx); const veil = new THREE.Mesh(V, VEIL); veil.renderOrder = 6;
+  g.add(veil, line); g.userData.line = P;
+  const bb = new THREE.Box3(); for (const p of P) bb.expandByPoint(new THREE.Vector3(p[0], p[1], p[2])); g.userData.worldBox = bb;
+  return g;
+}
+
 /** شكل العلامة داخل المحرّر. groundY(x,z) يعطي ارتفاع السطح للعلامات الملتصقة */
 export function buildMarker(mk, groundY) {
   const T = MARKERS[mk.type] || { name: mk.type, color: '#64748b', dir: true };
+  if (mk.type === 'bounds' && mk.points) return buildRing(mk, groundY);
   const g = new THREE.Group(); g.userData.marker = true;
   if (mk.points) {
     const pts = mk.points, curve = pathCurve(pts, mk.loop);

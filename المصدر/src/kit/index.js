@@ -18,3 +18,4 @@ export { hillMax, hillH, hillAt, waterDepthAt, waterMax, WATER_DEPTH } from './t
 export { waterMaterial } from './water.js';
 export { EraseMask, strokesWorld, toLocal } from './erase.js';
 export { cutRoad, brushSpan, bakeRoadErase, keepOf, mergeIv } from './roadcut.js';
+export { barriers, crosses, inPoly, polyArea, mapStart, boundsMark, wallBounds, mapBounds, nearestIn } from './bounds.js';

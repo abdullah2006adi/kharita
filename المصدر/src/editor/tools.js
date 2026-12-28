@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ed, snap } from './core.js';
 import { rig, pick, planeHit, surfaceHit, verticalHit, placeBox } from './view.js';
-import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked, cloneEntity, setGroup } from './actions.js';
+import { select, deselect, touch, add, remove, commit, inGroup, toggleSelect, poseOf, setPose, shift, touchGroup, countAr, picked, copyable, cloneEntity, setGroup } from './actions.js';
 import { revert } from './history.js';
 import { ROAD_TYPES, GROUNDS, MARKERS, getPrefab, prefabInfo, getModel, buildPrefab, buildModel, clamp, r2, disposeObject, DEG, tunnelPoints } from '../kit/index.js';
 import { toast, tip } from './dom.js';
@@ -18,6 +18,7 @@ export function roadProps(D) {
 import { wallSnap, roadTip } from './handles.js';
 import { tunnelSnap, mergeTunnels, absHeights, rebase, syncMouths, tunnelBase, mouthSnap } from './tunnels.js';
 import { eraseTool, erasable } from './erase.js';
+import { boundsTool } from './bounds.js';
 
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mPerPx = () => rig.dist * 0.93 / Math.max(300, innerHeight);
@@ -61,7 +62,7 @@ const selectTool = {
     if (st.ctrl && !st.mode) {                     // Ctrl مع السحب: نسخةٌ من المحدَّد كله تُسحب ويبقى الأصل مكانه (كمربعات النص في باوربوينت)
       if (!st.hit) return;
       if (st.hit.e !== ed.sel && !inGroup(st.hit.e)) toggleSelect(st.hit.e, st.hit.kind);   // ما ضُغط عليه وليس محدَّداً يُضاف إلى المحدَّد أولاً
-      const src = picked(); if (!src.length) { st.mode = 'none'; return; }
+      const src = copyable(picked()); if (!src.length) { st.mode = 'none'; return; }
       const L = src.map(({ e, kind }) => ({ e: cloneEntity(e, kind, 0, 0, true), kind }));
       if (L.some((g) => g.kind === 'roads' || g.kind === 'areas')) ed.world.refreshAllRoads();
       setGroup(L); st.copy = L.length;
@@ -562,9 +563,9 @@ const reliefTool = {
   }, 1, (e, v) => { const h = snap(v, 0.5); if (h) e.height = h; else delete e.height; ed.defaults.relief.height = h || ed.defaults.relief.height; return h; }),
   hint() { return this.st && this.st.phase === 'height' ? 'حرّك الماوس للأعلى ليصير تلّاً، أو للأسفل ليصير وادياً، ثم اضغط للتثبيت' : 'اسحب على الأرض لتحدّد الجزء الذي تريد رفعه أو خفضه'; },
 };
-// ترتيب المستخدم: تحريك، مساحة، تضاريس، طريق، نفق، أجسام، جدار، ممحاة — ثم ما لم يذكره (مبنى، تلوين). وأداة «علامات» أُزيلت من الشريط بطلبه
+// ترتيب المستخدم: تحريك، مساحة، تضاريس، طريق، نفق، أجسام، جدار، ممحاة — ثم ما لم يذكره (مبنى، تلوين، حدود). وأداة «علامات» أُزيلت من الشريط بطلبه
 // (العلامات الموجودة في الخرائط تبقى، وتُحرَّك وتُحذف بأداة التحريك)
-export const TOOLS = [selectTool, areaTool, reliefTool, roadTool, tunnelTool, objectTool, wallTool, eraseTool, buildingTool, paintTool];
+export const TOOLS = [selectTool, areaTool, reliefTool, roadTool, tunnelTool, objectTool, wallTool, eraseTool, buildingTool, paintTool, boundsTool];
 export function initTools() { for (const t of TOOLS) ed.tools[t.id] = t; ed.tool = 'select'; ed.setTool = setTool; }
 export function setTool(id, keepSel = false) {
   if (ed.tool === id) return;
