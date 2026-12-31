@@ -42,7 +42,7 @@ export class World {
     for (const k of KINDS) { const g = new THREE.Group(); g.name = k; this.root.add(g); this.layers[k] = g; }
     this.env = new Env(scene);
     this.views = new Map(); // _id → { kind, e, obj, shape }
-    this.map = null; this.R = []; this.A = []; this.tuns = []; this.tunList = []; this._host = new Map();
+    this.map = null; this.R = []; this.A = []; this.tuns = []; this.tunList = []; this._ask = null; this._host = new Map();
     this._other = (x, z, y, self, skip) => {
       for (const r of this.R) {
         const v = this.views.get(r._id); if (!v || v.shape === self || (skip && skip.has(v.shape))) continue;
@@ -453,7 +453,7 @@ export class World {
       const ov = Math.max(0, -am, am - dm); if (ov > 0.05) continue;
       const CT = q.T && q.T.G && q.T.G.cut; if (CT) { const sv = q.s0 + al; if (CT.some((c) => sv > c[0] + 0.05 && sv < c[1] - 0.05)) continue; }   // أرضيّة نفقٍ قُطعت في جوف نفقٍ أوسع (فوهةٌ في وسط جداره): لا أرض هناك ولا جوف — يسقط منها إلى أرضيّة الأوسع
       const y0 = pathY(q, al, ac), o = this._tq || (this._tq = { e: null, F: 0, top: 0, y0: 0, f: { Hi: 0, hi: 0, ho: 0 }, seg: null });
-      this._tAc = Math.abs(ac); this._tI = i; this._tOv = ov; o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
+      this._tAc = Math.abs(ac); this._tI = i; this._tOv = ov; this._tS = q.s0 + al; o.e = q.e; o.y0 = y0; o.F = y0 + TUNNEL.floor; o.top = y0 + q.H; o.f.Hi = q.Hi; o.f.hi = q.hi; o.f.ho = q.ho; o.seg = q;
       return o;
     }
     return null;
@@ -600,7 +600,7 @@ export class World {
       // قطعتان متجاورتان تتداخلان عند الوصلة؛ أرضيّة النقطة من القطعة التي تحتويها حقّاً لا من جارتها الممتدّة فوقها (وإلا نشأت عتبة تُرتجّ عليها السيارة على الطلعة)
       let fIn = -Infinity, fOut = -Infinity;
       for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) {
-        if (yMax < t.top - 0.05) {
+        if (yMax < t.top - 0.05 && !this._above(t, x, z)) {                  // (من كان فوقه فظهره أرضٌ صلبة له، مهما نزل ارتفاع سؤاله عنه)
           if (T > t.F - 0.8) T = -Infinity;
           if (t.F <= yMax + 0.6) { if (this._tOv <= 0.001) { if (t.F > fIn) fIn = t.F; } else if (t.F > fOut) fOut = t.F; }
           else if (t.F < fUp) fUp = t.F;
@@ -623,7 +623,7 @@ export class World {
       const v = this.views.get(r._id); if (!v || !v.shape || v.shape.merged) continue;
       const h = v.shape.heightAt(x, z); if (h !== null && h - v.shape.lift - this._terr(x, z) >= DECK_H && h - DECK_T >= y - 0.05 && h - DECK_T < best && !(this.tuns.length && this.tunnelAt(x, z, h - 0.05))) best = h - DECK_T;
     }
-    if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) { const u = t.y0 + t.f.Hi; if (y > t.F - 1 && u >= y - 0.05 && u < best) best = u; }   // سقف النفق لمن بداخله
+    if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) { const u = t.y0 + t.f.Hi; if (y > t.F - 1 && u >= y - 0.05 && u < best && !this._above(t, x, z)) best = u; }   // سقف النفق لمن بداخله
     return best;
   }
   /** يُظهر كل عنصر أو يُخفيه بحسب hideFn (يضعها المحرّر لإخفاء الطبقات أثناء التحرير؛ اللعبة لا تضعها)، وأجزاءه بحسب partFn */
@@ -635,6 +635,62 @@ export class World {
     const S = out || new Set(); S.clear();
     if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) if (y > t.F - 0.7 && y < t.y0 + t.f.Hi) S.add(t.e._id);
     return S;
+  }
+  // ---- علاقة السيارة بالنفق تتبع طريقها، لا ارتفاعها ----
+  // «أفي جوف النفق هي أم على ظهره؟» كان يُجاب من ارتفاعها وحده: أدنى من سطحه الداخليّ فهي في جوفه. فالتي تنحدر على كثيبٍ شديد يبرز منه ظهر النفق
+  // يكون أنفها المائل عند ملمس الظهر أدنى من سقف النفق (بلاطته 80 سم)، فتُحسب مقدّمتها «تحت السقف» فيدفعها السقف كلَّها إلى الجوف: تخترق ظهر النفق.
+  // فالجواب الآن من طريقها: كل سيارةٍ تحمل معها قائمة الأنفاق التي هي فوقها (V.ov). من صار فوق نفقٍ (على الرمل الذي يغطّيه، أو على ظهره، أو طائراً فوقه)
+  // بقي فوقه ما دام في مسقطه: ظهرُه أرضٌ صلبة له مهما نزل ارتفاعه أو مال أنفه أو قلّت إطاراته، ولا يكون سقفاً فوقه ولا جوفاً له. ولا يُدخل إلى الجوف إلا من فوهة.
+  // ويُعرف الموضع من النفق بطوله أيضاً (s) لا باسمه وحده: نفقٌ يلتفّ فوق نفسه تكون السيارة فوق طبقةٍ منه وفي جوف أخرى
+  static tunState() { return { n: 0, id: ['', '', '', '', '', '', '', ''], s: new Float64Array(8), x: 0, z: 0, bs: 0 }; }
+  /** يبدأ أسئلة سيارةٍ حالتها V عند (x,z) — ما بعده من groundY و ceilY و boreAt يُجاب لها هي. ask(null): انتهت أسئلتها. (من نُقلت من مكانها تُعرف علاقتها من جديد) */
+  ask(V, x, z) {
+    if (!V) { this._ask = null; return; }
+    const A = V.ov || (V.ov = World.tunState()); if (A.n && hyp(x - A.x, z - A.z) > 12) A.n = 0;
+    this._ask = A;
+  }
+  /** (القطعة t الناتجة من _tunAt الآن، عند (x,z)) أهي من نفقٍ السائلُ فوقه؟ */
+  _above(t, x, z) {
+    const A = this._ask; if (A === null || A.n === 0) return false;
+    const r = 2 * t.f.ho + 2 + hyp(x - A.x, z - A.z), id = t.e._id;
+    for (let i = 0; i < A.n; i++) if (A.id[i] === id && Math.abs(A.s[i] - this._tS) < r) return true;
+    return false;
+  }
+  /**
+   * بعد كل خطوة: أيّ نفقٍ صارت في جوفه (V.bore)، وأيّ الأنفاق هي فوقها (V.ov)؟ (x,z) وسطها، و y ارتفاع قدميها وزيادةٌ يسيرة. wide: الجوف بسماكة جداريه (لجسمٍ يتقلّب)
+   * النفق الذي كانت في جوفه يبقى جوفها ما دامت بين جدرانه مهما كان ارتفاعها، والذي كانت فوقه تبقى فوقه؛ وما دخلت مسقطه الآن فبارتفاعها عنده
+   */
+  follow(V, x, z, y, wide = false) {
+    const A = V.ov || (V.ov = World.tunState()), was = V.bore == null ? null : V.bore, I = this._fi || (this._fi = ['', '', '', '', '', '', '', '']), S = this._fs || (this._fs = new Float64Array(8));
+    let bore = null, bs = 0, held = false, hs = 0, m = 0; const ask = this._ask; this._ask = was === null ? A : null;
+    for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) {
+      const id = t.e._id, s = this._tS;
+      if (!this._above(t, x, z)) {
+        const c = t.y0 + t.f.Hi;
+        if (y > t.F - 0.7 && y < c) { if (bore === null) { bore = id; bs = s; } continue; }
+        if (id === was && (wide || this._tAc <= t.f.hi) && Math.abs(s - A.bs) < 2 * t.f.ho + 2 + hyp(x - A.x, z - A.z)) { held = true; hs = s; continue; }
+        if (y < c) continue;                                                   // تحت أرضيّته
+      }
+      if (m < 8) { I[m] = id; S[m++] = s; }
+    }
+    this._ask = ask;
+    if (bore === null && held) { bore = was; bs = hs; }
+    V.bore = bore; A.bs = bs; A.x = x; A.z = z; A.n = bore === null ? m : 0;
+    for (let i = 0; i < A.n; i++) { A.id[i] = I[i]; A.s[i] = S[i]; }
+    return bore;
+  }
+  /** ينقل العلاقة من حالةٍ إلى حالة (السيارة نفسها بين القيادة والصدمة) */
+  sameTun(V, U) { const A = V.ov || (V.ov = World.tunState()), B = U.ov; V.bore = U.bore == null ? null : U.bore; A.n = 0; if (!B) return; A.n = B.n; A.x = B.x; A.z = B.z; A.bs = B.bs; for (let i = 0; i < B.n; i++) { A.id[i] = B.id[i]; A.s[i] = B.s[i]; } }
+  /** سقف جوف النفق الذي كانت السيارة فيه (V.bore)، عند (x,z) — مهما كان ارتفاعها الآن؛ أو null إن خرجت النقطة من بين جدرانه */
+  boreRoof(V, x, z) {
+    if (V.bore == null || !this.tuns.length) return null; const A = V.ov;
+    for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) if (t.e._id === V.bore && this._tAc <= t.f.hi && (!A || Math.abs(this._tS - A.bs) < 2 * t.f.ho + 2 + hyp(x - A.x, z - A.z))) return t.y0 + t.f.Hi;
+    return null;
+  }
+  /** النفق الذي يكون السائل (ask) في جوفه لو كانت قدماه على ارتفاع y عند (x,z)، أو null */
+  boreAt(x, z, y) {
+    if (this.tuns.length) for (let t = this._tunAt(x, z); t; t = this._tunAt(x, z, this._tI + 1)) if (y > t.F - 0.7 && y < t.y0 + t.f.Hi && !this._above(t, x, z)) return t;
+    return null;
   }
   /** النفق الذي بداخله جسمٌ قدماه على ارتفاع y عند (x,z)، أو null */
   tunnelAt(x, z, y) {

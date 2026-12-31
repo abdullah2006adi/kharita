@@ -47,6 +47,8 @@ function tunnelQuad(ref, T, sa, sb, yLo, X, Z, r0, r1) {
 
 // ما تصدمه الدائرة من جانب طريق أو حاجزه: كائنان ثابتان (لا يُحجز واحد لكل صدمة)
 const RAIL_HIT = Object.freeze({ rail: true }), ROAD_HIT = Object.freeze({ road: true });
+/** أهذه القطعة (جدار نفق، أو إطار فوهته) من نفقٍ السيارةُ فوقه؟ A: حالتها (world.follow) — وبموضعها على طوله: نفقٌ يلتفّ فوق نفسه له جدرانٌ لا تزال تصدّها */
+function isOver(A, it) { const id = it.ref._id, r = 2 * it.T.D.ho + 6; for (let i = 0; i < A.n; i++) if (A.id[i] === id && A.s[i] > it.sa - r && A.s[i] < it.sb + r) return true; return false; }
 /** أقوى صدمة حتى الآن: كائن واحد للنداء كله يُحدَّث إن جاء أقوى منه */
 function strike(hit, nx, nz, depth, item) {
   if (!hit) return { nx, nz, depth, item };
@@ -139,10 +141,10 @@ export class Physics {
         if (joined[end]) continue;
         const sgm = p.seg[end ? p.seg.length - 1 : 0], vi = end ? p.n - 1 : 0, dir = end ? -1 : 1, yb = T.y0 + p.Y[vi];
         const cx = p.X[vi] + sgm.ux * dir * (PD / 2 - 0.15), cz = p.Z[vi] + sgm.uz * dir * (PD / 2 - 0.15), nx = sgm.uz, nz = -sgm.ux;
-        for (const sz of [1, -1]) { const o = sz * (hI - lip + ho + PO) / 2; addBox(cx + nx * o, cz + nz * o, PD / 2, (ho + PO - (hI - lip)) / 2, sgm.ang, yb - SKIRT, yb + HI - lip, { ref: wl, tun: true, portal: true }); }
-        addBox(cx, cz, PD / 2, ho + PO, sgm.ang, yb + HI - lip, yb + H, { ref: wl, tun: true, roof: true, portal: true });   // (إفريزها فوق الظهر لا يعثر به من يسير على ظهر النفق)
+        for (const sz of [1, -1]) { const o = sz * (hI - lip + ho + PO) / 2; addBox(cx + nx * o, cz + nz * o, PD / 2, (ho + PO - (hI - lip)) / 2, sgm.ang, yb - SKIRT, yb + HI - lip, { ref: wl, tun: true, portal: true, T, sa: p.S[vi], sb: p.S[vi] }); }
+        addBox(cx, cz, PD / 2, ho + PO, sgm.ang, yb + HI - lip, yb + H, { ref: wl, tun: true, roof: true, portal: true, T, sa: p.S[vi], sb: p.S[vi] });   // (إفريزها فوق الظهر لا يعثر به من يسير على ظهر النفق)
         // وجه بلاطة الأرضيّة عند الفوهة (رقيقٌ خارجها، كما يُرسم): يصدّ من يأتي من خارج النفق وأرضيّته أعلى منه بأكثر من درجة؛ ومن في جوف النفق لا يصدّه (skipTun)
-        addBox(p.X[vi] - sgm.ux * dir * 0.15, p.Z[vi] - sgm.uz * dir * 0.15, 0.15, hI - lip, sgm.ang, yb - SKIRT, yb + TUNNEL.floor, { ref: wl, tun: true });
+        addBox(p.X[vi] - sgm.ux * dir * 0.15, p.Z[vi] - sgm.uz * dir * 0.15, 0.15, hI - lip, sgm.ang, yb - SKIRT, yb + TUNNEL.floor, { ref: wl, tun: true, T, sa: p.S[vi], sb: p.S[vi] });
       }
     }
     for (const o of map.objects) {
@@ -294,7 +296,7 @@ export class Physics {
     let hit = null;
     const G = this.grid, gc = G.cell, gm = G.m;
     // خصائص الجسم في متغيّرات (انظر _roads): يُكتب الموضع في الكائن عند كل دفعة، فمن يقرؤه منه (_tqPush و_surfPush و_roads) يجده محدَّثاً
-    let ax = a.x, az = a.z; const ay = a.y, ar = a.r, ah = a.h, astep = a.step, acar = a.car, askip = a.skipTun;
+    let ax = a.x, az = a.z; const ay = a.y, ar = a.r, ah = a.h, astep = a.step, acar = a.car, askip = a.skipTun, aov = a.ov && a.ov.n > 0 ? a.ov : null;
     for (let pass = 0; pass < 3; pass++) {
       let moved = false, tops = null;
       const gi0 = Math.floor((ax - ar) / gc), gi1 = Math.floor((ax + ar) / gc), gj0 = Math.floor((az - ar) / gc), gj1 = Math.floor((az + ar) / gc);
@@ -303,6 +305,7 @@ export class Physics {
         items: for (let gq = 0; gq < gcell.length; gq++) {
         const it = gcell[gq];
         if (it.gone || it._p === this._stamp) continue; it._p = this._stamp;
+        if (aov !== null && it.tun && isOver(aov, it)) continue items;           // من كان فوق النفق فجدرانه وإطار فوهته كلها تحته: ظهرُه أرضٌ له لا جدار (world.follow)
         if (it.t === 'tq') { const r = this._tqPush(it, a); if (r) { ax += r.nx * r.push; az += r.nz * r.push; a.x = ax; a.z = az; moved = true; hit = strike(hit, r.nx, r.nz, r.push, it); } continue items; }
         if (it.tun && it.ref && !it.portal) {
           // أرضيّة النفق وسقفه (بلاطتان مدرّجتان على المنحدر) لا تصدّان من في جوفه — وفي الملتقى قد يكون في جوف نفقين معاً
@@ -455,8 +458,11 @@ export class Physics {
       if (d > 1e-9) { nx = (a.x - cx) / d; nz = (a.z - cz) / d; } else { nx = N[2 * be]; nz = N[2 * be + 1]; }
       push = r - d;
     } else {
-      // في سماكة الجدار: يُردّ من الوجه الذي دخل منه (أوّل ما يقطعه المسار رجوعاً)، وإن لم تُعرف سرعته فمن أقرب وجه
+      // في سماكة الجدار: جزءٌ من السيارة (cx، cz وسطها) يُردّ إلى الجهة التي فيها وسطها — فالنازلة عن حافة ظهر النفق وذيلها لا يزال فوق جداره تُدفع إلى الخارج لا إلى جوفه —
+      // وإلا فمن الوجه الذي دخل منه (أوّل ما يقطعه المسار رجوعاً)، وإن لم تُعرف سرعته فمن أقرب وجه
       const vx = a.vx || 0, vz = a.vz || 0, fast = vx * vx + vz * vz > 0.25; let pick = -1, bt = Infinity;
+      if (a.cx !== undefined) for (let e = 0; e < 4; e += 2) if ((a.cx - X[e]) * N[2 * e] + (a.cz - Z[e]) * N[2 * e + 1] > 0) pick = e;
+      if (pick >= 0) return { nx: N[2 * pick], nz: N[2 * pick + 1], push: r - D[pick] };
       for (let e = 0; e < 4; e++) {
         if ((e === 1 && !it.r1) || (e === 3 && !it.r0)) continue;
         const vn = vx * N[2 * e] + vz * N[2 * e + 1];
